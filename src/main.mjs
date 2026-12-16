@@ -87,6 +87,20 @@ async function boot() {
   const fixedEngine = new FixedTimestepEngine({ fixedHz: 60, maxFrameDelta: 0.05 });
   const audio = new AAAProceduralAudioStudio();
   const aiRng = createSeededRng(7331);
+  const _listenerFwd = new THREE.Vector3(0, 0, -1);
+  const _listenerUp = new THREE.Vector3(0, 1, 0);
+
+  function ensureAudioUnlocked() {
+    if (!audio.unlocked) {
+      audio.unlock();
+      if (typeof hud !== 'undefined' && hud?.audioSettings) {
+        audio.setVolumes(hud.audioSettings);
+      }
+      audio.setMusicState(isAttract ? 'lobby' : 'battle', { zoneId: sim.zoneId, freeRoam });
+    }
+  }
+  window.addEventListener('pointerdown', () => ensureAudioUnlocked(), { passive: true, capture: true });
+  window.addEventListener('keydown', () => ensureAudioUnlocked(), { passive: true, capture: true });
 
   // 4. World Zones, Rigged Fighters, DBZ VFX & Over-The-Shoulder Camera Rig
   const worldZones = new DBZWorldZones(scene, renderer, gltfLoader);
@@ -161,7 +175,7 @@ async function boot() {
       localSlot = msg.yourSlot ?? 0;
       isAttract = false;
       hud.hideLobby();
-      audio.unlock();
+      ensureAudioUnlocked();
       resetCombatRuntime({
         zoneId: msg.zoneId || 'wasteland',
         fighter0: msg.fighters?.[0] || 'goku',
@@ -173,6 +187,9 @@ async function boot() {
         fighterViews[0].setFighter(sim.fighters[0].fighterId),
         fighterViews[1].setFighter(sim.fighters[1].fighterId),
       ]);
+      audio.setMusicState('battle', { zoneId: sim.zoneId, freeRoam: false });
+      audio.playMusicStinger('stinger_fight');
+      audio.playVoice('announcer', 'announcer', 'fight');
       hud.showCallout(`ONLINE MATCH · ROOM ${msg.roomCode}`);
     },
     onRemoteInput: (msg) => {
@@ -218,6 +235,9 @@ async function boot() {
     resetCombatRuntime({ zoneId, fighter0: prev0, fighter1: prev1, seed: Date.now() & 0xffff, perks0: hud.getActivePerks() });
     moodIdx = zoneId === 'namek' ? 3 : 0;
     applyMood(MOOD_ORDER[moodIdx]);
+    if (audio.unlocked) {
+      audio.setMusicState(isAttract ? 'lobby' : 'battle', { zoneId, freeRoam });
+    }
     hud.showCallout(zoneId === 'namek' ? 'PLANET NAMEK' : 'GIZARD WASTELAND');
   }
 
@@ -232,7 +252,7 @@ async function boot() {
       cpuDifficulty = difficulty || 'dynamic';
       freeRoam = cpuDifficulty === 'free_roam';
       isAttract = false;
-      audio.unlock();
+      ensureAudioUnlocked();
       resetCombatRuntime({ zoneId, fighter0, fighter1, seed: Date.now() & 0xffff, perks0: perks });
       await Promise.all([fighterViews[0].setFighter(fighter0), fighterViews[1].setFighter(fighter1)]);
       applyMood(zoneId === 'namek' ? 'high_fantasy_day' : 'photoreal_daylight');
@@ -241,6 +261,9 @@ async function boot() {
         cameraRig.snapToPlayer(sim, localSlot);
         cameraRig.syncFreeAnglesFromCamera();
       }
+      audio.setMusicState('battle', { zoneId, freeRoam });
+      audio.playMusicStinger('stinger_fight');
+      if (!freeRoam) audio.playVoice('announcer', 'announcer', 'fight');
       hud.setFlightMode(lockOn, freeRoam);
       hud.showCallout(freeRoam ? 'FREE ROAM — BLAST ANYTHING!' : 'FIGHT!');
     },
@@ -263,12 +286,18 @@ async function boot() {
     },
     onQualityChange: (q) => setQualityTier(q),
     onVolumeChange: (v) => {
-      if (audio.buses?.sfx) audio.buses.sfx.gain.value = v * 0.9;
-      if (audio.buses?.music) audio.buses.music.gain.value = v * 0.4;
+      audio.setVolumes({ master: v });
+    },
+    onAudioSettingsChange: (cfg) => {
+      audio.setVolumes(cfg);
+    },
+    onUiSound: (kind, meta) => {
+      ensureAudioUnlocked();
+      audio.playUiSound(kind, meta);
     },
     onRestart: () => {
       isAttract = false;
-      audio.unlock();
+      ensureAudioUnlocked();
       resetCombatRuntime({
         zoneId: sim.zoneId,
         fighter0: sim.fighters[0].fighterId,
@@ -276,6 +305,9 @@ async function boot() {
         seed: Date.now() & 0xffff,
         perks0: hud.getActivePerks(),
       });
+      audio.setMusicState('battle', { zoneId: sim.zoneId, freeRoam });
+      audio.playMusicStinger('stinger_fight');
+      if (!freeRoam) audio.playVoice('announcer', 'announcer', 'fight');
       hud.showCallout('REMATCH!');
     },
     onReturnToTitle: () => {
@@ -295,12 +327,14 @@ async function boot() {
         perks0: hud.getActivePerks(),
       });
       worldZones.buildZone(sim.zoneId, sim.destruction);
+      audio.setMusicState('lobby', { zoneId: sim.zoneId });
       hud.showLobby();
     },
     onToggleLockOn: () => {
       if (isAttract) return;
       lockOn = !lockOn;
       if (!lockOn) cameraRig.syncFreeAnglesFromCamera();
+      audio.playUiSound(lockOn ? 'scouter_lock' : 'free_fly');
       hud.setFlightMode(lockOn, freeRoam);
       hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
     },
@@ -352,6 +386,7 @@ async function boot() {
         e.preventDefault();
         lockOn = !lockOn;
         if (!lockOn) cameraRig.syncFreeAnglesFromCamera();
+        audio.playUiSound(lockOn ? 'scouter_lock' : 'free_fly');
         hud.setFlightMode(lockOn, freeRoam);
         hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
       }
@@ -831,6 +866,9 @@ async function boot() {
         rocksShattered: sim.telemetry.rocksShattered,
       };
     },
+    getAudioTelemetry() {
+      return audio.getAudioTelemetry();
+    },
     simulateEpisode(seed = 7919, maxTicks = 1800) {
       const zone = seed % 2 === 0 ? 'namek' : 'wasteland';
       const fightersList = ['goku', 'vegeta', 'piccolo', 'frieza'];
@@ -1000,6 +1038,7 @@ async function boot() {
           fixedEngine.triggerHitStop(ev.hitstopMs, 0.04);
         }
         if (ev.type === 'z_vanish') hud.showCallout('Z-VANISH COUNTER!');
+        else if (ev.type === 'melee_hit' && ev.guardCrush) hud.showCallout('GUARD CRUSH!');
         else if (ev.type === 'super_saiyan_transform') hud.showCallout(`${ev.awakenedName}!`);
         else if (ev.type === 'special_fired' && ev.slot === localSlot) hud.showCallout(`${ev.specialName}!`);
         else if (ev.type === 'beam_hit' && ev.guardPierced) hud.showCallout('GUARD PIERCED!');
@@ -1011,6 +1050,7 @@ async function boot() {
           // Keep KO hit-stop brief & punchy so KO tumble + camera orbit start smoothly (never freeze!)
           fixedEngine.hitStopRemaining = Math.min(fixedEngine.hitStopRemaining, 0.085);
           const won = ev.winnerSlot === localSlot;
+          const loserSlot = 1 - ev.winnerSlot;
           const p0 = sim.fighters[localSlot];
           const p1 = sim.fighters[1 - localSlot];
           const playerHpPct = p0 ? p0.hp / Math.max(1, p0.maxHp) : 0;
@@ -1020,6 +1060,12 @@ async function boot() {
               ? dda.recordMatchResult({ won, playerHpPct, cpuHpPct })
               : null;
 
+          audio.triggerMatchOver({
+            winnerSlot: ev.winnerSlot,
+            loserSlot,
+            loserFighterId: sim.fighters[loserSlot]?.fighterId || 'vegeta',
+            localWon: won,
+          });
           hud.recordMatchOutcome(won, sim.telemetry.rocksShattered, sim.telemetry.beamClashCount, ddaSummary);
           hud.showCallout(won ? 'K.O. — VICTORY!' : 'K.O.!');
 
@@ -1029,6 +1075,11 @@ async function boot() {
           clearKoOverlayTimer();
           koOverlayTimer = setTimeout(() => {
             if (!isAttract && sim.matchOver) {
+              audio.triggerMatchResultFanfare({
+                winnerSlot: ev.winnerSlot,
+                winnerFighterId: winnerFighter?.fighterId || 'goku',
+                localWon: won,
+              });
               hud.showMatchResult({
                 won,
                 winnerName: winnerFighter?.isAwakened ? winnerDef.awakenedName : winnerDef.name,
@@ -1052,10 +1103,20 @@ async function boot() {
     worldZones.update(rawDt, camera, sim.destruction);
     vfx.update(rawDt, sim, camera, fighterViews);
 
-    const combatHeat = sim.beamClash.clash.active ? 1.0 : sim.fighters[0].isAwakened ? 0.82 : isAttract ? 0.25 : 0.62;
+    const combatHeat = sim.beamClash.clash.active
+      ? 1.0
+      : (sim.fighters[0].isAwakened || sim.fighters[1].isAwakened)
+        ? 0.88
+        : isAttract
+          ? 0.25
+          : freeRoam
+            ? 0.22
+            : 0.66;
     audio.setMusicIntensity(combatHeat);
-    audio.updateContinuousCombatLoops(sim, rawDt, isAttract);
-    audio.updateListener(camera.position);
+    audio.updateContinuousCombatLoops(sim, rawDt, { isAttract, localSlot, freeRoam });
+    camera.getWorldDirection(_listenerFwd);
+    _listenerUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    audio.updateListener(camera.position, _listenerFwd, _listenerUp);
 
     hud.updateFromSim(sim, {
       fps: currentFps,

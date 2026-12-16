@@ -1,0 +1,188 @@
+{
+  "version": 2,
+  "sampleRate": 44100,
+  "sfx": {
+    "aura_base_loop": "./assets/audio/sfx/aura_base_loop.ogg",
+    "aura_ssj_loop": "./assets/audio/sfx/aura_ssj_loop.ogg",
+    "beam_charge_deathwave": "./assets/audio/sfx/beam_charge_deathwave.ogg",
+    "beam_charge_galick": "./assets/audio/sfx/beam_charge_galick.ogg",
+    "beam_charge_kamehameha": "./assets/audio/sfx/beam_charge_kamehameha.ogg",
+    "beam_charge_makankosappo": "./assets/audio/sfx/beam_charge_makankosappo.ogg",
+    "beam_clash_cataclysm": "./assets/audio/sfx/beam_clash_cataclysm.ogg",
+    "beam_clash_lock": "./assets/audio/sfx/beam_clash_lock.ogg",
+    "beam_clash_loop": "./assets/audio/sfx/beam_clash_loop.ogg",
+    "beam_clash_mash": "./assets/audio/sfx/beam_clash_mash.ogg",
+    "beam_clash_surge": "./assets/audio/sfx/beam_clash_surge.ogg",
+    "beam_fire_deathwave": "./assets/audio/sfx/beam_fire_deathwave.ogg",
+    "beam_fire_galick": "./assets/audio/sfx/beam_fire_galick.ogg",
+    "beam_fire_kamehameha": "./assets/audio/sfx/beam_fire_kamehameha.ogg",
+    "beam_fire_makankosappo": "./assets/audio/sfx/beam_fire_makankosappo.ogg",
+    "death_beam_fire": "./assets/audio/sfx/death_beam_fire.ogg",
+    "dragon_dash_loop": "./assets/audio/sfx/dragon_dash_loop.ogg",
+    "dragon_dash_start": "./assets/audio/sfx/dragon_dash_start.ogg",
+    "electric_zappu_1": "./assets/audio/sfx/electric_zappu_1.ogg",
+    "electric_zappu_2": "./assets/audio/sfx/electric_zappu_2.ogg",
+    "explosion_large": "./assets/audio/sfx/explosion_large.ogg",
+    "flight_wind_loop": "./assets/audio/sfx/flight_wind_loop.ogg",
+    "ground_bounce": "./assets/audio/sfx/ground_bounce.ogg",
+    "guard_block": "./assets/audio/sfx/guard_block.ogg",
+    "guard_crush": "./assets/audio/sfx/guard_crush.ogg",
+    "heavy_charge_coil": "./assets/audio/sfx/heavy_charge_coil.ogg",
+    "heavy_charge_glint": "./assets/audio/sfx/heavy_charge_glint.ogg",
+    "jump_launch": "./assets/audio/sfx/jump_launch.ogg",
+    "ki_blast_fire": "./assets/audio/sfx/ki_blast_fire.ogg",
+    "ki_deflect": "./assets/audio/sfx/ki_deflect.ogg",
+    "ki_hit_explode": "./assets/audio/sfx/ki_hit_explode.ogg",
+    "ko_finish_impact": "./assets/audio/sfx/ko_finish_impact.ogg",
+    "melee_hit_cross": "./assets/audio/sfx/melee_hit_cross.ogg",
+    "melee_hit_flurry": "./assets/audio/sfx/melee_hit_flurry.ogg",
+    "melee_hit_heavy": "./assets/audio/sfx/melee_hit_heavy.ogg",
+    "melee_hit_jab": "./assets/audio/sfx/melee_hit_jab.ogg",
+    "melee_hit_kick": "./assets/audio/sfx/melee_hit_kick.ogg",
+    "melee_whiff_heavy": "./assets/audio/sfx/melee_whiff_heavy.ogg",
+    "melee_whiff_light": "./assets/audio/sfx/melee_whiff_light.ogg",
+    "rock_chip": "./assets/audio/sfx/rock_chip.ogg",
+    "rock_shatter": "./assets/audio/sfx/rock_shatter.ogg",
+    "sparking_overdrive": "./assets/audio/sfx/sparking_overdrive.ogg",
+    "special_big_bang": "./assets/audio/sfx/special_big_bang.ogg",
+    "special_death_ball": "./assets/audio/sfx/special_death_ball.ogg",
+    "special_hellzone_converge": "./assets/audio/sfx/special_hellzone_converge.ogg",
+    "special_hellzone_scatter": "./assets/audio/sfx/special_hellzone_scatter.ogg",
+    "special_spirit_sphere": "./assets/audio/sfx/special_spirit_sphere.ogg",
+    "super_saiyan_transform": "./assets/audio/sfx/super_saiyan_transform.ogg",
+    "ui_awaken_ready": "./assets/audio/sfx/ui_awaken_ready.ogg",
+    "ui_back": "./assets/audio/sfx/ui_back.ogg",
+    "ui_capsule_upgrade": "./assets/audio/sfx/ui_capsule_upgrade.ogg",
+    "ui_confirm": "./assets/audio/sfx/ui_confirm.ogg",
+    "ui_hover": "./assets/audio/sfx/ui_hover.ogg",
+    "ui_scouter_lock": "./assets/audio/sfx/ui_scouter_lock.ogg",
+    "water_skim": "./assets/audio/sfx/water_skim.ogg",
+    "water_splash_heavy": "./assets/audio/sfx/water_splash_heavy.ogg",
+    "z_step": "./assets/audio/sfx/z_step.ogg",
+    "z_vanish": "./assets/audio/sfx/z_vanish.ogg",
+    "zone_namek_ambience": "./assets/audio/sfx/zone_namek_ambience.ogg",
+    "zone_wasteland_ambience": "./assets/audio/sfx/zone_wasteland_ambience.ogg"
+  },
+  "music": {
+    "lobby": {
+      "bpm": 122,
+      "loop": true,
+      "tracks": {
+        "main": "./assets/audio/music/lobby_theme.ogg"
+      }
+    },
+    "wasteland": {
+      "bpm": 168,
+      "loop": true,
+      "tracks": {
+        "rhythm": "./assets/audio/music/wasteland_rhythm.ogg",
+        "lead": "./assets/audio/music/wasteland_lead.ogg"
+      }
+    },
+    "namek": {
+      "bpm": 174,
+      "loop": true,
+      "tracks": {
+        "rhythm": "./assets/audio/music/namek_rhythm.ogg",
+        "lead": "./assets/audio/music/namek_lead.ogg"
+      }
+    },
+    "stinger_fight": {
+      "bpm": 168,
+      "loop": false,
+      "tracks": {
+        "main": "./assets/audio/music/stinger_fight.ogg"
+      }
+    },
+    "stinger_victory": {
+      "bpm": 136,
+      "loop": false,
+      "tracks": {
+        "main": "./assets/audio/music/stinger_victory.ogg"
+      }
+    },
+    "stinger_defeat": {
+      "bpm": 92,
+      "loop": false,
+      "tracks": {
+        "main": "./assets/audio/music/stinger_defeat.ogg"
+      }
+    }
+  },
+  "voices": {
+    "goku": {
+      "awaken": "./assets/audio/voices/goku/awaken.ogg",
+      "beam_charge": "./assets/audio/voices/goku/beam_charge.ogg",
+      "beam_fire": "./assets/audio/voices/goku/beam_fire.ogg",
+      "heavy_smash": "./assets/audio/voices/goku/heavy_smash.ogg",
+      "hit_1": "./assets/audio/voices/goku/hit_1.ogg",
+      "hit_2": "./assets/audio/voices/goku/hit_2.ogg",
+      "kiai_1": "./assets/audio/voices/goku/kiai_1.ogg",
+      "kiai_2": "./assets/audio/voices/goku/kiai_2.ogg",
+      "kiai_3": "./assets/audio/voices/goku/kiai_3.ogg",
+      "ko": "./assets/audio/voices/goku/ko.ogg",
+      "select": "./assets/audio/voices/goku/select.ogg",
+      "special": "./assets/audio/voices/goku/special.ogg",
+      "vanish": "./assets/audio/voices/goku/vanish.ogg",
+      "victory": "./assets/audio/voices/goku/victory.ogg"
+    },
+    "vegeta": {
+      "awaken": "./assets/audio/voices/vegeta/awaken.ogg",
+      "beam_charge": "./assets/audio/voices/vegeta/beam_charge.ogg",
+      "beam_charge_ssj": "./assets/audio/voices/vegeta/beam_charge_ssj.ogg",
+      "beam_fire": "./assets/audio/voices/vegeta/beam_fire.ogg",
+      "beam_fire_ssj": "./assets/audio/voices/vegeta/beam_fire_ssj.ogg",
+      "heavy_smash": "./assets/audio/voices/vegeta/heavy_smash.ogg",
+      "hit_1": "./assets/audio/voices/vegeta/hit_1.ogg",
+      "hit_2": "./assets/audio/voices/vegeta/hit_2.ogg",
+      "kiai_1": "./assets/audio/voices/vegeta/kiai_1.ogg",
+      "kiai_2": "./assets/audio/voices/vegeta/kiai_2.ogg",
+      "kiai_3": "./assets/audio/voices/vegeta/kiai_3.ogg",
+      "ko": "./assets/audio/voices/vegeta/ko.ogg",
+      "select": "./assets/audio/voices/vegeta/select.ogg",
+      "special": "./assets/audio/voices/vegeta/special.ogg",
+      "vanish": "./assets/audio/voices/vegeta/vanish.ogg",
+      "victory": "./assets/audio/voices/vegeta/victory.ogg"
+    },
+    "piccolo": {
+      "awaken": "./assets/audio/voices/piccolo/awaken.ogg",
+      "beam_charge": "./assets/audio/voices/piccolo/beam_charge.ogg",
+      "beam_fire": "./assets/audio/voices/piccolo/beam_fire.ogg",
+      "heavy_smash": "./assets/audio/voices/piccolo/heavy_smash.ogg",
+      "hit_1": "./assets/audio/voices/piccolo/hit_1.ogg",
+      "hit_2": "./assets/audio/voices/piccolo/hit_2.ogg",
+      "kiai_1": "./assets/audio/voices/piccolo/kiai_1.ogg",
+      "kiai_2": "./assets/audio/voices/piccolo/kiai_2.ogg",
+      "kiai_3": "./assets/audio/voices/piccolo/kiai_3.ogg",
+      "ko": "./assets/audio/voices/piccolo/ko.ogg",
+      "select": "./assets/audio/voices/piccolo/select.ogg",
+      "special": "./assets/audio/voices/piccolo/special.ogg",
+      "vanish": "./assets/audio/voices/piccolo/vanish.ogg",
+      "victory": "./assets/audio/voices/piccolo/victory.ogg"
+    },
+    "frieza": {
+      "awaken": "./assets/audio/voices/frieza/awaken.ogg",
+      "beam_charge": "./assets/audio/voices/frieza/beam_charge.ogg",
+      "beam_fire": "./assets/audio/voices/frieza/beam_fire.ogg",
+      "heavy_smash": "./assets/audio/voices/frieza/heavy_smash.ogg",
+      "hit_1": "./assets/audio/voices/frieza/hit_1.ogg",
+      "hit_2": "./assets/audio/voices/frieza/hit_2.ogg",
+      "kiai_1": "./assets/audio/voices/frieza/kiai_1.ogg",
+      "kiai_2": "./assets/audio/voices/frieza/kiai_2.ogg",
+      "kiai_3": "./assets/audio/voices/frieza/kiai_3.ogg",
+      "ko": "./assets/audio/voices/frieza/ko.ogg",
+      "select": "./assets/audio/voices/frieza/select.ogg",
+      "special": "./assets/audio/voices/frieza/special.ogg",
+      "vanish": "./assets/audio/voices/frieza/vanish.ogg",
+      "victory": "./assets/audio/voices/frieza/victory.ogg"
+    },
+    "announcer": {
+      "beam_clash": "./assets/audio/voices/announcer/beam_clash.ogg",
+      "defeat": "./assets/audio/voices/announcer/defeat.ogg",
+      "fight": "./assets/audio/voices/announcer/fight.ogg",
+      "guard_crush": "./assets/audio/voices/announcer/guard_crush.ogg",
+      "ko": "./assets/audio/voices/announcer/ko.ogg",
+      "victory": "./assets/audio/voices/announcer/victory.ogg"
+    }
+  }
+}

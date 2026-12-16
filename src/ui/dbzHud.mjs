@@ -17,6 +17,30 @@ import { DEFAULT_PLAYER_SKILL, getSkillTierLabel } from '../sim/dynamicDifficult
 import { AAA_SVG_ICONS } from './aaa_ui_ux_studio_kit.mjs';
 
 const SAVE_KEY = 'dbz_sparking_horizon_save_v1';
+const AUDIO_SAVE_KEY = 'dbz_sparking_horizon_audio_v1';
+
+export function loadAudioSettings() {
+  const defaults = { master: 0.85, music: 0.85, sfx: 0.90, voice: 0.95 };
+  try {
+    const raw = localStorage.getItem(AUDIO_SAVE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      return {
+        master: Number.isFinite(p.master) ? p.master : defaults.master,
+        music: Number.isFinite(p.music) ? p.music : defaults.music,
+        sfx: Number.isFinite(p.sfx) ? p.sfx : defaults.sfx,
+        voice: Number.isFinite(p.voice) ? p.voice : defaults.voice,
+      };
+    }
+  } catch (_) {}
+  return defaults;
+}
+
+export function saveAudioSettings(cfg) {
+  try {
+    localStorage.setItem(AUDIO_SAVE_KEY, JSON.stringify(cfg));
+  } catch (_) {}
+}
 
 export function loadProgression() {
   const defaults = {
@@ -54,33 +78,6 @@ export function saveProgression(prog) {
   } catch (_) {}
 }
 
-function createUiSynth() {
-  let ctx = null;
-  const tone = (f0, f1, dur = 0.055, gain = 0.07, type = 'triangle') => {
-    try {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      if (!ctx) ctx = new AC();
-      if (ctx.state === 'suspended') ctx.resume();
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(f0, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, f1), ctx.currentTime + dur);
-      g.gain.setValueAtTime(gain, ctx.currentTime);
-      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-      osc.connect(g).connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + dur);
-    } catch (_) {}
-  };
-  return {
-    hover: () => tone(540, 720, 0.032, 0.04, 'sine'),
-    confirm: () => tone(440, 920, 0.085, 0.085, 'triangle'),
-    back: () => tone(420, 230, 0.065, 0.065, 'sine'),
-  };
-}
-
 export class DBZBattleHud {
   constructor({
     onStartSolo = () => {},
@@ -92,6 +89,8 @@ export class DBZBattleHud {
     onCycleMood = () => {},
     onQualityChange = () => {},
     onVolumeChange = () => {},
+    onAudioSettingsChange = () => {},
+    onUiSound = () => {},
     onRestart = () => {},
     onReturnToTitle = () => {},
     onTouchInput = () => {},
@@ -108,6 +107,8 @@ export class DBZBattleHud {
       onCycleMood,
       onQualityChange,
       onVolumeChange,
+      onAudioSettingsChange,
+      onUiSound,
       onRestart,
       onReturnToTitle,
       onTouchInput,
@@ -121,7 +122,12 @@ export class DBZBattleHud {
     this.selectedZone = 'wasteland';
     this.selectedDiff = 'dynamic';
     this.progression = loadProgression();
-    this.synth = createUiSynth();
+    this.audioSettings = loadAudioSettings();
+    this.synth = {
+      hover: () => this.callbacks.onUiSound('hover'),
+      confirm: () => this.callbacks.onUiSound('confirm'),
+      back: () => this.callbacks.onUiSound('back'),
+    };
     this.showFpsOverlay = new URLSearchParams(window.location.search).get('agent') === '1';
 
     this._lastPromptText = '';
@@ -666,8 +672,21 @@ export class DBZBattleHud {
           <option value="performance">Performance</option>
         </select>
 
-        <div class="dbz-sec-label">AUDIO VOLUME</div>
-        <input id="dbz-vol-rng" type="range" min="0" max="100" value="85" style="width:100%;accent-color:#f59e0b;" />
+        <div class="dbz-sec-label">AUDIO MIXER</div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10px;font-weight:700;color:#cbd5e1;">
+            <span>MASTER</span>
+            <input id="dbz-vol-rng" type="range" min="0" max="100" value="${Math.round(this.audioSettings.master * 100)}" style="flex:1;accent-color:#f59e0b;" />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10px;font-weight:700;color:#cbd5e1;">
+            <span>MUSIC</span>
+            <input id="dbz-vol-music" type="range" min="0" max="100" value="${Math.round(this.audioSettings.music * 100)}" style="flex:1;accent-color:#38bdf8;" />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10px;font-weight:700;color:#cbd5e1;">
+            <span>SFX &amp; VOICE</span>
+            <input id="dbz-vol-sfx" type="range" min="0" max="100" value="${Math.round(this.audioSettings.sfx * 100)}" style="flex:1;accent-color:#f59e0b;" />
+          </label>
+        </div>
 
         <label style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:700;color:#cbd5e1;cursor:pointer;">
           <input type="checkbox" id="dbz-fps-chk" ${this.showFpsOverlay ? 'checked' : ''} style="accent-color:#38bdf8;" />
@@ -729,7 +748,7 @@ export class DBZBattleHud {
       btn.innerHTML = `<img src="${def.portraitPath}" alt="${def.name}" /><span>${def.name}</span>`;
       btn.addEventListener('mouseenter', () => this.synth.hover());
       btn.addEventListener('click', () => {
-        this.synth.confirm();
+        this.callbacks.onUiSound('select_fighter', { fighterId: id });
         this.selectedFighter0 = id;
         grid.querySelectorAll('.dbz-pick').forEach((b) => b.classList.toggle('active', b.dataset.fid === id));
         this.callbacks.onPreviewFighter(id);
@@ -764,7 +783,7 @@ export class DBZBattleHud {
       `;
       card.querySelector('button').addEventListener('click', () => {
         if (lvl < 3 && p.zeni >= it.cost) {
-          this.synth.confirm();
+          this.callbacks.onUiSound('capsule_upgrade');
           p.zeni -= it.cost;
           p.perks[it.key] = lvl + 1;
           p.battlePower += 1200;
@@ -825,8 +844,8 @@ export class DBZBattleHud {
 
     this.lobby.querySelectorAll('[data-zone]').forEach((b) => {
       b.addEventListener('click', () => {
-        this.synth.confirm();
         this.selectedZone = b.dataset.zone;
+        this.callbacks.onUiSound('zone_switch', { zoneId: this.selectedZone });
         this.lobby.querySelectorAll('[data-zone]').forEach((x) => x.classList.toggle('active', x.dataset.zone === this.selectedZone));
         this.callbacks.onSwitchZone(this.selectedZone);
       });
@@ -922,7 +941,25 @@ export class DBZBattleHud {
       this.callbacks.onReturnToTitle();
     });
     this.settings.querySelector('#dbz-qual-sel').addEventListener('change', (e) => this.callbacks.onQualityChange(e.target.value));
-    this.settings.querySelector('#dbz-vol-rng').addEventListener('input', (e) => this.callbacks.onVolumeChange(Number(e.target.value) / 100));
+    const emitAudioCfg = () => {
+      saveAudioSettings(this.audioSettings);
+      this.callbacks.onAudioSettingsChange({ ...this.audioSettings });
+      this.callbacks.onVolumeChange(this.audioSettings.master);
+    };
+    this.settings.querySelector('#dbz-vol-rng').addEventListener('input', (e) => {
+      this.audioSettings.master = Number(e.target.value) / 100;
+      emitAudioCfg();
+    });
+    this.settings.querySelector('#dbz-vol-music').addEventListener('input', (e) => {
+      this.audioSettings.music = Number(e.target.value) / 100;
+      emitAudioCfg();
+    });
+    this.settings.querySelector('#dbz-vol-sfx').addEventListener('input', (e) => {
+      const v = Number(e.target.value) / 100;
+      this.audioSettings.sfx = v;
+      this.audioSettings.voice = v;
+      emitAudioCfg();
+    });
     this.settings.querySelector('#dbz-fps-chk').addEventListener('change', (e) => {
       this.showFpsOverlay = Boolean(e.target.checked);
     });
@@ -1110,6 +1147,7 @@ export class DBZBattleHud {
     if (!me.isAwakened && me.skillStocks >= 2 && this.lobby.style.display === 'none') {
       if (!this._notifiedAwaken) {
         this._notifiedAwaken = true;
+        this.callbacks.onUiSound('awaken_ready');
         this.showContextPrompt('[R] SUPER SAIYAN', 2200);
       }
     } else if (me.isAwakened) {
