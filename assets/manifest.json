@@ -1,0 +1,252 @@
+{
+  "max_total_mb": 10.0,
+  "glb_assets": [
+    {
+      "id": "fighter_goku",
+      "category": "character",
+      "path": "assets/models/fighter_goku.glb",
+      "dimensions_m": {
+        "width": 0.675,
+        "height": 1.761,
+        "depth": 0.464
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 12000,
+      "min_depth_to_width_ratio": 0.64,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "min_animations": 12,
+      "draco": true
+    },
+    {
+      "id": "fighter_vegeta",
+      "category": "character",
+      "path": "assets/models/fighter_vegeta.glb",
+      "dimensions_m": {
+        "width": 0.624,
+        "height": 1.66,
+        "depth": 0.454
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 12000,
+      "min_depth_to_width_ratio": 0.64,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "min_animations": 12,
+      "draco": true
+    },
+    {
+      "id": "fighter_piccolo",
+      "category": "character",
+      "path": "assets/models/fighter_piccolo.glb",
+      "dimensions_m": {
+        "width": 1.312,
+        "height": 1.92,
+        "depth": 0.892
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 12000,
+      "min_depth_to_width_ratio": 0.64,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "min_animations": 12,
+      "draco": true
+    },
+    {
+      "id": "fighter_frieza",
+      "category": "character",
+      "path": "assets/models/fighter_frieza.glb",
+      "dimensions_m": {
+        "width": 0.688,
+        "height": 1.559,
+        "depth": 0.727
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 12000,
+      "min_depth_to_width_ratio": 0.64,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "min_animations": 12,
+      "draco": true
+    },
+    {
+      "id": "prop_wasteland_mesa_pillar",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_wasteland_mesa_pillar.glb",
+      "dimensions_m": {
+        "width": 11.09,
+        "height": 11.805,
+        "depth": 11.223
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 8000,
+      "require_embedded_textures": true,
+      "require_skin": false,
+      "min_animations": 0,
+      "draco": true
+    },
+    {
+      "id": "prop_wasteland_rock_arch",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_wasteland_rock_arch.glb",
+      "dimensions_m": {
+        "width": 16.495,
+        "height": 8.018,
+        "depth": 7.237
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 8000,
+      "require_embedded_textures": true,
+      "require_skin": false,
+      "min_animations": 0,
+      "draco": true
+    },
+    {
+      "id": "prop_namek_crag_spire",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_namek_crag_spire.glb",
+      "dimensions_m": {
+        "width": 11.842,
+        "height": 12.606,
+        "depth": 12.004
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 8000,
+      "require_embedded_textures": true,
+      "require_skin": false,
+      "min_animations": 0,
+      "draco": true
+    },
+    {
+      "id": "prop_namek_ajisa_tree",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_namek_ajisa_tree.glb",
+      "dimensions_m": {
+        "width": 5.702,
+        "height": 9.603,
+        "depth": 5.56
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 8000,
+      "require_embedded_textures": true,
+      "require_skin": false,
+      "min_animations": 0,
+      "draco": true
+    },
+    {
+      "id": "prop_shatter_rock_chunk",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_shatter_rock_chunk.glb",
+      "dimensions_m": {
+        "width": 2.548,
+        "height": 1.711,
+        "depth": 2.154
+      },
+      "tolerance_pct": 12.0,
+      "max_triangles": 8000,
+      "require_embedded_textures": true,
+      "require_skin": false,
+      "min_animations": 0,
+      "draco": true
+    }
+  ],
+  "visual_references": [
+    {
+      "id": "overall_gameplay",
+      "category": "overall",
+      "lookdev_camera_preset": "overall_gameplay",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/01_overall_gameplay_snapshot.png",
+      "reference": "assets/references/01_overall_gameplay_snapshot.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_overall_gameplay.png",
+      "chrome_capture": ".agents/qa_captures/chrome_overall_gameplay.png",
+      "allow_dark_mood": false
+    },
+    {
+      "id": "environment_vista",
+      "category": "environment",
+      "lookdev_camera_preset": "environment_vista",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/02_environment_world_vista.png",
+      "reference": "assets/references/02_environment_world_vista.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_environment_vista.png",
+      "chrome_capture": ".agents/qa_captures/chrome_environment_vista.png",
+      "allow_dark_mood": false
+    },
+    {
+      "id": "environment_detail",
+      "category": "environment",
+      "lookdev_camera_preset": "environment_detail",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/03_environment_arena_detail.png",
+      "reference": "assets/references/03_environment_arena_detail.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_environment_detail.png",
+      "chrome_capture": ".agents/qa_captures/chrome_environment_detail.png",
+      "allow_dark_mood": false
+    },
+    {
+      "id": "character_hero",
+      "category": "character",
+      "lookdev_camera_preset": "character_hero",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/04_character_hero_design.png",
+      "reference": "assets/references/04_character_hero_design.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_character_hero.png",
+      "chrome_capture": ".agents/qa_captures/chrome_character_hero.png",
+      "allow_dark_mood": false
+    },
+    {
+      "id": "character_action_roster",
+      "category": "character",
+      "lookdev_camera_preset": "character_action_roster",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/05_character_roster_or_action.png",
+      "reference": "assets/references/05_character_roster_or_action.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_mid_combat_bright.png",
+      "chrome_capture": ".agents/qa_captures/chrome_mid_combat_bright.png",
+      "allow_dark_mood": false
+    }
+  ],
+  "palette_60_30_10": [
+    "#8C5A3C",
+    "#2A9D8F",
+    "#A8C6DF",
+    "#FF9E00",
+    "#141B29"
+  ],
+  "palette_hex": [
+    "#8C5A3C",
+    "#2A9D8F",
+    "#A8C6DF",
+    "#FF9E00",
+    "#141B29"
+  ],
+  "lookdev_cyclorama_linear": {
+    "topLinear": [
+      0.00439,
+      0.00857,
+      0.01444
+    ],
+    "midLinear": [
+      0.00651,
+      0.01096,
+      0.01938
+    ],
+    "floorLinear": [
+      0.02956,
+      0.04092,
+      0.06301
+    ]
+  },
+  "coord_convention": {
+    "unit": "meters",
+    "up": "+Y_gltf_+Z_blender",
+    "forward": "-Z",
+    "pivot": "bottom_center"
+  }
+}

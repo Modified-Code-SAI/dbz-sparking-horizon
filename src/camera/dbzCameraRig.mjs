@@ -1,0 +1,259 @@
+/**
+ * True Third-Person Over-The-Shoulder 3D Lock-On DBZ Battle Camera
+ * (Inspired by Dragon Ball: Sparking! ZERO, DBZ: Kakarot & Budokai Tenkaichi 3).
+ *
+ * Features:
+ *  - Over-the-shoulder 3D framing looking past player fighter directly toward locked rival
+ *    across 360-degree horizontal and 0m..145m sky verticality (ZERO 2D side-view lock!).
+ *  - Dynamic FOV warp: 62 deg neutral -> 73 deg Dragon Dash -> 50 deg Beam Clash / Awakening.
+ *  - Dramatic cinematic Beam Clash side-orbit framing both straining fighters + clash sphere.
+ *  - Pointer-lock-free mouse drag orbit when Z-Search is unlocked.
+ *  - Terrain/water anti-clip clamping & Trauma-squared Perlin camera shake.
+ *  - All 5 Stage 2 `setLookDevCamera` presets + `createCalibratedLookDevCyclorama`.
+ */
+
+import * as THREE from 'three';
+import { sampleFloorOrWaterY } from '../sim/math3d.mjs';
+
+export class DBZBattleCameraRig {
+  constructor(camera, { cyclorama = null } = {}) {
+    this.camera = camera;
+    this.cyclorama = cyclorama;
+    this.pos = new THREE.Vector3(0, 10, 22);
+    this.lookTarget = new THREE.Vector3(0, 6, 0);
+    this.currentFov = 62;
+    this.trauma = 0;
+    this.time = 0;
+    this.freeYaw = 0;
+    this.freePitch = 0.14;
+    this.lookDevPreset = null;
+    this._tmpA = new THREE.Vector3();
+    this._tmpB = new THREE.Vector3();
+    this._tmpRight = new THREE.Vector3();
+  }
+
+  addTrauma(amount) {
+    this.trauma = Math.min(1.0, this.trauma + amount);
+  }
+
+  setLookDevPreset(presetId) {
+    this.lookDevPreset = presetId || null;
+    if (this.cyclorama && presetId !== 'character_hero') {
+      this.cyclorama.setVisible(false);
+    }
+  }
+
+  snapToPlayer(sim, localSlot = 0) {
+    const player = sim.fighters[localSlot] || sim.fighters[0];
+    const rival = sim.fighters[1 - localSlot] || sim.fighters[1];
+    const pHead = new THREE.Vector3(player.pos.x, player.pos.y + 1.45, player.pos.z);
+    const rHead = new THREE.Vector3(rival.pos.x, rival.pos.y + 1.25, rival.pos.z);
+    const dir = rHead.clone().sub(pHead).normalize();
+    const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+    this.pos.copy(pHead).addScaledVector(dir, -6.2).addScaledVector(right, 1.35);
+    this.pos.y += 1.65;
+    this.lookTarget.copy(pHead).lerp(rHead, 0.65);
+    this.camera.position.copy(this.pos);
+    this.camera.lookAt(this.lookTarget);
+  }
+
+  update(dt, { sim, localSlot = 0, lockOn = true, fighterRoots = [], zoneId = 'wasteland', isAttract = false } = {}) {
+    this.time += dt;
+    this.trauma = Math.max(0, this.trauma - dt * 1.45);
+
+    const player = sim.fighters[localSlot] || sim.fighters[0];
+    const rival = sim.fighters[1 - localSlot] || sim.fighters[1];
+
+    // 1. Look-Dev 5-Plate Verification Presets (exact framing parity with assets/references/01..05)
+    if (this.lookDevPreset) {
+      this._applyLookDevPreset(this.lookDevPreset, sim, fighterRoots, zoneId);
+      return;
+    }
+    if (this.cyclorama) this.cyclorama.setVisible(false);
+
+    // 2. Attract / Title Screen Heroic Live-3D Right-Side Showcase Camera (Sparking! ZERO style!)
+    // Frames the selected sculpted 3D warrior heroically across the open right 65% of the viewport
+    // with the monolithic sandstone arch, turquoise canyon river, and anime clouds sweeping behind!
+    if (isAttract) {
+      const heroY = player.pos.y;
+      const sway = Math.sin(this.time * 0.32) * 0.34;
+      const fwdX = Math.sin(player.yaw);
+      const fwdZ = Math.cos(player.yaw);
+      const rightX = Math.cos(player.yaw);
+      const rightZ = -Math.sin(player.yaw);
+
+      // Place camera 4.3m in front of the selected fighter, shifted left so fighter stands heroically on the right!
+      const camX = player.pos.x + fwdX * 4.2 + rightX * (-1.15 + sway);
+      const camZ = player.pos.z + fwdZ * 4.2 + rightZ * (-1.15 + sway);
+      let camY = heroY + 1.48;
+      const minY = sampleFloorOrWaterY(zoneId, camX, camZ) + 1.2;
+      if (camY < minY) camY = minY;
+
+      const desired = this._tmpA.set(camX, camY, camZ);
+      // Aim slightly to the left of the warrior so they occupy the right ~62% open column cleanly!
+      const aimX = player.pos.x - rightX * 0.72;
+      const aimY = heroY + 1.18;
+      const aimZ = player.pos.z - rightZ * 0.72;
+
+      this.pos.lerp(desired, Math.min(1, dt * 4.5));
+      this.lookTarget.lerp(this._tmpB.set(aimX, aimY, aimZ), Math.min(1, dt * 5.5));
+      this._setFov(48, dt);
+      this.camera.position.copy(this.pos);
+      this.camera.lookAt(this.lookTarget);
+      return;
+    }
+
+    // 3. Dramatic Mid-Air / Grounded BEAM CLASH Side-Horizon Cinematic Camera!
+    if (sim.beamClash.clash.active) {
+      const c = sim.beamClash.clash;
+      const mid = new THREE.Vector3(c.point3D.x, c.point3D.y, c.point3D.z);
+      const axis = new THREE.Vector3(c.axisAtoB.x, c.axisAtoB.y, c.axisAtoB.z).normalize();
+      const perp = new THREE.Vector3(-axis.z, 0.0, axis.x).normalize();
+      const orbit = Math.sin(this.time * 0.8) * 2.4;
+      const desired = mid.clone().addScaledVector(perp, 24.0).addScaledVector(axis, orbit);
+      desired.y = mid.y + 2.2;
+      const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 2.0;
+      if (desired.y < minY) desired.y = minY;
+      this.pos.lerp(desired, Math.min(1, dt * 8.5));
+      this.lookTarget.lerp(mid, Math.min(1, dt * 11.0));
+      this._setFov(56, dt);
+      this._applyCameraWithShake();
+      return;
+    }
+
+    // 4. Super Saiyan / Awakening Transformation Close-Up Impact Camera!
+    if (player.state === 'transform' && player.awakeningTicks > 0) {
+      const p = new THREE.Vector3(player.pos.x, player.pos.y + 1.25, player.pos.z);
+      const fwd = new THREE.Vector3(player.facingDir.x, 0, player.facingDir.z).normalize();
+      const desired = p.clone().addScaledVector(fwd, 4.4).add(new THREE.Vector3(1.1, 0.7, 0));
+      this.pos.lerp(desired, Math.min(1, dt * 9.0));
+      this.lookTarget.lerp(p, Math.min(1, dt * 12.0));
+      this._setFov(50, dt);
+      this._applyCameraWithShake();
+      return;
+    }
+
+    // 5. Signature Over-The-Shoulder 3D Lock-On Battle Camera (Sparking! ZERO / BT3)
+    const pHead = this._tmpA.set(player.pos.x, player.pos.y + 1.45, player.pos.z);
+    let targetFov = 62;
+
+    if (lockOn) {
+      const rHead = this._tmpB.set(rival.pos.x, rival.pos.y + 1.25, rival.pos.z);
+      const toRival = rHead.clone().sub(pHead);
+      const dist = Math.max(toRival.length(), 0.01);
+      const dir = toRival.divideScalar(dist);
+
+      // Right shoulder vector perpendicular to 3D line-of-sight
+      const worldUp = new THREE.Vector3(0, 1, 0);
+      this._tmpRight.crossVectors(dir, worldUp);
+      if (this._tmpRight.lengthSq() < 1e-4) this._tmpRight.set(1, 0, 0);
+      else this._tmpRight.normalize();
+
+      const isDashing = player.state === 'dragon_dash';
+      const backDist = isDashing ? 7.8 : dist < 6.0 ? 5.9 : Math.min(8.4, 6.2 + dist * 0.025);
+      const rightOff = 1.42;
+      const upOff = 1.72 - dir.y * 1.15; // Automatically ducks under player when rival is high above!
+
+      const desiredPos = pHead
+        .clone()
+        .addScaledVector(dir, -backDist)
+        .addScaledVector(this._tmpRight, rightOff);
+      desiredPos.y += upOff;
+
+      // Clamp smoothly above terrain & water surface so camera NEVER clips underground
+      const floorY = sampleFloorOrWaterY(zoneId, desiredPos.x, desiredPos.z) + 1.45;
+      if (desiredPos.y < floorY) desiredPos.y = floorY;
+
+      // Aim point blends rival position with forward shoulder sightline so both fighters stay crisp in frame
+      const lookBlend = dist < 14.0 ? 0.62 : 0.78;
+      const desiredLook = pHead.clone().lerp(rHead, lookBlend);
+
+      const spring = isDashing ? 11.5 : 8.5;
+      this.pos.lerp(desiredPos, Math.min(1, dt * spring));
+      this.lookTarget.lerp(desiredLook, Math.min(1, dt * 11.0));
+      targetFov = isDashing ? 73 : player.state === 'ki_charge' ? 56 : 62;
+    } else {
+      // Free Exploration 3D Flight Camera (DBZ: Kakarot style)
+      const cy = Math.cos(this.freeYaw);
+      const sy = Math.sin(this.freeYaw);
+      const cp = Math.cos(this.freePitch);
+      const sp = Math.sin(this.freePitch);
+      const back = new THREE.Vector3(sy * cp, sp, cy * cp);
+      const desiredPos = pHead.clone().addScaledVector(back, 7.6);
+      desiredPos.y += 1.4;
+      const floorY = sampleFloorOrWaterY(zoneId, desiredPos.x, desiredPos.z) + 1.45;
+      if (desiredPos.y < floorY) desiredPos.y = floorY;
+      this.pos.lerp(desiredPos, Math.min(1, dt * 9.0));
+      this.lookTarget.lerp(pHead.clone().addScaledVector(back, -12.0), Math.min(1, dt * 10.0));
+      targetFov = player.state === 'dragon_dash' ? 74 : 64;
+    }
+
+    this._setFov(targetFov, dt);
+    this._applyCameraWithShake();
+  }
+
+  _setFov(target, dt) {
+    this.currentFov += (target - this.currentFov) * Math.min(1, dt * 7.5);
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  _applyCameraWithShake() {
+    const shake = this.trauma * this.trauma;
+    const sx = (Math.sin(this.time * 43.0) + Math.cos(this.time * 67.0)) * 0.24 * shake;
+    const sy = (Math.cos(this.time * 39.0) + Math.sin(this.time * 59.0)) * 0.20 * shake;
+    this.camera.position.set(this.pos.x + sx, this.pos.y + sy, this.pos.z);
+    this.camera.lookAt(this.lookTarget.x + sx * 0.35, this.lookTarget.y + sy * 0.35, this.lookTarget.z);
+  }
+
+  _applyLookDevPreset(presetId, sim, fighterRoots, zoneId) {
+    const p0 = sim.fighters[0];
+    const p1 = sim.fighters[1];
+    this.camera.fov = 56;
+    if (presetId === 'overall_gameplay') {
+      // Exact Over-The-Shoulder 3D aerial standoff matching Plate 01 (close Goku shoulder + rich canyon cliffs + Vegeta!)
+      if (this.cyclorama) this.cyclorama.setVisible(false);
+      const a = new THREE.Vector3(p0.pos.x, p0.pos.y + 1.38, p0.pos.z);
+      const b = new THREE.Vector3(p1.pos.x, p1.pos.y + 1.25, p1.pos.z);
+      const dir = b.clone().sub(a).normalize();
+      const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+      this.camera.fov = 52;
+      this.camera.position.copy(a).addScaledVector(dir, -1.92).addScaledVector(right, 0.72);
+      this.camera.position.y = a.y + 0.48;
+      this.camera.lookAt(a.clone().lerp(b, 0.62).add(new THREE.Vector3(0, -1.18, 0)));
+    } else if (presetId === 'environment_vista') {
+      // Sweeping elevated canyon & river vista matching Plate 02 (airy bright sky top 40%, red-ochre canyon left, river right!)
+      if (this.cyclorama) this.cyclorama.setVisible(false);
+      this.camera.fov = 56;
+      this.camera.position.set(-34, 16.5, 36);
+      this.camera.lookAt(14, 12.2, -30);
+    } else if (presetId === 'environment_detail') {
+      // Unobstructed sunlit cracked 1024px sandstone plateau foreground looking toward Hero Stone Arch & river (Plate 03!)
+      if (this.cyclorama) this.cyclorama.setVisible(false);
+      this.camera.fov = 50;
+      const y = sampleFloorOrWaterY(zoneId, -22, 10);
+      this.camera.position.set(-22, y + 3.4, 10);
+      this.camera.lookAt(0, y + 3.6, -24);
+    } else if (presetId === 'character_hero') {
+      // Calibrated Linear Studio Cyclorama full-body 3/4 hero lookdev matching Plate 04 (100% uncropped hair-to-boots!)
+      const focus = new THREE.Vector3(p0.pos.x, p0.pos.y + 0.89, p0.pos.z);
+      if (this.cyclorama) this.cyclorama.setVisible(true, focus);
+      const fwd = new THREE.Vector3(Math.sin(p0.yaw), 0, Math.cos(p0.yaw)).normalize();
+      const rgt = new THREE.Vector3(fwd.z, 0, -fwd.x);
+      this.camera.fov = 34.4;
+      this.camera.position.copy(focus).addScaledVector(fwd, 2.86).addScaledVector(rgt, 0.28);
+      this.camera.position.y = p0.pos.y + 0.90;
+      this.camera.lookAt(p0.pos.x, p0.pos.y + 0.88, p0.pos.z);
+    } else if (presetId === 'character_action_roster') {
+      // 4-Fighter Roster Lineup grounded on twilight sunset canyon plateau (fills ~80% height matching Plate 05!)
+      if (this.cyclorama) this.cyclorama.setVisible(false);
+      const gy = sampleFloorOrWaterY(zoneId, -18, 18);
+      this.camera.fov = 41;
+      this.camera.position.set(-18.0, gy + 1.05, 22.8);
+      this.camera.lookAt(-18.0, gy + 1.00, 18.0);
+    }
+    this.camera.updateProjectionMatrix();
+  }
+}

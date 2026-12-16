@@ -1,0 +1,118 @@
+/**
+ * Canonical Playable DBZ Warrior Roster Definitions (Rules + Visual Palette Contracts).
+ * Zero DOM / Zero Three.js dependencies.
+ */
+
+export const FIGHTERS_DATA = {
+  goku: {
+    id: 'goku',
+    name: 'GOKU',
+    subtitle: 'Z-End Martial Artist',
+    awakenedName: 'SUPER SAIYAN GOKU',
+    modelPath: './assets/models/fighter_goku.glb',
+    portraitPath: './assets/ui/portrait_goku.png',
+    heightM: 1.82,
+    maxHp: 1000,
+    baseSpeedMult: 1.02,
+    baseDmgMult: 1.0,
+    awakenedSpeedMult: 1.18,
+    awakenedDmgMult: 1.25,
+    accentHex: '#f97316',
+    auraHex: '#ff9e00',
+    awakenedAuraHex: '#fbbf24',
+    beamName: 'KAMEHAMEHA',
+    awakenedBeamName: 'SUPER KAMEHAMEHA',
+    beamHex: '#38bdf8',
+    awakenedBeamHex: '#60a5fa',
+    aiStyle: 'rushdown_saiyan',
+  },
+  vegeta: {
+    id: 'vegeta',
+    name: 'VEGETA',
+    subtitle: 'Saiyan Prince',
+    awakenedName: 'SUPER SAIYAN VEGETA',
+    modelPath: './assets/models/fighter_vegeta.glb',
+    portraitPath: './assets/ui/portrait_vegeta.png',
+    heightM: 1.72,
+    maxHp: 980,
+    baseSpeedMult: 1.05,
+    baseDmgMult: 1.02,
+    awakenedSpeedMult: 1.17,
+    awakenedDmgMult: 1.26,
+    accentHex: '#3b82f6',
+    auraHex: '#38bdf8',
+    awakenedAuraHex: '#fbbf24',
+    beamName: 'GALICK GUN',
+    awakenedBeamName: 'FINAL FLASH',
+    beamHex: '#c084fc',
+    awakenedBeamHex: '#facc15',
+    aiStyle: 'tactical_zoner',
+  },
+  piccolo: {
+    id: 'piccolo',
+    name: 'PICCOLO',
+    subtitle: 'Namekian Strategist',
+    awakenedName: 'ORANGE PICCOLO',
+    modelPath: './assets/models/fighter_piccolo.glb',
+    portraitPath: './assets/ui/portrait_piccolo.png',
+    heightM: 1.96,
+    maxHp: 1060,
+    baseSpeedMult: 0.98,
+    baseDmgMult: 1.01,
+    awakenedSpeedMult: 1.15,
+    awakenedDmgMult: 1.24,
+    accentHex: '#10b981',
+    auraHex: '#34d399',
+    awakenedAuraHex: '#fb923c',
+    beamName: 'SPECIAL BEAM CANNON',
+    awakenedBeamName: 'MAKANKOSAPPO OVERDRIVE',
+    beamHex: '#f59e0b',
+    awakenedBeamHex: '#fb923c',
+    aiStyle: 'tactical_zoner',
+  },
+  frieza: {
+    id: 'frieza',
+    name: 'FRIEZA',
+    subtitle: 'Galactic Emperor',
+    awakenedName: 'GOLDEN FRIEZA',
+    modelPath: './assets/models/fighter_frieza.glb',
+    portraitPath: './assets/ui/portrait_frieza.png',
+    heightM: 1.64,
+    maxHp: 960,
+    baseSpeedMult: 1.08,
+    baseDmgMult: 1.0,
+    awakenedSpeedMult: 1.22,
+    awakenedDmgMult: 1.25,
+    accentHex: '#c026d3',
+    auraHex: '#e879f9',
+    awakenedAuraHex: '#fde047',
+    beamName: 'DEATH WAVE',
+    awakenedBeamName: 'GOLDEN SUPERNOVA BEAM',
+    beamHex: '#f43f5e',
+    awakenedBeamHex: '#fb7185',
+    aiStyle: 'emperor_overwhelming',
+  },
+};
+
+export const FIGHTER_IDS = Object.keys(FIGHTERS_DATA);
+
+export const ZONES_DATA = {
+  wasteland: {
+    id: 'wasteland',
+    name: 'GIZARD WASTELAND',
+    subtitle: 'Earth Canyon Badlands & River Valley',
+    waterHex: '#2a9d8f',
+    defaultMood: 'photoreal_daylight',
+  },
+  namek: {
+    id: 'namek',
+    name: 'PLANET NAMEK',
+    subtitle: 'Emerald Archipelago & Dual-Sun Sea',
+    waterHex: '#14b8a6',
+    defaultMood: 'high_fantasy_day',
+  },
+};
+
+export function getFighterDef(id) {
+  return FIGHTERS_DATA[id] || FIGHTERS_DATA.goku;
+}

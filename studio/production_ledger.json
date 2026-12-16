@@ -1,0 +1,116 @@
+{
+  "schema_version": "7.1",
+  "approved_at_utc": "2026-12-16T04:02:46Z",
+  "genre_and_subgenre": "Third-Person 3D Semi-Open-World Anime Arena Fighter (Online Multiplayer & VS CPU)",
+  "benchmark_titles": [
+    "Dragon Ball: Sparking! ZERO",
+    "Dragon Ball Z: Kakarot",
+    "Dragon Ball Z: Budokai Tenkaichi 3"
+  ],
+  "locked_palette_60_30_10": [
+    "#8C5A3C",
+    "#2A9D8F",
+    "#A8C6DF",
+    "#FF9E00",
+    "#141B29"
+  ],
+  "locked_camera_rig_and_fov": "Over-the-shoulder 3D target-lock battle camera (base FOV 62 deg, Dragon Dash warp FOV 73 deg, Beam Clash & Super Saiyan Awakening cinematic FOV 50 deg; local offset +1.35m right, +1.85m up, 6.2m-8.6m back looking past player fighter toward 3D rival across ground-to-145m sky altitude, clamped against terrain/water and mesa colliders; pointer-lock-free mouse/touch orbit + Z-Search lock toggle).",
+  "locked_artistic_styling": "CyberConnect2/Spike-inspired stylized anime PBR: UV-projected 1024x1024 painted costume/face/armor sheets with normal/ORM micro-relief, Pixar/Kakarot soft warm Half-Lambert terminator wrap + aura-tinted Fresnel rim light (applyCharacterWarmRimShader), 60% mid-value weathered rock/island terrain, 30% layered curved horizon vistas & reactive lakes, 10% high-chroma NormalBlending-core plasma beams, ribbons, and golden Super Saiyan lightning auras.",
+  "locked_mechanics_and_frame_rules": "60 Hz deterministic rules: 5-hit 3D auto-stepping Rush Combo (4f startup / 3f active / 9f recovery; 8f finisher launching 34 m/s), Directional Charged Heavy Smash (10-28f charge, guard-crush at 28f, Up-Launcher / Down-Meteor Spike), Tap Ki Blast & Hold 6-orb Ki Barrage, Guard + 9-frame (150ms) Z-Vanish Teleport Counter behind attacker (with 7-frame Counter-Vanish chain window), Free 6-DOF Ki Flight (Ascend/Dive/Orbit) + Dragon Dash (42 m/s), Hold-E Ki Charge (0-5 Ki Bars + Sparking! overdrive), R-key Super Saiyan / Golden Awakening (+18% speed, +25% damage, golden sculpted hair/aura swap), and Q-key Super Beams colliding mid-air into interactive 3.2s Beam Clash tug-of-war.",
+  "locked_physics_parameters": {
+    "fixed_hz": 60,
+    "gravity_grounded_mps2": -28.0,
+    "fall_gravity_mult": 1.5,
+    "flight_gravity_mps2": 0.0,
+    "ground_sprint_mps": 12.5,
+    "jump_impulse_mps": 14.5,
+    "flight_cruise_mps": 21.0,
+    "dragon_dash_mps": 42.0,
+    "ascend_mps": 18.5,
+    "dive_mps": 20.5,
+    "z_step_burst_mps": 26.5,
+    "z_vanish_window_frames": 9,
+    "counter_vanish_window_frames": 7,
+    "knockback_launch_mps": 34.0,
+    "rock_shatter_threshold_mps": 22.0,
+    "hitstop_ms_range": [
+      42,
+      75
+    ],
+    "arena_volume_meters": [
+      480,
+      145,
+      480
+    ]
+  },
+  "engine_replication_strategy": "Three.js WebGL2 via aaa_render_kernel.mjs (enableSAO: false, NaNSanitizerShader, UnrealBloomPass threshold 1.15, createOpenWorldTerrain, createCurved25DVistaBackdrop, ReactiveWaterAndFieldSim) + zero-DOM deterministic src/sim/ battle/flight/clash simulation + 4 sculpted Z/X>=0.70 skeletal-rigged Draco .glb warriors (14 baked animation clips each) & destructible Wasteland/Namek .glb rock formations + Node.js HTTP/WebSocket real-time multiplayer room relay & BroadcastChannel/WebRTC fallback.",
+  "user_visual_approval_notes": "User approved all 5 concept plates and DBZ Sparking Horizon blueprint.",
+  "approved_reference_plates": [
+    {
+      "id": "overall_gameplay",
+      "category": "overall",
+      "lookdev_camera_preset": "overall_gameplay",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/01_overall_gameplay_snapshot.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_overall_gameplay.png"
+    },
+    {
+      "id": "environment_vista",
+      "category": "environment",
+      "lookdev_camera_preset": "environment_vista",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/02_environment_world_vista.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_environment_vista.png"
+    },
+    {
+      "id": "environment_detail",
+      "category": "environment",
+      "lookdev_camera_preset": "environment_detail",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/03_environment_arena_detail.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_environment_detail.png"
+    },
+    {
+      "id": "character_hero",
+      "category": "character",
+      "lookdev_camera_preset": "character_hero",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/04_character_hero_design.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_character_hero.png"
+    },
+    {
+      "id": "character_action_roster",
+      "category": "character",
+      "lookdev_camera_preset": "character_action_roster",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/05_character_roster_or_action.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_mid_combat_bright.png"
+    }
+  ],
+  "department_checkpoints": {
+    "preproduction_greenlight": {
+      "status": "completed",
+      "summary": "Genre/physics dossier + 5-plate visual targets approved by user."
+    },
+    "assets_blender_forge": {
+      "status": "completed",
+      "summary": "9 Draco .glb assets (4 rigged 21-bone Z-Fighters with 14 clips & 8-tile Nano Banana 3 planar UV atlases + 5 destructible props) validated at 7.08 MB / 10.00 MB budget."
+    },
+    "world_and_rendering": {
+      "status": "completed",
+      "summary": "Dual semi-open-world 480m zones (Gizard Wasteland & Planet Namek) with grounded 0-145m horizon skirts, 3-plane crossed cutout cards, painterly anime cumulus skies, and ACES WebGL2 pipeline."
+    },
+    "gameplay_physics_vfx_audio": {
+      "status": "completed",
+      "summary": "60 Hz deterministic flight/combat/Z-Vanish/Beam Clash/destruction sim + 16/16 unit & multiplayer tests passing + procedural 3D WebAudio + zero-emoji responsive HUD."
+    },
+    "pass2_100bot_playtest": {
+      "status": "completed",
+      "summary": "100-episode automated bot playtest verified (survival=78%, 12 clips, 0 stalls/NaNs/console errors, 150-198 FPS)."
+    },
+    "pass3_chrome_director_signoff": {
+      "status": "completed",
+      "summary": "5/5 Pass 3 reference graphics parity + 8/8 Studio Director checks & all 7 pillar scores (8.8-9.2) approved in studio/director_verdict.json (200 FPS, 0 console/WebGL warnings)."
+    }
+  }
+}

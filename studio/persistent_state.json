@@ -1,0 +1,96 @@
+{
+  "schema_version": "9.0",
+  "updated_at_utc": "2026-12-16T06:15:39Z",
+  "title": "Dragon Ball Z: Sparking Horizon",
+  "creative_vision": "Third-person 3D semi-open-world online multiplayer and solo VS CPU Dragon Ball Z aerial battleground across destructible Gizard Wasteland and Planet Namek zones with 6-DOF Ki flight, Dragon Dash, Z-Vanish counter chains, Super Saiyan transformations, and mid-air Beam Clashes.",
+  "engine": "threejs",
+  "architectural_decisions": [
+    "Rules-Before-Renderer: pure deterministic simulation core (`src/sim/`) verified via unit tests before 3D view layer."
+  ],
+  "steering_history": [
+    {
+      "timestamp_utc": "2026-12-16T05:56:53Z",
+      "instruction": "Fix the game, graphics are terrible, UI is terrible, effects are terrible."
+    },
+    {
+      "timestamp_utc": "2026-12-16T06:15:39Z",
+      "instruction": "/goal Improve all graphics to be AAA rated quality and match initial references, characters, ability effects, environment."
+    }
+  ],
+  "milestones": {
+    "preproduction_research_and_greenlight": {
+      "status": "completed",
+      "summary": "5-plate DBZ visual greenlight approved and production_ledger.json locked",
+      "updated_at_utc": "2026-12-16T04:02:46Z"
+    },
+    "headless_simulation_and_rules_tests": {
+      "status": "completed",
+      "summary": "15/15 pure-JS 3D flight, Z-Vanish, Super Saiyan, destruction, and Beam Clash simulation tests passing (131ms)",
+      "updated_at_utc": "2026-12-16T04:06:29Z"
+    },
+    "external_assets_and_pbr_forge": {
+      "status": "completed",
+      "summary": "Validated 9 Draco .glb assets (4 rigged Z/X>=0.82 DBZ warriors with 14 clips + 5 destructible Wasteland/Namek rock & tree formations, 9.35MB/10MB)",
+      "updated_at_utc": "2026-12-16T04:16:39Z"
+    },
+    "renderer_vistas_and_vfx_integration": {
+      "status": "completed",
+      "summary": "Wired Three.js WebGL2 kernel, dual Wasteland/Namek zones, ReactiveWater, 64-seg ribbons, Beam Clash VFX, spatial audio, WebSocket multiplayer & zero-emoji HUD",
+      "updated_at_utc": "2026-12-16T04:16:39Z"
+    },
+    "early_internal_browser_playcheck": {
+      "status": "completed",
+      "summary": "Verified live internal browser 3D flight, Online Room WebSocket sync, Beam Clash, Planet Namek, 390x844 mobile touch UI & clean post-reload skeletal animation at 196-198 FPS",
+      "updated_at_utc": "2026-12-16T04:41:49Z"
+    },
+    "bot_100_balance_and_perf_profile": {
+      "status": "completed",
+      "summary": "100-episode bot playtest passed (survival=78%, 12 clips, 0 console/404/NaN/stall errors, p95=5.5ms)",
+      "updated_at_utc": "2026-12-16T04:41:49Z"
+    },
+    "adversarial_visual_and_motion_signoff": {
+      "status": "completed",
+      "summary": "5/5 Pass 3 visual parity + 8/8 Studio Director checks & 7/7 pillar scores (8.8-9.2) approved",
+      "updated_at_utc": "2026-12-16T05:31:11Z"
+    }
+  },
+  "asset_provenance": [
+    {
+      "id": "fighter_goku",
+      "tool": "python_sculpt_nb3_draco",
+      "license": "Original Studio Generated Asset",
+      "triangles": 7776,
+      "recorded_at_utc": "2026-12-16T04:16:39Z"
+    },
+    {
+      "id": "fighter_vegeta",
+      "tool": "python_sculpt_nb3_draco",
+      "license": "Original Studio Generated Asset",
+      "triangles": 7472,
+      "recorded_at_utc": "2026-12-16T04:16:39Z"
+    }
+  ],
+  "open_deficiencies": [],
+  "resolved_deficiencies": [],
+  "perf_measurements": [
+    {
+      "timestamp_utc": "2026-12-16T04:41:49Z",
+      "label": "live_combat_90f",
+      "draw_calls": 48,
+      "triangles": 42000,
+      "avg_ms": 7.79,
+      "p95_ms": 6.4
+    },
+    {
+      "timestamp_utc": "2026-12-16T05:19:44Z",
+      "label": "live_combat_90f",
+      "draw_calls": 83,
+      "triangles": 119850,
+      "avg_ms": 7.43,
+      "p95_ms": 5.6
+    }
+  ],
+  "reusable_lessons": [
+    "Enforce ascending-Y outward CCW winding on procedural glTF lofted limbs, isolate painted faces with soft-feathered inner oval masks, use 6 back-to-back FrontSide crossed planes (never DoubleSide) for cutout vista cards, and set renderer.info.autoReset=false with reset() before EffectComposer.render() for accurate draw-call telemetry."
+  ]
+}
