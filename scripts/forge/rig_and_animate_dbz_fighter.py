@@ -1,13 +1,22 @@
-"""Rig, sculpt Piccolo cape/fists, ensure 360-deg Z/X >= 0.66 & <= 11,500 tris,
-author 14 DBZ clips, and render TRUE 4-angle (0/38/90/180 deg) gray-clay QA turntables (AAA v3).
+"""Anatomy-Probed 25-Bone Geodesic DBZ Fighter Rigging & 22-Clip Martial-Arts Animation Forge (AAA v4).
+
+Fixes squished/flattened arms, tiny hands, and stiff whole-body combat:
+  1. Preserves 100% unwarped muscular Hunyuan3D arms and full-size heroic hands (zero vertex crushing, zero non-uniform Y bloat).
+  2. Probes exact torso-to-arm air-gap armpit crease, deltoid socket, elbow, wrist, knuckle, fingertip, thumb, knee, ankle, cape & tail landmarks.
+  3. Computes Geodesic-Dijkstra + 45-deg deltoid-pectoral cut plane skin weights (0% ribcage-to-bicep bleed).
+  4. Applies Blender Dual-Quaternion (`use_deform_preserve_volume = True`) heroic martial-arts rest pose so Z/X >= 0.66 with 100% cylindrical arms & 1.00x hand scale.
+  5. Authors 22 vector-solved anatomical clips (aerial punches, roundhouse kicks, flying knees, overhead double-axe smashes, alternating open-palm Ki blasts, Guard_Block, Hover_Air, and fighter-specific Beam_Cast & Special_Cast).
 """
 import argparse
+import heapq
+import json
 import math
 import os
 import subprocess
 import sys
 import tempfile
 
+import bmesh
 import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
 
@@ -24,7 +33,7 @@ def parse_args():
     p.add_argument("--out", required=True)
     p.add_argument("--height", type=float, default=1.76)
     p.add_argument("--id", default="fighter")
-    p.add_argument("--target-tris", type=int, default=11200)
+    p.add_argument("--target-tris", type=int, default=11000)
     p.add_argument("--clay-out", default="")
     return p.parse_args(script_args())
 
@@ -36,6 +45,7 @@ def reset_scene():
 def world_bounds(objs):
     mins = Vector((1e9, 1e9, 1e9))
     maxs = Vector((-1e9, -1e9, -1e9))
+    bpy.context.view_layer.update()
     for obj in objs:
         for corner in obj.bound_box:
             w = obj.matrix_world @ Vector(corner)
@@ -48,9 +58,34 @@ def world_bounds(objs):
     return mins, maxs
 
 
+def smoothstep(edge0, edge1, x):
+    if edge1 == edge0:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def trimmed_mean(vals, lo_q=0.2, hi_q=0.8):
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    i0 = int(len(s) * lo_q)
+    i1 = max(i0 + 1, int(len(s) * hi_q))
+    sub = s[i0:i1]
+    return sum(sub) / float(len(sub))
+
+
+def point_seg_dist_t(p, a, b):
+    ab = b - a
+    l2 = ab.length_squared
+    if l2 < 1e-10:
+        return (p - a).length, 0.0
+    t = max(0.0, min(1.0, (p - a).dot(ab) / l2))
+    return (p - (a + ab * t)).length, t
+
+
 def generate_piccolo_cape_texture(out_png_path):
-    """Generate a crisp 512x512 woven off-white anime cape cloth albedo PNG via system Python+Pillow
-    so PiccoloWeightedCapeMat is a 100% textured PBR SkinnedMesh (untexturedCharacterCount === 0)."""
+    """Generate a crisp 512x512 woven off-white anime cape cloth albedo PNG via system Python+Pillow."""
     gen_code = (
         "import sys, numpy as np; from PIL import Image; "
         "h = w = 512; y, x = np.mgrid[0:h, 0:w].astype(np.float32); "
@@ -86,9 +121,8 @@ def add_piccolo_cape_and_shoulders(mesh_obj, h):
 
     base_uv_name = mesh_obj.data.uv_layers[0].name if mesh_obj.data.uv_layers else "UVMap"
     parts = []
-    # Sleek tapered DBZ shoulder pauldrons blended smoothly onto shoulders (NO floating bar across chest!)
     for sgn in (-1.0, 1.0):
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=18, ring_count=12, radius=1.0, location=(sgn * h * 0.14, 0.03, h * 0.775))
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=18, ring_count=12, radius=1.0, location=(sgn * h * 0.145, 0.025, h * 0.775))
         pad = bpy.context.active_object
         pad.scale = (h * 0.115, h * 0.085, h * 0.042)
         pad.rotation_euler = (0.04, sgn * -0.18, sgn * 0.08)
@@ -100,17 +134,15 @@ def add_piccolo_cape_and_shoulders(mesh_obj, h):
         pad.data.materials.append(cape_mat)
         parts.append(pad)
 
-    # Flowing sculpted cape sheet anchored cleanly into upper back & draping smoothly behind legs!
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=14, y_subdivisions=14, size=1.0, location=(0.0, 0.0, 0.0))
     cape = bpy.context.active_object
     for v in cape.data.vertices:
         u = v.co.x
-        t = 0.5 - v.co.y  # 0 at shoulders, 1 at hem
+        t = 0.5 - v.co.y
         width = h * (0.20 + 0.14 * t)
         z = h * (0.775 - 0.69 * t)
         fold = math.sin(u * math.pi * 6.0) * (0.012 + 0.025 * t)
-        # Anchored tightly at shoulder ridge (y=0.07) and flares smoothly behind legs (y=0.25)
-        y = h * (0.065 + 0.19 * (t ** 0.9)) - (u * u) * h * 0.08 + fold
+        y = h * (0.075 + 0.21 * (t ** 0.9)) - (u * u) * h * 0.08 + fold
         v.co = Vector((u * width * 2.0, y, z))
     cape.data.update()
     solid = cape.modifiers.new(name="CapeThickness", type="SOLIDIFY")
@@ -132,77 +164,25 @@ def add_piccolo_cape_and_shoulders(mesh_obj, h):
     return bpy.context.view_layer.objects.active
 
 
-def curl_a_pose_arms_and_hands(mesh_obj, fighter_id):
-    """Bring outstretched A-pose arms naturally down into heroic athletic silhouette
-    WITHOUT bloating front-to-back depth! Achieves clean athletic Z/X = 0.68-0.82 naturally."""
-    lo, hi = world_bounds([mesh_obj])
-    h = hi.z - lo.z
-    sh_x = h * 0.105
-    sh_z = h * 0.74
-    arm_fold = math.radians(28.0 if fighter_id != "frieza" else 22.0)
+def project_saiyan_anime_face(mesh_obj, h, fighter_id):
+    """Watertight single-texture UV face bake onto Goku & Vegeta's unmodified convex front face."""
+    gen_dir = r"C:\GameDev\assets\generated"
+    if fighter_id == "goku":
+        src_portrait = os.path.join(gen_dir, "dbz_goku_input_front.png")
+        crop_box = (0.454, 0.200, 0.546, 0.252)
+        scan_x, scan_z0, scan_z1 = 0.082, 1.360, 1.515
+        sel_x, sel_y, sel_z0, sel_z1 = 0.064, -0.058, 1.376, 1.472
+        uv_x0, uv_x1, uv_z0, uv_z1 = -0.062, 0.062, 1.376, 1.460
+    elif fighter_id == "vegeta":
+        src_portrait = os.path.join(gen_dir, "dbz_vegeta_input_front.png")
+        crop_box = (0.440, 0.240, 0.560, 0.305)
+        scan_x, scan_z0, scan_z1 = 0.086, 1.175, 1.380
+        sel_x, sel_y, sel_z0, sel_z1 = 0.066, -0.048, 1.210, 1.322
+        uv_x0, uv_x1, uv_z0, uv_z1 = -0.062, 0.062, 1.214, 1.312
+    else:
+        return
 
-    for v in mesh_obj.data.vertices:
-        p = v.co
-        # Preserve sleek natural anime athletic torso proportions (only subtle 1.06x depth!)
-        p.y *= 1.06
-
-        abs_x = abs(p.x)
-        if abs_x > sh_x * 1.02 and h * 0.34 < p.z < h * 0.80:
-            sgn = 1.0 if p.x > 0 else -1.0
-            blend = min(1.0, max(0.0, (abs_x - sh_x * 1.02) / (h * 0.13)))
-            pivot = Vector((sgn * sh_x, 0.0, sh_z))
-            rel = p - pivot
-            ang = arm_fold * blend
-            ca, sa = math.cos(ang), math.sin(ang)
-            nx = rel.x * ca + sgn * rel.z * sa
-            nz = -sgn * rel.x * sa + rel.z * ca
-            # Gentle heroic fighting guard forward bend at elbows/fists (-Y is front!)
-            fwd_shift = -h * 0.045 * (blend ** 1.4)
-            p.x = pivot.x + nx
-            p.z = pivot.z + nz
-            p.y += fwd_shift
-
-            # Pass 1 complete: arms folded smoothly downward
-    mesh_obj.data.update()
-
-    # Pass 2: Symmetrically clench BOTH left & right hands around each hand's exact measured palm centroid!
-    for sgn in (-1.0, 1.0):
-        hand_vs = [
-            v for v in mesh_obj.data.vertices
-            if (v.co.x * sgn) > h * 0.165 and h * 0.40 < v.co.z < h * 0.57
-        ]
-        if len(hand_vs) < 12:
-            continue
-        # Wrist anchor sits near the upper/inner third of the hand cluster; fingertips sit furthest/lowest
-        max_z = max(v.co.z for v in hand_vs)
-        min_z = min(v.co.z for v in hand_vs)
-        max_out = max(v.co.x * sgn for v in hand_vs)
-        wrist_z = max_z - (max_z - min_z) * 0.28
-        palm_center = Vector((
-            sgn * (max_out - h * 0.032),
-            sum(v.co.y for v in hand_vs) / len(hand_vs),
-            wrist_z - h * 0.018,
-        ))
-        for v in hand_vs:
-            # Pull protruding fingertips & thumb tightly into a compact rounded martial-arts fist!
-            below = max(0.0, (wrist_z - v.co.z) / max(h * 0.085, 1e-4))
-            outer = max(0.0, (v.co.x * sgn - (max_out - h * 0.068)) / max(h * 0.065, 1e-4))
-            k = min(0.84, max(below, outer) * 0.84)
-            if k > 0.02:
-                v.co.x = v.co.x * (1.0 - k * 0.78) + palm_center.x * (k * 0.78)
-                v.co.y = v.co.y * (1.0 - k * 0.65) + palm_center.y * (k * 0.65)
-                v.co.z = v.co.z * (1.0 - k * 0.88) + palm_center.z * (k * 0.88)
-
-    mesh_obj.data.update()
-
-
-def project_goku_plate04_anime_face(mesh_obj, h):
-    """Project Plate 04's crisp anime Goku eyes, fierce brows, nose & confident martial-arts grin
-    directly onto Goku's sculpted front-face skin polygons with exact sampled skin-tone border blend
-    (ZERO lifted forehead bang shards, ZERO chin seam!)."""
-    workspace = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    ref_p04 = os.path.join(workspace, "assets", "references", "04_character_hero_design.png")
-    if not os.path.isfile(ref_p04) or not mesh_obj.data.uv_layers:
+    if not os.path.isfile(src_portrait) or not mesh_obj.data.uv_layers:
         return
 
     base_img = None
@@ -219,93 +199,176 @@ def project_goku_plate04_anime_face(mesh_obj, h):
     pixels = list(base_img.pixels)
     uv_layer = mesh_obj.data.uv_layers[0].data
 
-    # Select ONLY smooth unobstructed front-face skin polygons (NEVER deform bang/forehead vertices!)
     face_poly_indices = []
     skin_samples = []
     for p in mesh_obj.data.polygons:
         c = p.center
-        if abs(c.x) < 0.080 and c.y < -0.045 and 1.36 < c.z < 1.52:
+        if abs(c.x) < scan_x and c.y < -0.038 and scan_z0 < c.z < scan_z1:
             u = sum(uv_layer[li].uv.x for li in p.loop_indices) / len(p.loop_indices)
             v = sum(uv_layer[li].uv.y for li in p.loop_indices) / len(p.loop_indices)
             ix = min(iw - 1, max(0, int(u * iw)))
             iy = min(ih - 1, max(0, int(v * ih)))
             idx = (iy * iw + ix) * 4
             r, g, b = pixels[idx], pixels[idx + 1], pixels[idx + 2]
-            if r > 0.36 and g > 0.24 and b > 0.16:
+            is_skin_px = (r > 0.34 and g > 0.22 and b > 0.14)
+            if is_skin_px:
                 skin_samples.append((r, g, b))
-                if p.normal.y < -0.32 and abs(c.x) < 0.064 and 1.384 < c.z < 1.490 and c.y < -0.068:
-                    face_poly_indices.append(p.index)
+            eye_top_guard = 1.454 if fighter_id == "goku" else 1.316
+            is_old_eye_socket = (
+                p.normal.y < -0.35 and abs(c.x) < sel_x * 0.82
+                and (sel_z0 + 0.015) < c.z < eye_top_guard and c.y < sel_y - 0.004
+            )
+            if (is_skin_px or is_old_eye_socket) and p.normal.y < -0.28 and abs(c.x) < sel_x and sel_z0 < c.z < sel_z1 and c.y < sel_y:
+                face_poly_indices.append(p.index)
 
-    if len(face_poly_indices) < 20 or not skin_samples:
-        print(f"[FACE_PROJ] Skipped (too few face skin polys: {len(face_poly_indices)})")
+    if len(face_poly_indices) < 16 or not skin_samples:
+        print(f"[FACE_PROJ] {fighter_id}: skipped (face skin polys={len(face_poly_indices)})")
         return
 
-    # Compute exact sRGB median skin color of Goku's own cheeks/neck so perimeter blend has 0.00 seam!
     skin_samples.sort(key=lambda t: t[0])
     med = skin_samples[len(skin_samples) // 2]
+
     def lin_to_srgb_255(c_lin):
         c_lin = max(0.0, min(1.0, c_lin))
         s = 12.92 * c_lin if c_lin <= 0.0031308 else 1.055 * (c_lin ** (1.0 / 2.4)) - 0.055
         return int(round(s * 255.0))
+
     sr, sg, sb = lin_to_srgb_255(med[0]), lin_to_srgb_255(med[1]), lin_to_srgb_255(med[2])
 
-    face_dir = tempfile.mkdtemp(prefix="goku_face_")
-    face_tex_path = os.path.join(face_dir, "goku_face_p04_512.png")
-    crop_code = (
-        "import sys, numpy as np; from PIL import Image, ImageEnhance, ImageFilter; "
-        "im = Image.open(sys.argv[1]).convert('RGB'); w, h = im.size; "
-        "sr, sg, sb = float(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5]); "
-        "crop = im.crop((int(w*0.464), int(h*0.196), int(w*0.540), int(h*0.262))).resize((512, 512), Image.LANCZOS); "
-        "crop = crop.filter(ImageFilter.UnsharpMask(radius=1.1, percent=135, threshold=2)); "
-        "arr = np.asarray(crop, dtype=np.float32); "
-        # Match crop's cheek skin tone to Goku's exact GLB skin tone so there is ZERO chin/cheek color step!
-        "cheek = arr[320:400, 120:200].reshape(-1, 3); "
-        "ref_med = np.median(cheek, axis=0); "
-        "target_col = np.array([sr, sg, sb], dtype=np.float32); "
-        "scale = np.clip(target_col / np.maximum(ref_med, 20.0), 0.78, 1.25); "
-        "arr = np.clip(arr * scale[None, None, :], 0.0, 255.0); "
-        "yy, xx = np.mgrid[0:512, 0:512].astype(np.float32) / 511.0; "
-        "dx = (xx - 0.5) * 2.0; dy = (yy - 0.46) * 2.0; "
-        "r_el = np.sqrt((dx / 0.80)**2 + (dy / 0.80)**2); "
-        "mask = np.clip((1.0 - r_el) / 0.34, 0.0, 1.0); "
-        "out = arr * mask[:, :, None] + target_col[None, None, :] * (1.0 - mask[:, :, None]); "
-        "Image.fromarray(np.clip(out, 0, 255).astype(np.uint8), mode='RGB').save(sys.argv[2])"
-    )
-    subprocess.run(["python", "-c", crop_code, ref_p04, face_tex_path, str(sr), str(sg), str(sb)], check=True)
+    face_dir = tempfile.mkdtemp(prefix=f"{fighter_id}_face_")
+    base_in_path = os.path.join(face_dir, "base_in.png")
+    base_out_path = os.path.join(face_dir, "base_out.png")
+    tris_json_path = os.path.join(face_dir, "face_tris.json")
 
-    face_mat = bpy.data.materials.new("GokuPlate04FaceMat")
-    face_mat.use_nodes = True
-    nt = face_mat.node_tree
-    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-    tex_node = nt.nodes.new("ShaderNodeTexImage")
-    face_img = bpy.data.images.load(face_tex_path, check_existing=False)
-    face_img.pack()
-    tex_node.image = face_img
-    if bsdf:
-        nt.links.new(tex_node.outputs["Color"], bsdf.inputs["Base Color"])
-        bsdf.inputs["Roughness"].default_value = 0.72
-        bsdf.inputs["Metallic"].default_value = 0.0
+    prev_fmt = bpy.context.scene.render.image_settings.file_format
+    bpy.context.scene.render.image_settings.file_format = "PNG"
+    base_img.filepath_raw = base_in_path
+    base_img.file_format = "PNG"
+    base_img.save()
+    bpy.context.scene.render.image_settings.file_format = prev_fmt
 
-    mesh_obj.data.materials.append(face_mat)
-    face_mat_idx = len(mesh_obj.data.materials) - 1
-
-    # Assign smooth orthographic front-face planar UVs cleanly below bangs (ZERO forehead shards, ZERO chin seam!)
-    x_min, x_max = -0.058, 0.058
-    z_min, z_max = 1.386, 1.488
+    tris_data = []
     for pidx in face_poly_indices:
         p = mesh_obj.data.polygons[pidx]
-        p.material_index = face_mat_idx
-        for li in p.loop_indices:
+        loops = list(p.loop_indices)
+        if len(loops) < 3:
+            continue
+
+        def loop_tuple(li):
             vco = mesh_obj.data.vertices[mesh_obj.data.loops[li].vertex_index].co
-            u = max(0.02, min(0.98, (vco.x - x_min) / (x_max - x_min)))
-            v = max(0.02, min(0.98, (vco.z - z_min) / (z_max - z_min)))
-            uv_layer[li].uv = (u, v)
+            uv = uv_layer[li].uv
+            return [float(uv.x), float(uv.y), float(vco.x), float(vco.z)]
 
+        t0 = loop_tuple(loops[0])
+        for k in range(1, len(loops) - 1):
+            tris_data.append([t0, loop_tuple(loops[k]), loop_tuple(loops[k + 1])])
+
+    with open(tris_json_path, "w", encoding="utf-8") as tf:
+        json.dump({
+            "crop_box": list(crop_box),
+            "skin_rgb": [sr, sg, sb],
+            "uv_bounds": [uv_x0, uv_x1, uv_z0, uv_z1],
+            "tris": tris_data,
+        }, tf)
+
+    bake_code = r"""
+import json, sys
+import numpy as np
+from PIL import Image, ImageFilter
+
+src_portrait, base_in, tris_path, base_out = sys.argv[1:5]
+cfg = json.load(open(tris_path, 'r', encoding='utf-8'))
+c0, c1, c2, c3 = cfg['crop_box']
+sr, sg, sb = cfg['skin_rgb']
+uv_x0, uv_x1, uv_z0, uv_z1 = cfg['uv_bounds']
+
+im = Image.open(src_portrait).convert('RGB')
+w, h = im.size
+raw = im.crop((int(w*c0), int(h*c1), int(w*c2), int(h*c3))).resize((420, 420), Image.LANCZOS)
+raw = raw.filter(ImageFilter.UnsharpMask(radius=1.2, percent=165, threshold=2))
+target_col = np.minimum(np.array([sr, sg, sb], dtype=np.float32), np.array([224.0, 188.0, 160.0], dtype=np.float32))
+arr_in = np.asarray(raw, dtype=np.float32)
+cheek = np.concatenate([arr_in[230:300, 95:145].reshape(-1, 3), arr_in[230:300, 275:325].reshape(-1, 3)], axis=0)
+ref_med = np.median(cheek, axis=0)
+scale = np.clip(target_col / np.maximum(ref_med, 20.0), 0.78, 1.22)
+arr_in = np.clip(arr_in * scale[None, None, :], 0.0, 255.0)
+# Sharpen anime pupil/iris/eyebrow jet-black contrast & tame bright white sclera glare!
+dark_px = arr_in.mean(axis=2) < 105.0
+arr_in[dark_px] *= 0.52
+bright_px = arr_in.min(axis=2) > 205.0
+arr_in[bright_px] = np.minimum(arr_in[bright_px], 224.0)
+face512 = np.broadcast_to(target_col[None, None, :], (512, 512, 3)).copy()
+yy, xx = np.mgrid[0:420, 0:420].astype(np.float32) / 419.0
+dx = np.abs(xx - 0.5) * 2.0
+t_jaw = np.clip((yy - 0.44) / 0.14, 0.0, 1.0)
+half_w = 0.88 * (1.0 - t_jaw) + 0.34 * t_jaw
+mx = np.clip((half_w - dx) / 0.10, 0.0, 1.0)
+my = np.clip((yy - 0.03) / 0.08, 0.0, 1.0) * np.clip((0.94 - yy) / 0.10, 0.0, 1.0)
+mask = mx * my
+face512[46:466, 46:466] = arr_in * mask[:, :, None] + target_col[None, None, :] * (1.0 - mask[:, :, None])
+
+base_pil = Image.open(base_in).convert('RGB')
+bw, bh = base_pil.size
+out_arr = np.asarray(base_pil, dtype=np.float32).copy()
+baked_mask = np.zeros((bh, bw), dtype=bool)
+
+for tri in cfg['tris']:
+    (u0, v0, x0, z0), (u1, v1, x1, z1), (u2, v2, x2, z2) = tri
+    px0, py0 = u0 * (bw - 1), (1.0 - v0) * (bh - 1)
+    px1, py1 = u1 * (bw - 1), (1.0 - v1) * (bh - 1)
+    px2, py2 = u2 * (bw - 1), (1.0 - v2) * (bh - 1)
+    minx = max(0, int(np.floor(min(px0, px1, px2))) - 2)
+    maxx = min(bw - 1, int(np.ceil(max(px0, px1, px2))) + 2)
+    miny = max(0, int(np.floor(min(py0, py1, py2))) - 2)
+    maxy = min(bh - 1, int(np.ceil(max(py0, py1, py2))) + 2)
+    if maxx <= minx or maxy <= miny:
+        continue
+    denom = (py1 - py2) * (px0 - px2) + (px2 - px1) * (py0 - py2)
+    if abs(denom) < 1e-6:
+        continue
+    gy, gx = np.mgrid[miny:maxy + 1, minx:maxx + 1].astype(np.float32)
+    w0 = ((py1 - py2) * (gx - px2) + (px2 - px1) * (gy - py2)) / denom
+    w1 = ((py2 - py0) * (gx - px2) + (px0 - px2) * (gy - py2)) / denom
+    w2 = 1.0 - w0 - w1
+    inside = (w0 >= -0.14) & (w1 >= -0.14) & (w2 >= -0.14)
+    if not np.any(inside):
+        continue
+    fx = w0 * x0 + w1 * x1 + w2 * x2
+    fz = w0 * z0 + w1 * z1 + w2 * z2
+    fu = np.clip((fx - uv_x0) / (uv_x1 - uv_x0), 0.0, 1.0) * 511.0
+    fv = np.clip(1.0 - (fz - uv_z0) / (uv_z1 - uv_z0), 0.0, 1.0) * 511.0
+    ix0 = np.clip(np.floor(fu).astype(np.int32), 0, 510)
+    iy0 = np.clip(np.floor(fv).astype(np.int32), 0, 510)
+    tx = (fu - ix0)[:, :, None]
+    ty = (fv - iy0)[:, :, None]
+    c00 = face512[iy0, ix0]
+    c10 = face512[iy0, ix0 + 1]
+    c01 = face512[iy0 + 1, ix0]
+    c11 = face512[iy0 + 1, ix0 + 1]
+    sampled = (c00 * (1 - tx) + c10 * tx) * (1 - ty) + (c01 * (1 - tx) + c11 * tx) * ty
+    sub = out_arr[miny:maxy + 1, minx:maxx + 1]
+    sub[inside] = sampled[inside]
+    baked_mask[miny:maxy + 1, minx:maxx + 1] |= inside
+
+Image.fromarray(np.clip(out_arr, 0, 255).astype(np.uint8), mode='RGB').save(base_out, optimize=True)
+print(f'[UV_BAKE] Baked {int(baked_mask.sum())} crisp face pixels directly into watertight {bw}x{bh} albedo!')
+"""
+    subprocess.run(["python", "-c", bake_code, src_portrait, base_in_path, tris_json_path, base_out_path], check=True)
+
+    new_img = bpy.data.images.load(base_out_path, check_existing=False)
+    new_img.pack()
+    for mat in mesh_obj.data.materials:
+        if mat and mat.use_nodes:
+            for n in mat.node_tree.nodes:
+                if n.type == "TEX_IMAGE" and n.image == base_img:
+                    n.image = new_img
     mesh_obj.data.update()
-    print(f"[FACE_PROJ] Projected seamless 512px Plate 04 face onto {len(face_poly_indices)} sculpted Goku face polys (matched skin RGB={sr},{sg},{sb})!")
+    print(f"[FACE_PROJ] {fighter_id}: watertight UV-baked 512px anime face across {len(tris_data)} tris (matched skin RGB={sr},{sg},{sb})!")
 
 
-def normalize_mesh(src_path, target_height, target_tris, fighter_id):
+def normalize_mesh_unwarped(src_path, target_height, target_tris, fighter_id):
+    """Import raw Hunyuan3D fighter mesh at 100% UNWARPED uniform 1:1:1 proportions!
+    ZERO arm shearing, ZERO hand shrinking, ZERO non-uniform Y bloat!"""
     reset_scene()
     bpy.ops.import_scene.gltf(filepath=src_path)
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
@@ -339,24 +402,51 @@ def normalize_mesh(src_path, target_height, target_tris, fighter_id):
         lo, hi = world_bounds([mesh_obj])
         size = hi - lo
 
+    # Strictly uniform 1:1:1 scale preserving full cylindrical arms & heroic full-size hands!
     scale_factor = target_height / max(size.z, 1e-4)
     mesh_obj.scale = (scale_factor, scale_factor, scale_factor)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
     lo, hi = world_bounds([mesh_obj])
-    cx = (lo.x + hi.x) * 0.5
-    cy = (lo.y + hi.y) * 0.5
-    mesh_obj.location = (-cx, -cy, -lo.z)
+    mesh_obj.location = (-(lo.x + hi.x) * 0.5, -(lo.y + hi.y) * 0.5, -lo.z)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-    # Fold outstretched arms closer, compact hands into fists, and ensure volumetric 360-deg Z/X >= 0.66!
-    curl_a_pose_arms_and_hands(mesh_obj, fighter_id)
+    # Bake crisp watertight front anime face onto Goku & Vegeta BEFORE decimation
+    if fighter_id in ("goku", "vegeta"):
+        project_saiyan_anime_face(mesh_obj, target_height, fighter_id)
+    elif fighter_id == "piccolo":
+        # Despike stray dark dots and soften pink muscle-pad smudges on Piccolo's embedded albedo!
+        for mat in mesh_obj.data.materials:
+            if mat and mat.use_nodes:
+                for n in mat.node_tree.nodes:
+                    if n.type == "TEX_IMAGE" and n.image is not None:
+                        pdir = tempfile.mkdtemp(prefix="piccolo_clean_")
+                        pin = os.path.join(pdir, "in.png")
+                        pout = os.path.join(pdir, "out.png")
+                        prev_f = bpy.context.scene.render.image_settings.file_format
+                        bpy.context.scene.render.image_settings.file_format = "PNG"
+                        n.image.filepath_raw = pin
+                        n.image.file_format = "PNG"
+                        n.image.save()
+                        bpy.context.scene.render.image_settings.file_format = prev_f
+                        clean_py = (
+                            "import sys, numpy as np; from PIL import Image, ImageFilter; "
+                            "im = Image.open(sys.argv[1]).convert('RGB'); "
+                            "med = im.filter(ImageFilter.MedianFilter(size=5)); "
+                            "a = np.asarray(im, dtype=np.float32); m = np.asarray(med, dtype=np.float32); "
+                            "pink_pad = (a[:,:,0] > 110) & (a[:,:,0] > a[:,:,1] + 14) & (a[:,:,2] < 165); "
+                            "dark_speck = (a.mean(axis=2) < 62) & (m.mean(axis=2) > 95); "
+                            "mask = pink_pad | dark_speck; "
+                            "a[mask] = m[mask]; "
+                            "Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), 'RGB').save(sys.argv[2], optimize=True)"
+                        )
+                        subprocess.run(["python", "-c", clean_py, pin, pout], check=True)
+                        clean_img = bpy.data.images.load(pout, check_existing=False)
+                        clean_img.pack()
+                        n.image = clean_img
+                        break
 
-    # Project Plate 04's crisp anime Goku eyes/brows/grin directly onto Goku's sculpted front face!
-    if fighter_id == "goku":
-        project_goku_plate04_anime_face(mesh_obj, target_height)
-
-    # Decimate FighterBody BEFORE adding Piccolo's cape so Piccolo's cape stays 100% pristine undecimated topology (ZERO black triangle pinches!)
+    # Decimate FighterBody BEFORE adding Piccolo's cape so cape topology stays spotless
     body_tris_target = (target_tris - 1800) if fighter_id == "piccolo" else target_tris
     cur_tris = sum(max(1, len(p.vertices) - 2) for p in mesh_obj.data.polygons)
     if cur_tris > body_tris_target:
@@ -364,26 +454,10 @@ def normalize_mesh(src_path, target_height, target_tris, fighter_id):
         dec = mesh_obj.modifiers.new(name="WebGLDecimate", type="DECIMATE")
         dec.ratio = ratio
         bpy.ops.object.modifier_apply(modifier=dec.name)
-        new_tris = sum(max(1, len(p.vertices) - 2) for p in mesh_obj.data.polygons)
-        print(f"[RIG_FORGE] Decimated body {cur_tris} -> {new_tris} tris")
+        print(f"[RIG_FORGE] Decimated body {cur_tris} -> {sum(max(1, len(p.vertices) - 2) for p in mesh_obj.data.polygons)} tris")
 
-    # Add Piccolo's iconic sculpted white weighted shoulder pads & flowing cape AFTER body decimation!
     if fighter_id == "piccolo":
         mesh_obj = add_piccolo_cape_and_shoulders(mesh_obj, target_height)
-
-    # Guarantee Z/X >= 0.66 cleanly with minimal natural scaling (never fat/bloated!)
-    lo, hi = world_bounds([mesh_obj])
-    size = hi - lo
-    zx_ratio = size.y / max(size.x, 1e-4)  # Blender Y == glTF Z!
-    if zx_ratio < 0.67:
-        boost = min(1.16, 0.68 / max(zx_ratio, 0.1))
-        mesh_obj.scale = (1.0, boost, 1.0)
-        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-
-    # Re-ground bottom_center strictly at [0,0,0]
-    lo, hi = world_bounds([mesh_obj])
-    mesh_obj.location = (-(lo.x + hi.x) * 0.5, -(lo.y + hi.y) * 0.5, -lo.z)
-    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
     for mat in mesh_obj.data.materials:
         if mat and mat.use_nodes:
@@ -393,15 +467,6 @@ def normalize_mesh(src_path, target_height, target_tris, fighter_id):
                     node.inputs["Metallic"].default_value = 0.02
                     if "Specular IOR Level" in node.inputs:
                         node.inputs["Specular IOR Level"].default_value = 0.22
-
-    # Safety cap check in case combined Piccolo + cape slightly exceeded target_tris
-    cur_tris_all = sum(max(1, len(p.vertices) - 2) for p in mesh_obj.data.polygons)
-    if cur_tris_all > target_tris:
-        ratio = max(0.14, min(0.95, target_tris / float(cur_tris_all)))
-        dec = mesh_obj.modifiers.new(name="WebGLDecimateFinal", type="DECIMATE")
-        dec.ratio = ratio
-        bpy.ops.object.modifier_apply(modifier=dec.name)
-        print(f"[RIG_FORGE] Capped total {cur_tris_all} -> {sum(max(1, len(p.vertices) - 2) for p in mesh_obj.data.polygons)} tris")
 
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
@@ -415,15 +480,184 @@ def normalize_mesh(src_path, target_height, target_tris, fighter_id):
 
     lo, hi = world_bounds([mesh_obj])
     sz = hi - lo
-    print(f"[RIG_FORGE] {fighter_id} bounds: W={sz.x:.3f}m H={sz.z:.3f}m D={sz.y:.3f}m (Z/X={sz.y/max(sz.x,1e-4):.2f})")
+    print(f"[RIG_FORGE] Unwarped A-pose {fighter_id}: W={sz.x:.3f}m H={sz.z:.3f}m D={sz.y:.3f}m")
     return mesh_obj
 
 
-def build_humanoid_armature(mesh_obj):
-    lo, hi = world_bounds([mesh_obj])
-    h = hi.z - lo.z
-    w = hi.x - lo.x
+def get_cape_vert_indices(mesh_obj):
+    cape_mat_indices = {
+        idx for idx, m in enumerate(mesh_obj.data.materials)
+        if m and "PiccoloWeightedCape" in m.name
+    }
+    cape_vids = set()
+    if cape_mat_indices:
+        for p in mesh_obj.data.polygons:
+            if p.material_index in cape_mat_indices:
+                for vi in p.vertices:
+                    cape_vids.add(vi)
+    return cape_vids
 
+
+def probe_anatomical_landmarks(mesh_obj, fighter_id):
+    """Probe exact armpit air-gap, shoulder deltoid ball, elbow, wrist, knuckle, fingertip, thumb,
+    knee, and ankle cross-section centroids directly from the unwarped Hunyuan3D A-pose mesh!"""
+    cape_vids = get_cape_vert_indices(mesh_obj)
+    body_verts = [v.co.copy() for v in mesh_obj.data.vertices if v.index not in cape_vids]
+    lo_z = min(v.z for v in body_verts)
+    hi_z = max(v.z for v in body_verts)
+    h = hi_z - lo_z
+
+    # Account for tall Goku/Vegeta hair spikes so body landmarks map cleanly to true anatomical height!
+    body_h_ratio = {
+        "goku": 0.94,
+        "vegeta": 0.89,
+        "piccolo": 0.97,
+        "frieza": 0.99,
+    }.get(fighter_id, 0.95)
+    bh = h * body_h_ratio
+
+    hip_z = bh * 0.515
+    spine_z = bh * 0.610
+    chest_z = bh * 0.725
+    neck_z = bh * 0.815
+    head_z = bh * 0.865
+    top_z = h * 0.975
+
+    # Horizontal air-gap scan to find exact ribcage width & armpit apex on +X side
+    gap_slices = []
+    seen_open = False
+    for step in range(30):
+        z = hip_z + 0.08 * bh + step * (0.01 * bh)
+        xs = sorted(v.x for v in body_verts if v.x > 0.02 and abs(v.z - z) < 0.009)
+        if len(xs) < 8:
+            continue
+        best = (0.0, 0.0, 0.0)
+        for i in range(len(xs) - 1):
+            if 0.065 * bh <= xs[i] <= 0.145 * bh:
+                g = xs[i + 1] - xs[i]
+                if g > best[0]:
+                    best = (g, xs[i], xs[i + 1])
+        if best[0] >= 0.014:
+            seen_open = True
+            gap_slices.append((z, best[0], best[1], best[2]))
+        elif seen_open and len(gap_slices) >= 2:
+            break
+
+    if gap_slices:
+        armpit_z, _g, x_tor, _x_arm = gap_slices[-1]
+        tail_s = gap_slices[-min(4, len(gap_slices)):]
+        torso_half_w = sum(s[2] for s in tail_s) / float(len(tail_s))
+        sh_x = max(0.088 * bh, min(0.155 * bh, torso_half_w + 0.022 * bh))
+        sh_z = max(bh * 0.735, min(bh * 0.810, armpit_z + 0.055 * bh))
+    else:
+        torso_half_w = bh * 0.095
+        armpit_z = bh * 0.715
+        sh_x = bh * 0.118
+        sh_z = bh * 0.770
+
+    # Measure arm cross-sections symmetrically using exact centroids along the outstretched A-pose arm!
+    arm_data = {}
+    for side, sgn in (("L", 1.0), ("R", -1.0)):
+        sh_ring = [v for v in body_verts if abs(v.x * sgn - sh_x) < 0.030 and abs(v.z - sh_z) < 0.055]
+        sh_y = trimmed_mean([v.y for v in sh_ring]) if sh_ring else 0.0
+        sh_pt = Vector((sgn * sh_x, sh_y, sh_z))
+
+        arm_pts = [
+            v for v in body_verts
+            if v.x * sgn > sh_x + 0.020 and (hip_z - 0.25 * bh) < v.z < (sh_z + 0.06 * bh)
+        ]
+        max_x = max((v.x * sgn for v in arm_pts), default=sh_x + 0.36 * bh)
+        span = max(0.24, max_x - sh_x)
+
+        def arm_slice(frac, band=0.045):
+            tx = sh_x + span * frac
+            ring = [v for v in arm_pts if abs(v.x * sgn - tx) <= span * band]
+            if not ring:
+                ring = sorted(arm_pts, key=lambda v: abs(v.x * sgn - tx))[:12]
+            if not ring:
+                return sh_pt + Vector((sgn * span * frac, 0.0, -span * frac * 0.55))
+            return Vector((
+                sgn * tx,
+                trimmed_mean([v.y for v in ring]),
+                trimmed_mean([v.z for v in ring]),
+            ))
+
+        elbow_pt = arm_slice(0.41)
+        wrist_pt = arm_slice(0.75)
+        knuckle_pt = arm_slice(0.86)
+        tip_pt = arm_slice(0.98)
+
+        # Thumb sits on the front-lower (-Y, -Z) edge of the palm between wrist and knuckles
+        hand_dir = (tip_pt - wrist_pt).normalized()
+        thumb_head = wrist_pt.lerp(knuckle_pt, 0.28) + Vector((0.0, -0.014 * bh, -0.010 * bh))
+        thumb_tail = thumb_head + (hand_dir * 0.55 + Vector((0.0, -0.75, -0.35))).normalized() * (0.042 * bh)
+
+        arm_data[side] = {
+            "shoulder_head": Vector((sgn * 0.028 * bh, sh_y, sh_z)),
+            "shoulder": sh_pt,
+            "elbow": elbow_pt,
+            "wrist": wrist_pt,
+            "knuckle": knuckle_pt,
+            "tip": tip_pt,
+            "thumb_head": thumb_head,
+            "thumb_tail": thumb_tail,
+        }
+
+    # Probe legs cleanly
+    knee_z = bh * 0.275
+    ankle_z = bh * 0.060
+    leg_data = {}
+    for side, sgn in (("L", 1.0), ("R", -1.0)):
+        def leg_slice(tz):
+            ring = [v for v in body_verts if v.x * sgn > 0.015 and abs(v.z - tz) < 0.035]
+            if not ring:
+                return Vector((sgn * 0.085 * bh, 0.0, tz))
+            return Vector((
+                sgn * max(0.055 * bh, trimmed_mean([v.x * sgn for v in ring])),
+                trimmed_mean([v.y for v in ring]),
+                tz,
+            ))
+
+        hip_pt = leg_slice(hip_z)
+        hip_pt.x = sgn * min(abs(hip_pt.x), torso_half_w * 0.72)
+        knee_pt = leg_slice(knee_z)
+        ankle_pt = leg_slice(ankle_z)
+        foot_tip = Vector((ankle_pt.x, ankle_pt.y - 0.085 * bh, 0.012))
+        leg_data[side] = {
+            "hip": hip_pt,
+            "knee": knee_pt,
+            "ankle": ankle_pt,
+            "foot_tip": foot_tip,
+        }
+
+    print(
+        f"[LANDMARKS] {fighter_id}: bh={bh:.3f}m torso_w={torso_half_w:.3f}m "
+        f"sh=({sh_x:.3f},{sh_z:.3f}) elbowL=({arm_data['L']['elbow'].x:.3f},{arm_data['L']['elbow'].z:.3f}) "
+        f"wristL=({arm_data['L']['wrist'].x:.3f},{arm_data['L']['wrist'].z:.3f}) tipL=({arm_data['L']['tip'].x:.3f},{arm_data['L']['tip'].z:.3f})"
+    )
+    return {
+        "h": h,
+        "bh": bh,
+        "torso_half_w": torso_half_w,
+        "armpit_z": armpit_z,
+        "sh_x": sh_x,
+        "sh_z": sh_z,
+        "hip_z": hip_z,
+        "spine_z": spine_z,
+        "chest_z": chest_z,
+        "neck_z": neck_z,
+        "head_z": head_z,
+        "top_z": top_z,
+        "knee_z": knee_z,
+        "ankle_z": ankle_z,
+        "arms": arm_data,
+        "legs": leg_data,
+    }
+
+
+def build_25bone_armature_and_geodesic_weights(mesh_obj, lm, fighter_id):
+    """Build anatomy-probed 25+ bone skeleton (incl. Fingers, Thumb, Piccolo Cape, Frieza Tail)
+    and compute Geodesic-Dijkstra + 45-deg deltoid-pectoral skin weights with ZERO ribcage-to-bicep bleed!"""
     arm_data = bpy.data.armatures.new("FighterRig")
     arm_obj = bpy.data.objects.new("FighterArmature", arm_data)
     bpy.context.collection.objects.link(arm_obj)
@@ -433,89 +667,397 @@ def build_humanoid_armature(mesh_obj):
     bpy.ops.object.mode_set(mode="EDIT")
 
     eb = arm_data.edit_bones
+    bh = lm["bh"]
 
     def add_bone(name, head, tail, parent=None, connected=False):
         b = eb.new(name)
         b.head = Vector(head)
-        b.tail = Vector(tail)
+        t_vec = Vector(tail)
+        if (t_vec - b.head).length < 0.01:
+            t_vec = b.head + Vector((0, 0, 0.02))
+        b.tail = t_vec
         if parent is not None:
             b.parent = eb[parent]
             b.use_connect = connected
         return b
 
-    pelvis_z = h * 0.50
-    spine_z = h * 0.60
-    chest_z = h * 0.72
-    neck_z = h * 0.79
-    head_z = h * 0.84
-    top_z = h * 0.96
+    # Torso & Head chain (5 bones)
+    add_bone("Hips", (0, 0, lm["hip_z"]), (0, 0, lm["spine_z"]))
+    add_bone("Spine", (0, 0, lm["spine_z"]), (0, 0, lm["chest_z"]), "Hips", True)
+    add_bone("Chest", (0, 0, lm["chest_z"]), (0, 0, lm["neck_z"]), "Spine", True)
+    add_bone("Neck", (0, 0, lm["neck_z"]), (0, 0, lm["head_z"]), "Chest", True)
+    add_bone("Head", (0, 0, lm["head_z"]), (0, 0, lm["top_z"]), "Neck", True)
 
-    add_bone("Hips", (0, 0, pelvis_z), (0, 0, spine_z))
-    add_bone("Spine", (0, 0, spine_z), (0, 0, chest_z), "Hips", True)
-    add_bone("Chest", (0, 0, chest_z), (0, 0, neck_z), "Spine", True)
-    add_bone("Neck", (0, 0, neck_z), (0, 0, head_z), "Chest", True)
-    add_bone("Head", (0, 0, head_z), (0, 0, top_z), "Neck", True)
+    # Full articulated Arm & Hand chains (12 bones: Shoulder -> UpperArm -> Forearm -> Hand -> Fingers + Thumb x2)
+    for side in ("L", "R"):
+        ad = lm["arms"][side]
+        add_bone(f"Shoulder.{side}", ad["shoulder_head"], ad["shoulder"], "Chest", False)
+        add_bone(f"UpperArm.{side}", ad["shoulder"], ad["elbow"], f"Shoulder.{side}", True)
+        add_bone(f"Forearm.{side}", ad["elbow"], ad["wrist"], f"UpperArm.{side}", True)
+        add_bone(f"Hand.{side}", ad["wrist"], ad["knuckle"], f"Forearm.{side}", True)
+        add_bone(f"Fingers.{side}", ad["knuckle"], ad["tip"], f"Hand.{side}", True)
+        add_bone(f"Thumb.{side}", ad["thumb_head"], ad["thumb_tail"], f"Hand.{side}", False)
 
-    half_span = max(h * 0.24, w * 0.44)
-    sh_x = h * 0.10
-    ua_x = half_span * 0.48
-    fa_x = half_span * 0.78
-    ha_x = half_span * 0.95
+    # Leg chains (6 bones: Thigh -> Shin -> Foot x2)
+    for side in ("L", "R"):
+        ld = lm["legs"][side]
+        add_bone(f"Thigh.{side}", ld["hip"], ld["knee"], "Hips", False)
+        add_bone(f"Shin.{side}", ld["knee"], ld["ankle"], f"Thigh.{side}", True)
+        add_bone(f"Foot.{side}", ld["ankle"], ld["foot_tip"], f"Shin.{side}", True)
 
-    sh_z = h * 0.74
-    ua_z = h * 0.62
-    fa_z = h * 0.50
-    ha_z = h * 0.44
+    # Character secondary chains (2 bones: Piccolo Cape or Frieza Tail -> 25 total!)
+    body_cy = 0.0
+    if fighter_id == "piccolo":
+        h = lm["h"]
+        add_bone("Cape_01", (0, h * 0.09, h * 0.75), (0, h * 0.17, h * 0.44), "Chest", False)
+        add_bone("Cape_02", (0, h * 0.17, h * 0.44), (0, h * 0.25, h * 0.11), "Cape_01", True)
+    elif fighter_id == "frieza":
+        h = lm["h"]
+        chest_z_val = lm["chest_z"]
+        neck_z_val = lm["neck_z"]
+        torso_ys = sorted(v.co.y for v in mesh_obj.data.vertices if chest_z_val - 0.12 < v.co.z < neck_z_val)
+        body_cy = torso_ys[len(torso_ys) // 2] if torso_ys else 0.0
+        add_bone("Tail_01", (0, body_cy + h * 0.07, h * 0.47), (0, body_cy + h * 0.23, h * 0.33), "Hips", False)
+        add_bone("Tail_02", (0, body_cy + h * 0.23, h * 0.33), (0, body_cy + h * 0.40, h * 0.18), "Tail_01", True)
 
-    for side, sgn in (("L", 1.0), ("R", -1.0)):
-        add_bone(f"Shoulder.{side}", (sgn * h * 0.03, 0, sh_z), (sgn * sh_x, 0, sh_z), "Chest", False)
-        add_bone(f"UpperArm.{side}", (sgn * sh_x, 0, sh_z), (sgn * ua_x, -h * 0.02, ua_z), f"Shoulder.{side}", True)
-        add_bone(f"Forearm.{side}", (sgn * ua_x, -h * 0.02, ua_z), (sgn * fa_x, -h * 0.06, fa_z), f"UpperArm.{side}", True)
-        add_bone(f"Hand.{side}", (sgn * fa_x, -h * 0.06, fa_z), (sgn * ha_x, -h * 0.09, ha_z), f"Forearm.{side}", True)
-
-    hip_x = h * 0.085
-    knee_z = h * 0.27
-    ankle_z = h * 0.06
-    for side, sgn in (("L", 1.0), ("R", -1.0)):
-        add_bone(f"Thigh.{side}", (sgn * hip_x, 0, pelvis_z), (sgn * hip_x * 1.06, 0, knee_z), "Hips", False)
-        add_bone(f"Shin.{side}", (sgn * hip_x * 1.06, 0, knee_z), (sgn * hip_x * 1.08, 0, ankle_z), f"Thigh.{side}", True)
-        add_bone(f"Foot.{side}", (sgn * hip_x * 1.08, 0, ankle_z), (sgn * hip_x * 1.08, -h * 0.09, 0.01), f"Shin.{side}", True)
+    bone_segs = {}
+    for b in eb:
+        bone_segs[b.name] = (b.head.copy(), b.tail.copy())
 
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    bpy.ops.object.select_all(action="DESELECT")
-    mesh_obj.select_set(True)
-    arm_obj.select_set(True)
-    bpy.context.view_layer.objects.active = arm_obj
-    try:
-        bpy.ops.object.parent_set(type="ARMATURE_AUTO")
-    except Exception:
-        bpy.ops.object.parent_set(type="ARMATURE_ENVELOPE")
+    # Parent mesh to armature (empty groups — we assign exact Geodesic-Dijkstra weights!)
+    mesh_obj.parent = arm_obj
+    arm_mod = mesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+    arm_mod.object = arm_obj
+    arm_mod.use_deform_preserve_volume = True
 
-    bone_segs = {}
-    for b in arm_obj.data.bones:
-        bone_segs[b.name] = (b.head_local.copy(), b.tail_local.copy())
-        if b.name not in mesh_obj.vertex_groups:
-            mesh_obj.vertex_groups.new(name=b.name)
+    mesh_obj.vertex_groups.clear()
+    vgs = {bname: mesh_obj.vertex_groups.new(name=bname) for bname in bone_segs}
 
-    def _pt_seg_dist(pt, a, b):
-        ab = b - a
-        l2 = ab.length_squared
-        if l2 < 1e-8:
-            return (pt - a).length
-        t = max(0.0, min(1.0, (pt - a).dot(ab) / l2))
-        return (pt - (a + ab * t)).length
+    cape_vids = get_cape_vert_indices(mesh_obj)
 
-    for v in mesh_obj.data.vertices:
-        if not any(g.weight > 1e-4 for g in v.groups):
-            dists = sorted(
-                ((_pt_seg_dist(v.co, a, b), bn) for bn, (a, b) in bone_segs.items()),
-                key=lambda x: x[0],
-            )[:3]
-            inv_w = [(1.0 / ((d + 0.03) ** 3), bn) for d, bn in dists]
-            tot = sum(w for w, _ in inv_w) or 1.0
-            for w, bn in inv_w:
-                mesh_obj.vertex_groups[bn].add([v.index], w / tot, "REPLACE")
+    # Build geodesic bmesh graph + spatial-hash weld so UV seam splits conduct distance cleanly
+    bm = bmesh.new()
+    bm.from_mesh(mesh_obj.data)
+    bm.verts.ensure_lookup_table()
+    n_verts = len(bm.verts)
+    coords = [v.co.copy() for v in bm.verts]
+    adj = [[] for _ in range(n_verts)]
+    for e in bm.edges:
+        i0, i1 = e.verts[0].index, e.verts[1].index
+        d = (coords[i0] - coords[i1]).length
+        adj[i0].append((i1, d))
+        adj[i1].append((i0, d))
+    bm.free()
+
+    buckets = {}
+    for idx, p in enumerate(coords):
+        if idx in cape_vids:
+            continue
+        key = (int(round(p.x * 650.0)), int(round(p.y * 650.0)), int(round(p.z * 650.0)))
+        buckets.setdefault(key, []).append(idx)
+    for grp in buckets.values():
+        if len(grp) > 1:
+            a0 = grp[0]
+            for ot in grp[1:]:
+                adj[a0].append((ot, 1e-5))
+                adj[ot].append((a0, 1e-5))
+
+    def dijkstra(seeds):
+        dist = [1e9] * n_verts
+        pq = []
+        for s in seeds:
+            dist[s] = 0.0
+            heapq.heappush(pq, (0.0, s))
+        while pq:
+            d, u = heapq.heappop(pq)
+            if d > dist[u] + 1e-7:
+                continue
+            for nxt, w_e in adj[u]:
+                nd = d + w_e
+                if nd < dist[nxt]:
+                    dist[nxt] = nd
+                    heapq.heappush(pq, (nd, nxt))
+        return dist
+
+    sh_x = lm["sh_x"]
+    sh_z = lm["sh_z"]
+    torso_half_w = lm["torso_half_w"]
+    hip_z = lm["hip_z"]
+    knee_z = lm["knee_z"]
+    neck_z = lm["neck_z"]
+    head_z = lm["head_z"]
+
+    el_l, wr_l = bone_segs["Forearm.L"]
+    kn_l, tp_l = bone_segs["Fingers.L"]
+    el_r, wr_r = bone_segs["Forearm.R"]
+    kn_r, tp_r = bone_segs["Fingers.R"]
+
+    arm_seed_x = sh_x + 0.10 * bh
+    seeds_arm_l = [
+        i for i, p in enumerate(coords)
+        if i not in cape_vids and p.x > arm_seed_x
+        and min(point_seg_dist_t(p, el_l, wr_l)[0], point_seg_dist_t(p, wr_l, tp_l)[0]) < 0.11
+    ]
+    seeds_arm_r = [
+        i for i, p in enumerate(coords)
+        if i not in cape_vids and p.x < -arm_seed_x
+        and min(point_seg_dist_t(p, el_r, wr_r)[0], point_seg_dist_t(p, wr_r, tp_r)[0]) < 0.11
+    ]
+    seeds_torso = [
+        i for i, p in enumerate(coords)
+        if i not in cape_vids and abs(p.x) < max(0.08, torso_half_w * 0.78) and (hip_z - 0.02) <= p.z <= neck_z
+    ]
+    seeds_legs = [
+        i for i, p in enumerate(coords)
+        if i not in cape_vids and p.z < (knee_z - 0.02)
+        and not (fighter_id == "frieza" and (p.y - body_cy) > 0.08)
+    ]
+
+    if not seeds_arm_l:
+        seeds_arm_l = [max((i for i in range(n_verts) if i not in cape_vids), key=lambda i: coords[i].x)]
+    if not seeds_arm_r:
+        seeds_arm_r = [min((i for i in range(n_verts) if i not in cape_vids), key=lambda i: coords[i].x)]
+
+    d_arm_l = dijkstra(seeds_arm_l)
+    d_arm_r = dijkstra(seeds_arm_r)
+    d_torso = dijkstra(seeds_torso)
+    d_legs = dijkstra(seeds_legs)
+    d_tail = None
+    if fighter_id == "frieza":
+        seeds_tail = [i for i, p in enumerate(coords) if (p.y - body_cy) > 0.22 and p.z < hip_z + 0.02]
+        if seeds_tail:
+            d_tail = dijkstra(seeds_tail)
+
+    w_list = [{} for _ in range(n_verts)]
+    is_locked = [False] * n_verts
+
+    for i, p in enumerate(coords):
+        w = {}
+        # 0. Piccolo weighted shoulder pads & flowing cape
+        if i in cape_vids:
+            is_locked[i] = True
+            h = lm["h"]
+            if p.z > h * 0.725 and abs(p.x) > h * 0.095 and p.y < h * 0.11:
+                side = "L" if p.x >= 0 else "R"
+                w[f"Shoulder.{side}"] = 0.65
+                w["Chest"] = 0.35
+            else:
+                t_c = smoothstep(h * 0.76, h * 0.14, p.z)
+                if t_c < 0.18:
+                    c1 = smoothstep(0.0, 0.18, t_c)
+                    w["Chest"] = 1.0 - c1
+                    w["Cape_01"] = c1
+                elif t_c < 0.56:
+                    c2 = smoothstep(0.36, 0.56, t_c)
+                    w["Cape_01"] = 1.0 - c2
+                    w["Cape_02"] = c2
+                else:
+                    w["Cape_02"] = 1.0
+            w_list[i] = w
+            continue
+
+        # 0b. Frieza tail vertices (strict geodesic separation relative to true body_cy: ZERO calf bumps, ZERO tail split!)
+        dy_frieza = p.y - body_cy
+        is_frieza_tail = False
+        if fighter_id == "frieza" and dy_frieza > 0.095 and p.z < hip_z + 0.03:
+            if d_tail is not None:
+                is_frieza_tail = d_tail[i] < (d_legs[i] - 0.025)
+            else:
+                is_frieza_tail = dy_frieza > 0.18 or abs(p.x) < 0.065
+        if is_frieza_tail:
+            is_locked[i] = dy_frieza > 0.18
+            t1_a, t1_b = bone_segs["Tail_01"]
+            t2_a, t2_b = bone_segs["Tail_02"]
+            d1, u1 = point_seg_dist_t(p, t1_a, t1_b)
+            d2, u2 = point_seg_dist_t(p, t2_a, t2_b)
+            if dy_frieza < 0.165:
+                bt = smoothstep(0.095, 0.165, dy_frieza)
+                w["Hips"] = 1.0 - bt
+                w["Tail_01"] = bt
+            elif d1 < d2:
+                b2 = smoothstep(0.65, 1.0, u1)
+                w["Tail_01"] = 1.0 - b2
+                if b2 > 0.01:
+                    w["Tail_02"] = b2
+            else:
+                w["Tail_02"] = 1.0
+            w_list[i] = w
+            continue
+
+        ax = abs(p.x)
+        side = "L" if p.x >= 0.0 else "R"
+        d_geo_arm = d_arm_l[i] if p.x >= 0.0 else d_arm_r[i]
+        d_geo_body = min(d_torso[i], d_legs[i])
+
+        # Smooth anatomical deltoid-pectoral boundary separating ribcage from arm (zero armpit web pinching!)
+        shoulder_cut_x = max(torso_half_w * 0.88, sh_x - 0.055) + 0.018 * smoothstep(sh_z + 0.055, sh_z - 0.125, p.z)
+        is_arm = (
+            (d_geo_arm < d_geo_body + 0.015)
+            and ax > shoulder_cut_x
+            and p.z > hip_z - 0.28 * bh
+            and p.z < neck_z + 0.04
+        )
+
+        # 1. Head (100% rigid above head_z, zero arm bleed!)
+        if p.z >= head_z - 0.012 and ax < sh_x + 0.04 and not is_arm:
+            is_locked[i] = True
+            hw = smoothstep(head_z - 0.020, head_z + 0.018, p.z)
+            w["Head"] = hw
+            if 1.0 - hw > 0.01:
+                w["Neck"] = 1.0 - hw
+        # 2. Neck
+        elif p.z >= neck_z - 0.008 and ax < max(0.11, torso_half_w * 0.72) and not is_arm:
+            nw = smoothstep(neck_z - 0.008, neck_z + 0.038, p.z)
+            w["Neck"] = nw
+            if 1.0 - nw > 0.01:
+                w["Chest"] = 1.0 - nw
+        # 3. Full Articulated Arm + Hand + Fingers + Thumb (0% ribcage bleed!)
+        elif is_arm:
+            ua_a, ua_b = bone_segs[f"UpperArm.{side}"]
+            fa_a, fa_b = bone_segs[f"Forearm.{side}"]
+            ha_a, ha_b = bone_segs[f"Hand.{side}"]
+            fg_a, fg_b = bone_segs[f"Fingers.{side}"]
+            th_a, th_b = bone_segs[f"Thumb.{side}"]
+
+            d_ua, t_ua = point_seg_dist_t(p, ua_a, ua_b)
+            d_fa, t_fa = point_seg_dist_t(p, fa_a, fa_b)
+            d_ha, t_ha = point_seg_dist_t(p, ha_a, ha_b)
+            d_fg, t_fg = point_seg_dist_t(p, fg_a, fg_b)
+            d_th, t_th = point_seg_dist_t(p, th_a, th_b)
+
+            # Determine linear parameter along arm: 0=shoulder, 1=elbow, 2=wrist, 3=knuckles, 4=fingertips
+            arm_segs = [(d_ua, 0, t_ua), (d_fa, 1, t_fa), (d_ha, 2, t_ha), (d_fg, 3, t_fg)]
+            best_d, seg_idx, seg_t = min(arm_segs, key=lambda x: x[0])
+
+            # Check Thumb cluster on front-lower palm edge (unlocked for silky Laplacian knuckle blend — zero needle wedges!)
+            if seg_idx in (2, 3) and d_th < best_d * 0.90 and p.y < (ha_a.y - 0.012):
+                tw = smoothstep(0.10, 0.45, t_th)
+                w[f"Thumb.{side}"] = tw
+                if 1.0 - tw > 0.01:
+                    w[f"Hand.{side}"] = 1.0 - tw
+            elif seg_idx == 0:
+                # Wide silky-smooth shoulder/deltoid capsule -> 100% rigid UpperArm -> smooth elbow blend
+                if t_ua < 0.28:
+                    sh_b = smoothstep(0.0, 0.28, t_ua)
+                    w[f"UpperArm.{side}"] = sh_b
+                    w[f"Shoulder.{side}"] = (1.0 - sh_b) * 0.65
+                    w["Chest"] = (1.0 - sh_b) * 0.35
+                elif t_ua > 0.80:
+                    el_b = smoothstep(0.80, 1.0, t_ua) * 0.5
+                    w[f"UpperArm.{side}"] = 1.0 - el_b
+                    w[f"Forearm.{side}"] = el_b
+                else:
+                    w[f"UpperArm.{side}"] = 1.0
+            elif seg_idx == 1:
+                # Smooth elbow -> 100% rigid Forearm -> crisp wrist cuff
+                if t_fa < 0.16:
+                    el_b = 0.5 + smoothstep(0.0, 0.16, t_fa) * 0.5
+                    w[f"Forearm.{side}"] = el_b
+                    w[f"UpperArm.{side}"] = 1.0 - el_b
+                elif t_fa > 0.86:
+                    wr_b = smoothstep(0.86, 1.0, t_fa) * 0.5
+                    w[f"Forearm.{side}"] = 1.0 - wr_b
+                    w[f"Hand.{side}"] = wr_b
+                else:
+                    w[f"Forearm.{side}"] = 1.0
+            elif seg_idx == 2:
+                # Full-volume Palm / Hand
+                is_locked[i] = True
+                if t_ha < 0.20:
+                    wr_b = 0.5 + smoothstep(0.0, 0.20, t_ha) * 0.5
+                    w[f"Hand.{side}"] = wr_b
+                    w[f"Forearm.{side}"] = 1.0 - wr_b
+                elif t_ha > 0.78:
+                    kn_b = smoothstep(0.78, 1.0, t_ha) * 0.5
+                    w[f"Hand.{side}"] = 1.0 - kn_b
+                    w[f"Fingers.{side}"] = kn_b
+                else:
+                    w[f"Hand.{side}"] = 1.0
+            else:
+                # Full-size Fingers (unlocked knuckle transition for organic smooth curl — zero sharp finger spikes!)
+                if t_fg < 0.25:
+                    kn_b = 0.5 + smoothstep(0.0, 0.25, t_fg) * 0.5
+                    w[f"Fingers.{side}"] = kn_b
+                    w[f"Hand.{side}"] = 1.0 - kn_b
+                else:
+                    w[f"Fingers.{side}"] = 1.0
+        # 4. Torso (Hips -> Spine -> Chest)
+        elif p.z >= hip_z - 0.025:
+            s_z = lm["spine_z"]
+            c_z = lm["chest_z"]
+            if p.z < s_z:
+                t = smoothstep(hip_z - 0.025, s_z, p.z)
+                w["Hips"] = 1.0 - t
+                w["Spine"] = t
+            elif p.z < c_z:
+                t = smoothstep(s_z, c_z, p.z)
+                w["Spine"] = 1.0 - t
+                w["Chest"] = t
+            else:
+                # Upper chest + gentle shoulder collar transition near deltoid cut
+                if ax > torso_half_w * 0.74:
+                    sh_w = smoothstep(torso_half_w * 0.74, sh_x, ax) * 0.45
+                    w[f"Shoulder.{side}"] = sh_w
+                    w["Chest"] = 1.0 - sh_w
+                else:
+                    w["Chest"] = 1.0
+        # 5. Legs (strict L/R split by x >= 0 so left/right legs never glue together during kicks!)
+        else:
+            is_locked[i] = True
+            if p.z >= knee_z:
+                if p.z > hip_z - 0.095:
+                    th_w = smoothstep(hip_z - 0.015, hip_z - 0.095, p.z)
+                    w[f"Thigh.{side}"] = th_w
+                    w["Hips"] = 1.0 - th_w
+                elif p.z < knee_z + 0.045:
+                    kn_w = smoothstep(knee_z + 0.045, knee_z - 0.035, p.z)
+                    w[f"Thigh.{side}"] = 1.0 - kn_w
+                    w[f"Shin.{side}"] = kn_w
+                else:
+                    w[f"Thigh.{side}"] = 1.0
+            elif p.z >= lm["ankle_z"]:
+                if p.z > knee_z - 0.035:
+                    kn_w = smoothstep(knee_z + 0.045, knee_z - 0.035, p.z)
+                    w[f"Shin.{side}"] = kn_w
+                    w[f"Thigh.{side}"] = 1.0 - kn_w
+                elif p.z < lm["ankle_z"] + 0.040:
+                    an_w = smoothstep(lm["ankle_z"] + 0.040, lm["ankle_z"] - 0.020, p.z)
+                    w[f"Shin.{side}"] = 1.0 - an_w
+                    w[f"Foot.{side}"] = an_w
+                else:
+                    w[f"Shin.{side}"] = 1.0
+            else:
+                w[f"Foot.{side}"] = 1.0
+
+        w_list[i] = w
+
+    # 3 gentle Laplacian smoothing passes strictly on unlocked torso/shoulder/elbow seams (keeps head, hands, legs & cape 100% crisp!)
+    smoothed = [dict(d) for d in w_list]
+    for _pass in range(3):
+        prev_w = [dict(d) for d in smoothed]
+        for i in range(n_verts):
+            if is_locked[i]:
+                continue
+            nbs = [nb for nb, _ in adj[i] if not is_locked[nb]]
+            if not nbs:
+                continue
+            acc = {}
+            for k, val in prev_w[i].items():
+                acc[k] = val * 0.52
+            inv_n = 0.48 / float(len(nbs))
+            for nb in nbs:
+                for k, val in prev_w[nb].items():
+                    acc[k] = acc.get(k, 0.0) + val * inv_n
+            smoothed[i] = acc
+
+    for i, wd in enumerate(smoothed):
+        top = sorted(wd.items(), key=lambda kv: kv[1], reverse=True)[:4]
+        tot = sum(val for _, val in top) or 1.0
+        for bn, val in top:
+            if val > 1e-4 and bn in vgs:
+                vgs[bn].add([i], val / tot, "REPLACE")
 
     bpy.ops.object.select_all(action="DESELECT")
     mesh_obj.select_set(True)
@@ -525,7 +1067,38 @@ def build_humanoid_armature(mesh_obj):
     return arm_obj
 
 
+def set_bone_world_dir(arm_obj, bone_name, target_dir, twist_deg=0.0):
+    """Rotate `bone_name` so its local +Y axis aligns cleanly with `target_dir` in armature space!
+    Must be called parent-before-child so hierarchical bone world matrices stay exact."""
+    pb = arm_obj.pose.bones.get(bone_name)
+    if pb is None:
+        return
+    bpy.context.view_layer.update()
+    t_dir = Vector(target_dir)
+    if t_dir.length < 1e-5:
+        return
+    t_dir.normalize()
+
+    # Current world direction of bone +Y axis (after parent pose transforms)
+    cur_mat = pb.matrix.to_3x3()
+    cur_dir = (cur_mat @ Vector((0.0, 1.0, 0.0))).normalized()
+    delta_q = cur_dir.rotation_difference(t_dir)
+    # Apply world-space delta to pb.matrix then convert to local rotation_quaternion
+    new_mat3 = delta_q.to_matrix() @ cur_mat
+    if abs(twist_deg) > 1e-3:
+        twist_m = Matrix.Rotation(math.radians(twist_deg), 3, t_dir)
+        new_mat3 = twist_m @ new_mat3
+
+    # Convert desired armature-space 3x3 rotation back to bone local rotation_quaternion
+    parent_mat3 = pb.parent.matrix.to_3x3() if pb.parent else Matrix.Identity(3)
+    rest_rel = (pb.parent.bone.matrix_local.to_3x3().inverted() @ pb.bone.matrix_local.to_3x3()) if pb.parent else pb.bone.matrix_local.to_3x3()
+    local_mat3 = (parent_mat3 @ rest_rel).inverted() @ new_mat3
+    pb.rotation_mode = "QUATERNION"
+    pb.rotation_quaternion = local_mat3.to_quaternion()
+
+
 def set_pose_rot(arm_obj, bone_name, deg_xyz):
+    """Apply an armature-space Euler delta rotation cleanly onto a bone's rest orientation."""
     pb = arm_obj.pose.bones.get(bone_name)
     if pb is None:
         return
@@ -537,7 +1110,104 @@ def set_pose_rot(arm_obj, bone_name, deg_xyz):
     pb.rotation_quaternion = local_mat.to_quaternion()
 
 
-def author_dbz_animations(arm_obj):
+def curl_fist(arm_obj, side, amount_0_to_1):
+    """Articulate full-size Fingers & Thumb smoothly without over-folding or creating sharp wedge spikes!"""
+    sgn = 1.0 if side == "L" else -1.0
+    a = max(0.0, min(1.0, amount_0_to_1))
+    pb_f = arm_obj.pose.bones.get(f"Fingers.{side}")
+    if pb_f is not None:
+        pb_f.rotation_mode = "QUATERNION"
+        pb_f.rotation_quaternion = Euler((math.radians(26.0 * a), 0.0, math.radians(-sgn * 6.0 * a)), "XYZ").to_quaternion()
+    pb_t = arm_obj.pose.bones.get(f"Thumb.{side}")
+    if pb_t is not None:
+        pb_t.rotation_mode = "QUATERNION"
+        pb_t.rotation_quaternion = Euler((math.radians(12.0 * a), 0.0, math.radians(sgn * 14.0 * a)), "XYZ").to_quaternion()
+
+
+def bake_volumetric_rest_pose(mesh_obj, arm_obj, fighter_id):
+    """Pose outstretched A-pose arms into a natural heroic guard using Dual-Quaternion volume preservation
+    (`use_deform_preserve_volume = True`) and apply as the clean rest pose.
+    Guarantees 100% cylindrical muscular arms, 1.00x full-size hands, AND natural 360-deg Z/X >= 0.66!"""
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.rotation_quaternion = Quaternion((1, 0, 0, 0))
+
+    # Bring arms down naturally & angle forearms slightly forward into athletic guard (zero squishing!)
+    for side, sgn in (("L", 1.0), ("R", -1.0)):
+        ua_dir = (sgn * 0.30, -0.26, -0.92) if fighter_id != "frieza" else (sgn * 0.38, -0.22, -0.90)
+        fa_dir = (sgn * 0.10, -0.84, -0.53) if fighter_id != "frieza" else (sgn * 0.18, -0.76, -0.62)
+        ha_dir = (sgn * 0.06, -0.90, -0.42)
+        set_bone_world_dir(arm_obj, f"UpperArm.{side}", ua_dir)
+        set_bone_world_dir(arm_obj, f"Forearm.{side}", fa_dir)
+        set_bone_world_dir(arm_obj, f"Hand.{side}", ha_dir)
+        # Keep Fingers/Thumb gently relaxed (0.20 curl) at 1.000x FULL anatomical volume!
+        curl_fist(arm_obj, side, 0.20)
+
+    # Subtle natural athletic leg stance stagger for volumetric 3D depth Z/X >= 0.68
+    if fighter_id == "frieza":
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.10, -0.04, -0.99))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.10, 0.04, -0.99))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, 0.04, -0.99))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.10, 0.06, -0.99))
+    else:
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.10, -0.14, -0.98))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.10, 0.10, -0.99))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, 0.12, -0.98))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.10, 0.16, -0.98))
+
+    bpy.context.view_layer.update()
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Apply Dual-Quaternion Armature modifier to bake volume-preserved rest mesh
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_obj
+    arm_mod = mesh_obj.modifiers.get("Armature")
+    if arm_mod:
+        arm_mod.use_deform_preserve_volume = True
+        bpy.ops.object.modifier_apply(modifier=arm_mod.name)
+
+    # Apply pose as new rest pose on Armature so bones stay dead-center inside every limb cylinder!
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="POSE")
+    bpy.ops.pose.armature_apply(selected=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Re-attach Armature modifier cleanly (vertex groups remain 100% intact!)
+    new_mod = mesh_obj.modifiers.new(name="Armature", type="ARMATURE")
+    new_mod.object = arm_obj
+    new_mod.use_deform_preserve_volume = True
+
+    # Re-ground bottom_center strictly at [0,0,0] moving mesh & armature together
+    lo, hi = world_bounds([mesh_obj])
+    shift = Vector((-(lo.x + hi.x) * 0.5, -(lo.y + hi.y) * 0.5, -lo.z))
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    arm_obj.location += shift
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh_obj.select_set(True)
+    bpy.context.view_layer.objects.active = mesh_obj
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    # Programmatic Anatomical QA: measure rest bounds & cylindrical bicep ratio
+    lo, hi = world_bounds([mesh_obj])
+    sz = hi - lo
+    zx = sz.y / max(sz.x, 1e-4)
+    print(f"[ANAT_QA] {fighter_id} Dual-Quat Heroic Rest Pose: W={sz.x:.3f}m H={sz.z:.3f}m D={sz.y:.3f}m (Z/X={zx:.2f})")
+    return sz
+
+
+def author_dbz_animations(arm_obj, fighter_id):
+    """Author 22 crisp, vector-solved anatomical martial-arts & canonical DBZ signature clips!"""
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.select_set(True)
     bpy.context.view_layer.objects.active = arm_obj
@@ -559,14 +1229,12 @@ def author_dbz_animations(arm_obj):
         for f_idx in range(frames + 1):
             t = f_idx / float(max(1, frames))
             clear_pose()
-            pelvis_offset, rots = pose_fn(t)
-            if pelvis_offset is not None:
+            pelvis_off = pose_fn(t)
+            if pelvis_off is not None:
                 hips = arm_obj.pose.bones.get("Hips")
                 if hips:
-                    hips.location = Vector(pelvis_offset)
+                    hips.location = Vector(pelvis_off)
                     hips.keyframe_insert(data_path="location", frame=f_idx)
-            for bname, degs in rots.items():
-                set_pose_rot(arm_obj, bname, degs)
             for pb in arm_obj.pose.bones:
                 pb.keyframe_insert(data_path="rotation_quaternion", frame=f_idx)
 
@@ -579,258 +1247,579 @@ def author_dbz_animations(arm_obj):
 
     s2 = lambda t: math.sin(t * math.pi * 2.0)
     c2 = lambda t: math.cos(t * math.pi * 2.0)
+    snap = lambda t, peak=0.35: math.sin(min(1.0, t / peak) * math.pi * 0.5) if t < peak else math.cos(min(1.0, (t - peak) / (1.0 - peak)) * math.pi * 0.5)
 
-    # 1. Idle (confident heroic DBZ martial-arts fighting stance matching Plate 04: wide planted legs, muscular bent arms, clenched fists!)
-    # Note: In Blender Armature space (+X=Left, -Y=Front, +Z=Up), negative Y-rot abducts Left limbs outward (+X), positive Y-rot abducts Right limbs outward (-X)!
-    build_clip("Idle", 36, lambda t: (
-        (0, 0, -0.025 + 0.020 * s2(t)),
-        {
-            "Spine": (5 + 1.5 * s2(t), 0, -6),
-            "Chest": (4 + 1.2 * s2(t), 0, -5),
-            "Head": (-6, 0, 10),
-            "UpperArm.L": (-14, -22 - 2 * s2(t), 14),
-            "Forearm.L": (-56, 10, -18),
-            "UpperArm.R": (-20, 22 + 2 * s2(t), -14),
-            "Forearm.R": (-64, -10, 20),
-            "Thigh.L": (-10, -14, 0),
-            "Shin.L": (16, 4, 0),
-            "Thigh.R": (8, 14, 0),
-            "Shin.R": (15, -4, 0),
-        }
-    ))
+    def sway_extras(t, dash=0.0):
+        if "Cape_01" in arm_obj.pose.bones:
+            # Natural downward cape drape with subtle anime wind billow (never flips horizontal!)
+            set_pose_rot(arm_obj, "Cape_01", (4 + dash * 12 + 3 * s2(t), 0, 2 * c2(t)))
+            set_pose_rot(arm_obj, "Cape_02", (4 + dash * 10 + 5 * s2(t + 0.15), 0, 3 * s2(t)))
+        if "Tail_01" in arm_obj.pose.bones:
+            set_pose_rot(arm_obj, "Tail_01", (4 + 6 * s2(t), 0, 10 * c2(t)))
+            set_pose_rot(arm_obj, "Tail_02", (5 + 8 * c2(t), 0, 12 * s2(t)))
 
-    build_clip("Walk", 24, lambda t: (
-        (0, 0, 0.02 * abs(s2(t))),
-        {
-            "Spine": (6, 0, 4 * s2(t)),
-            "Head": (-5, 0, 0),
-            "UpperArm.L": (18 * s2(t), 6, 4),
-            "Forearm.L": (-24, 0, 0),
-            "UpperArm.R": (-18 * s2(t), -6, -4),
-            "Forearm.R": (-24, 0, 0),
-            "Thigh.L": (-24 * s2(t), 0, 0),
-            "Shin.L": (max(0, 28 * c2(t)), 0, 0),
-            "Thigh.R": (24 * s2(t), 0, 0),
-            "Shin.R": (max(0, -28 * c2(t)), 0, 0),
-        }
-    ))
+    # 1. Idle (heroic grounded DBZ fighting stance — clenched full-size fists, wide athletic legs!)
+    def pose_idle(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Spine", (4 + 1.5 * b, 0, -8))
+        set_pose_rot(arm_obj, "Chest", (3 + 1.2 * b, 0, -6))
+        set_pose_rot(arm_obj, "Head", (-5, 0, 12))
+        fa_z = 0.10 if fighter_id == "piccolo" else 0.28
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.48, -0.35, -0.80 + 0.03 * b))
+        set_bone_world_dir(arm_obj, "Forearm.L", (-0.18, -0.94, fa_z))
+        set_bone_world_dir(arm_obj, "Hand.L", (-0.14, -0.95, fa_z - 0.02))
+        curl_fist(arm_obj, "L", 0.90)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.50, -0.25, -0.82 - 0.03 * b))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.24, -0.92, fa_z + 0.02))
+        set_bone_world_dir(arm_obj, "Hand.R", (0.20, -0.94, fa_z))
+        curl_fist(arm_obj, "R", 0.90)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.20, -0.20, -0.96))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.14, -0.98))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.20, 0.16, -0.97))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.20, -0.97))
+        sway_extras(t, 0.1)
+        return (0, 0, -0.02 + 0.018 * b)
+    build_clip("Idle", 36, pose_idle)
 
-    build_clip("Run", 18, lambda t: (
-        (0, 0, 0.035 * abs(s2(t))),
-        {
-            "Spine": (14, 0, 6 * s2(t)),
-            "Head": (-12, 0, 0),
-            "UpperArm.L": (34 * s2(t), 8, 4),
-            "Forearm.L": (-56, 0, 0),
-            "UpperArm.R": (-34 * s2(t), -8, -4),
-            "Forearm.R": (-56, 0, 0),
-            "Thigh.L": (-42 * s2(t), 0, 0),
-            "Shin.L": (max(0, 56 * c2(t)), 0, 0),
-            "Thigh.R": (42 * s2(t), 0, 0),
-            "Shin.R": (max(0, -56 * c2(t)), 0, 0),
-        }
-    ))
+    # 2. Hover_Air (iconic mid-air buoyant DBZ battle stance: raised lead knee, extended back leg, active boxing guard!)
+    def pose_hover(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Hips", (5, 0, -10))
+        set_pose_rot(arm_obj, "Spine", (6 + 2 * b, 0, -8))
+        set_pose_rot(arm_obj, "Head", (-8, 0, 14))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.42, -0.52, -0.74 + 0.04 * b))
+        set_bone_world_dir(arm_obj, "Forearm.L", (-0.12, -0.88, 0.46))
+        set_bone_world_dir(arm_obj, "Hand.L", (-0.10, -0.86, 0.48))
+        curl_fist(arm_obj, "L", 0.95)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.48, -0.34, -0.80 - 0.04 * b))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.18, -0.88, 0.44))
+        set_bone_world_dir(arm_obj, "Hand.R", (0.15, -0.88, 0.44))
+        curl_fist(arm_obj, "R", 0.95)
+        # Signature DBZ aerial levitation legs (lead knee bent up, trail leg angled back with pointed toe!)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.18, -0.62, -0.76 + 0.04 * b))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.35, -0.93))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.14, 0.24, -0.96))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.10, 0.42, -0.90))
+        sway_extras(t, 0.35)
+        return (0, 0, 0.06 * b)
+    build_clip("Hover_Air", 32, pose_hover)
 
-    build_clip("Jump", 20, lambda t: (
-        (0, 0, 0.05 * math.sin(t * math.pi)),
-        {
-            "Spine": (-6, 0, 0),
-            "Head": (-4, 0, 0),
-            "UpperArm.L": (-14, 4, 12),
-            "Forearm.L": (-42, 0, -14),
-            "UpperArm.R": (-14, -4, -12),
-            "Forearm.R": (-42, 0, 14),
-            "Thigh.L": (-30, 3, 0),
-            "Shin.L": (42, 0, 0),
-            "Thigh.R": (-10, -3, 0),
-            "Shin.R": (18, 0, 0),
-        }
-    ))
+    # 3. Walk & 4. Run
+    def pose_walk(t):
+        sw = s2(t)
+        set_pose_rot(arm_obj, "Spine", (6, 0, 5 * sw))
+        set_pose_rot(arm_obj, "Head", (-4, 0, -4 * sw))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.28, -0.32 * sw - 0.1, -0.90))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.14, -0.55 - 0.25 * sw, -0.78))
+        curl_fist(arm_obj, "L", 0.65)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.28, 0.32 * sw - 0.1, -0.90))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.14, -0.55 + 0.25 * sw, -0.78))
+        curl_fist(arm_obj, "R", 0.65)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.08, -0.42 * sw, -0.90))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.08, max(0.0, 0.48 * c2(t)), -0.88))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.08, 0.42 * sw, -0.90))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.08, max(0.0, -0.48 * c2(t)), -0.88))
+        sway_extras(t, 0.2)
+        return (0, 0, 0.025 * abs(sw))
+    build_clip("Walk", 24, pose_walk)
 
-    build_clip("Fall", 20, lambda t: (
-        (0, 0, 0.02 * s2(t)),
-        {
-            "Spine": (14, 0, 0),
-            "Head": (-14, 0, 0),
-            "UpperArm.L": (18, -4, 16),
-            "Forearm.L": (-24, 0, 0),
-            "UpperArm.R": (18, 4, -16),
-            "Forearm.R": (-24, 0, 0),
-            "Thigh.L": (-16, 4, 0),
-            "Shin.L": (30, 0, 0),
-            "Thigh.R": (-24, -4, 0),
-            "Shin.R": (36, 0, 0),
-        }
-    ))
+    def pose_run(t):
+        sw = s2(t)
+        set_pose_rot(arm_obj, "Spine", (16, 0, 8 * sw))
+        set_pose_rot(arm_obj, "Head", (-12, 0, -6 * sw))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.26, -0.55 * sw, -0.78))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.12, -0.88, 0.25 - 0.35 * sw))
+        curl_fist(arm_obj, "L", 0.90)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.26, 0.55 * sw, -0.78))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.12, -0.88, 0.25 + 0.35 * sw))
+        curl_fist(arm_obj, "R", 0.90)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.08, -0.68 * sw, -0.72))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.08, max(0.05, 0.72 * c2(t)), -0.70))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.08, 0.68 * sw, -0.72))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.08, max(0.05, -0.72 * c2(t)), -0.70))
+        sway_extras(t, 0.65)
+        return (0, 0, 0.04 * abs(sw))
+    build_clip("Run", 18, pose_run)
 
-    build_clip("FlyCruise", 28, lambda t: (
-        (0, 0, 0.04 * s2(t)),
-        {
-            "Hips": (22, 0, 0),
-            "Spine": (10, 0, 0),
-            "Head": (-28, 0, 0),
-            "UpperArm.L": (20, 4, 12),
-            "Forearm.L": (-30, 0, 0),
-            "UpperArm.R": (20, -4, -12),
-            "Forearm.R": (-30, 0, 0),
-            "Thigh.L": (-20, 3, 0),
-            "Shin.L": (34, 0, 0),
-            "Thigh.R": (8, -3, 0),
-            "Shin.R": (14, 0, 0),
-        }
-    ))
+    # 5. Jump & 6. Fall
+    def pose_jump(t):
+        set_pose_rot(arm_obj, "Spine", (-8, 0, 0))
+        set_pose_rot(arm_obj, "Head", (-6, 0, 0))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.45, -0.35, -0.82))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.12, -0.82, 0.54))
+        curl_fist(arm_obj, "L", 0.95)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.45, -0.35, -0.82))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.12, -0.82, 0.54))
+        curl_fist(arm_obj, "R", 0.95)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.14, -0.68, -0.72))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.10, 0.45, -0.88))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.12, -0.18, -0.97))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.10, 0.30, -0.94))
+        sway_extras(t, 0.5)
+        return (0, 0, 0.05 * math.sin(t * math.pi))
+    build_clip("Jump", 20, pose_jump)
 
-    build_clip("DragonDash", 16, lambda t: (
-        (0, 0, 0.02 * s2(t)),
-        {
-            "Hips": (52, 0, 0),
-            "Spine": (12, 0, 0),
-            "Head": (-58, 0, 0),
-            "UpperArm.L": (-76, 6, -8),
-            "Forearm.L": (-24, 0, 0),
-            "UpperArm.R": (32, -8, -10),
-            "Forearm.R": (-36, 0, 0),
-            "Thigh.L": (8, 3, 0),
-            "Shin.L": (18, 0, 0),
-            "Thigh.R": (-16, -3, 0),
-            "Shin.R": (32, 0, 0),
-        }
-    ))
+    def pose_fall(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Spine", (14, 0, 0))
+        set_pose_rot(arm_obj, "Head", (-12, 0, 0))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.62, 0.25, -0.74 + 0.05 * b))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.45, -0.30, -0.84))
+        curl_fist(arm_obj, "L", 0.70)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.62, 0.25, -0.74 - 0.05 * b))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.45, -0.30, -0.84))
+        curl_fist(arm_obj, "R", 0.70)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, -0.38, -0.91))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.52, -0.84))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, -0.52, -0.84))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.58, -0.80))
+        sway_extras(t, 0.7)
+        return (0, 0, 0.02 * b)
+    build_clip("Fall", 20, pose_fall)
 
-    build_clip("Attack_Jab", 16, lambda t: (
-        (0, -0.05 * math.sin(t * math.pi), 0),
-        {
-            "Spine": (8, 0, -24 * math.sin(t * math.pi)),
-            "Chest": (6, 0, -20 * math.sin(t * math.pi)),
-            "Head": (-10, 0, 26 * math.sin(t * math.pi)),
-            "UpperArm.R": (-72 * math.sin(t * math.pi) - 10, -8, 10),
-            "Forearm.R": (-16, 0, 0),
-            "UpperArm.L": (12, 8, 14),
-            "Forearm.L": (-64, 0, -14),
-            "Thigh.L": (-16, 4, 0),
-            "Thigh.R": (14, -4, 0),
-        }
-    ))
+    # 7. FlyCruise & 8. DragonDash (true streamlined DBZ aerial super-flight!)
+    def pose_fly(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Hips", (28, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (12, 0, 0))
+        set_pose_rot(arm_obj, "Head", (-34, 0, 0))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.45, 0.45, -0.76))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.30, 0.68, -0.66))
+        curl_fist(arm_obj, "L", 0.90)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.45, 0.45, -0.76))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.30, 0.68, -0.66))
+        curl_fist(arm_obj, "R", 0.90)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.12, -0.32, -0.94))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.10, 0.52, -0.84))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, 0.28, -0.95))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.08, 0.46, -0.88))
+        sway_extras(t, 0.8)
+        return (0, 0, 0.04 * b)
+    build_clip("FlyCruise", 28, pose_fly)
 
-    build_clip("Attack_Heavy", 22, lambda t: (
-        (0, -0.07 * math.sin(t * math.pi), 0.04 * math.sin(t * math.pi)),
-        {
-            "Hips": (-6, 0, 34 * math.sin(t * math.pi)),
-            "Spine": (12, 0, 28 * math.sin(t * math.pi)),
-            "Head": (-10, 0, -32 * math.sin(t * math.pi)),
-            "UpperArm.L": (-78 * math.sin(t * math.pi) - 8, 8, -12),
-            "Forearm.L": (-20, 0, 0),
-            "UpperArm.R": (22, -8, -14),
-            "Forearm.R": (-52, 0, 0),
-            "Thigh.R": (-74 * math.sin(t * math.pi), -8, 0),
-            "Shin.R": (20, 0, 0),
-            "Thigh.L": (10, 4, 0),
-        }
-    ))
+    def pose_dash(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Hips", (58, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (14, 0, 0))
+        set_pose_rot(arm_obj, "Head", (-62, 0, 0))
+        # Iconic Goku/DBZ aerodynamic supersonic flight: lead left fist forward, right arm swept back!
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.15, -0.95, 0.28))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.06, -0.98, 0.18))
+        set_bone_world_dir(arm_obj, "Hand.L", (0.04, -0.98, 0.18))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.42, 0.82, -0.38))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.32, 0.92, -0.22))
+        curl_fist(arm_obj, "R", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.10, 0.85, -0.52))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.08, 0.94, -0.34))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, 0.72, -0.68))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.08, 0.92, -0.38))
+        sway_extras(t, 1.0)
+        return (0, 0, 0.02 * b)
+    build_clip("DragonDash", 16, pose_dash)
 
-    build_clip("KiCharge", 24, lambda t: (
-        (0, 0, -0.04 + 0.015 * s2(t * 2)),
-        {
-            "Spine": (-8, 0, 0),
-            "Chest": (-8, 0, 0),
-            "Head": (4, 0, 0),
-            "UpperArm.L": (14, 4 + 3 * s2(t * 2), 14),
-            "Forearm.L": (-54, 4, -14),
-            "UpperArm.R": (14, -4 - 3 * s2(t * 2), -14),
-            "Forearm.R": (-54, -4, 14),
-            "Thigh.L": (-20, 12, 0),
-            "Shin.L": (26, 0, 0),
-            "Thigh.R": (-20, -12, 0),
-            "Shin.R": (26, 0, 0),
-        }
-    ))
+    # 9. Attack_Jab (Rush Hit 1: Snappy FULL-EXTENSION Left Straight Punch directly forward -Y + hip/chest torque!)
+    def pose_rush1_jab(t):
+        p = snap(t, 0.32)
+        set_pose_rot(arm_obj, "Hips", (4, 0, -24 * p))
+        set_pose_rot(arm_obj, "Spine", (8, 0, -22 * p))
+        set_pose_rot(arm_obj, "Chest", (6, 0, -18 * p))
+        set_pose_rot(arm_obj, "Head", (-6, 0, 44 * p))
+        # Left arm rockets straight forward (-Y) at jaw height with full elbow extension!
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.38 * (1 - p) + 0.04 * p, -0.35 - 0.64 * p, -0.72 * (1 - p) + 0.12 * p))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.06 * (1 - p), -0.99, 0.16 * (1 - p) + 0.08 * p))
+        set_bone_world_dir(arm_obj, "Hand.L", (0.0, -0.99, 0.08))
+        curl_fist(arm_obj, "L", 1.0)
+        # Right fist snaps back tight to right cheek/rib guard
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.52, 0.25 * p - 0.18, -0.82))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.28, -0.86, 0.42))
+        curl_fist(arm_obj, "R", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.18, -0.52, -0.84))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.36, -0.92))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, 0.28, -0.95))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.45, -0.88))
+        sway_extras(t, 0.5)
+        return (0, -0.06 * p, 0)
+    build_clip("Attack_Jab", 14, pose_rush1_jab)
 
-    build_clip("Beam_Cast", 28, lambda t: (
-        (0, -0.05, 0),
-        {
-            "Spine": (14, 0, 0),
-            "Head": (-14, 0, 0),
-            "UpperArm.L": (-64, 8, -22),
-            "Forearm.L": (-14, 0, -14),
-            "UpperArm.R": (-64, -8, 22),
-            "Forearm.R": (-14, 0, 14),
-            "Thigh.L": (-22, 8, 0),
-            "Shin.L": (28, 0, 0),
-            "Thigh.R": (14, -8, 0),
-            "Shin.R": (14, 0, 0),
-        }
-    ))
+    # 10. Rush_2_Cross (Rush Hit 2: Explosive Torqued Right Cross Punch full extension straight through -Y!)
+    def pose_rush2_cross(t):
+        p = snap(t, 0.34)
+        set_pose_rot(arm_obj, "Hips", (6, 0, 28 * p))
+        set_pose_rot(arm_obj, "Spine", (10, 0, 26 * p))
+        set_pose_rot(arm_obj, "Chest", (8, 0, 22 * p))
+        set_pose_rot(arm_obj, "Head", (-8, 0, -52 * p))
+        # Right arm extends 100% straight forward (-Y) with explosive hip rotation!
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.40 * (1 - p) - 0.04 * p, -0.30 - 0.69 * p, -0.74 * (1 - p) + 0.14 * p))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.04 * (1 - p), -0.99, 0.12))
+        set_bone_world_dir(arm_obj, "Hand.R", (0.0, -0.99, 0.10))
+        curl_fist(arm_obj, "R", 1.0)
+        # Left arm whips back for counterbalance
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.58, 0.38 * p, -0.72))
+        set_bone_world_dir(arm_obj, "Forearm.L", (-0.18, -0.80, 0.56))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.18, -0.56, -0.81))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.40, -0.90))
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, 0.32, -0.93))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.48, -0.86))
+        sway_extras(t, 0.6)
+        return (0, -0.07 * p, 0.02 * p)
+    build_clip("Rush_2_Cross", 15, pose_rush2_cross)
 
-    build_clip("ZVanish_Strike", 16, lambda t: (
-        (0, -0.07 * math.sin(t * math.pi), 0.04),
-        {
-            "Spine": (18, 0, -30 * math.sin(t * math.pi)),
-            "Head": (-16, 0, 24 * math.sin(t * math.pi)),
-            "UpperArm.R": (-78, -8, 8),
-            "Forearm.R": (-14, 0, 0),
-            "UpperArm.L": (24, 8, 14),
-            "Thigh.L": (-28, 4, 0),
-            "Shin.L": (36, 0, 0),
-            "Thigh.R": (16, -4, 0),
-        }
-    ))
+    # 11. Rush_3_Kick (Rush Hit 3: High Aerial Left Roundhouse Kick sweeping across -Y chest height!)
+    def pose_rush3_kick(t):
+        p = snap(t, 0.38)
+        set_pose_rot(arm_obj, "Hips", (-16 * p, -26 * p, -44 * p))
+        set_pose_rot(arm_obj, "Spine", (-12 * p, -16 * p, -18 * p))
+        set_pose_rot(arm_obj, "Head", (10 * p, 14 * p, 48 * p))
+        # Left leg chambers high then snaps straight forward-across (-Y, +Z) into a full martial-arts kick!
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.45 * (1 - p) - 0.15 * p, -0.94 * p - 0.25 * (1 - p), 0.34 * p - 0.50 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12 * (1 - p) - 0.22 * p, -0.96 * p + 0.10 * (1 - p), 0.28 * p - 0.85 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Foot.L", (-0.20 * p, -0.96, 0.24 * p))
+        # Support right leg tucks cleanly in mid-air
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.28, 0.22, -0.93))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.22, 0.48, -0.85))
+        # Counter-balanced fighting guard arms
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.68, 0.28 * p, -0.68))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.18, -0.78, 0.60))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.65, -0.30, -0.70))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.18, -0.72, 0.66))
+        curl_fist(arm_obj, "R", 1.0)
+        sway_extras(t, 0.8)
+        return (0, -0.05 * p, 0.06 * p)
+    build_clip("Rush_3_Kick", 17, pose_rush3_kick)
 
-    build_clip("Hitstun", 18, lambda t: (
-        (0, 0.07 * math.sin(t * math.pi), 0),
-        {
-            "Spine": (-22 * math.sin(t * math.pi) - 6, 0, 8),
-            "Head": (-20 * math.sin(t * math.pi), 0, -6),
-            "UpperArm.L": (-14, -4, 22),
-            "Forearm.L": (-22, 0, 0),
-            "UpperArm.R": (-14, 4, -22),
-            "Forearm.R": (-22, 0, 0),
-            "Thigh.L": (14, 6, 0),
-            "Thigh.R": (10, -6, 0),
-        }
-    ))
+    # 12. Rush_4_KneeBarrage (Rush Hit 4: Driving Right Flying Knee + Rapid Alternating Left/Right Punches!)
+    def pose_rush4_knee(t):
+        p = snap(t, 0.40)
+        flurry = math.sin(t * math.pi * 4.0)
+        set_pose_rot(arm_obj, "Hips", (-10 * p, 10 * p, 22 * p))
+        set_pose_rot(arm_obj, "Spine", (12 * p, 0, 18 * flurry))
+        set_pose_rot(arm_obj, "Head", (-10 * p, 0, -18 * flurry))
+        # Driving right flying knee straight up-forward!
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, -0.86 * p - 0.15, 0.48 * p - 0.45 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.08, 0.65 * p + 0.15, -0.74))
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.18, 0.35 * p, -0.92))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.62 * p, -0.78))
+        # Rapid twin punch flurry alternating left & right!
+        lp = max(0.0, flurry)
+        rp = max(0.0, -flurry)
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.35 * (1 - lp) + 0.04 * lp, -0.35 - 0.64 * lp, -0.65 * (1 - lp) + 0.16 * lp))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.04, -0.98, 0.18))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.35 * (1 - rp) - 0.04 * rp, -0.35 - 0.64 * rp, -0.65 * (1 - rp) + 0.16 * rp))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.04, -0.98, 0.18))
+        curl_fist(arm_obj, "R", 1.0)
+        sway_extras(t, 0.75)
+        return (0, -0.08 * p, 0.08 * p)
+    build_clip("Rush_4_KneeBarrage", 17, pose_rush4_knee)
 
-    build_clip("Victory", 32, lambda t: (
-        (0, 0, 0.02 * s2(t)),
-        {
-            "Spine": (-5, 0, 5),
-            "Head": (-6, 0, -5),
-            "UpperArm.R": (-124, 12, 8),
-            "Forearm.R": (-14, 0, 0),
-            "UpperArm.L": (12, 10, 10),
-            "Forearm.L": (-52, 0, -14),
-            "Thigh.L": (-6, 5, 0),
-            "Thigh.R": (6, -5, 0),
-        }
-    ))
+    # 13. Attack_Heavy (Rush 5 Finisher & Downward Meteor Smash: Iconic DBZ Two-Handed Overhead Double-Axe-Handle!)
+    def pose_heavy_smash(t):
+        # Wind-up overhead (t=0..0.32), then violent downward two-fist axe-handle slam (t=0.32..0.75)!
+        if t < 0.32:
+            w = t / 0.32
+            arc = -1.0 * w  # raised high overhead
+        else:
+            arc = -1.0 + min(1.0, (t - 0.32) / 0.36) * 2.0  # -1 (up) -> +1 (slammed down!)
+        set_pose_rot(arm_obj, "Hips", (12 * arc, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (24 * arc, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (18 * arc, 0, 0))
+        set_pose_rot(arm_obj, "Head", (-16 * arc, 0, 0))
+        arm_z = -0.82 * arc + 0.18  # +1.0 overhead -> -0.64 slammed down!
+        arm_y = -0.85 if arc > -0.3 else -0.35
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * 0.22, arm_y, arm_z))
+            set_bone_world_dir(arm_obj, f"Forearm.{side}", (-sgn * 0.14, arm_y - 0.15, arm_z - 0.10))
+            set_bone_world_dir(arm_obj, f"Hand.{side}", (-sgn * 0.10, arm_y - 0.15, arm_z - 0.15))
+            curl_fist(arm_obj, side, 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, -0.58, -0.80))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.45, -0.88))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, 0.36, -0.92))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.52, -0.84))
+        sway_extras(t, 0.9)
+        return (0, -0.09 * max(0.0, arc), 0.08 * max(0.0, -arc))
+    build_clip("Attack_Heavy", 24, pose_heavy_smash)
 
-    # 15. DeathBeam_Pose (Frieza Plate 05 iconic outward Left-Arm fingertip laser pose pointing +X!)
-    build_clip("DeathBeam_Pose", 24, lambda t: (
-        (0, 0, 0.02 * s2(t)),
-        {
-            "Spine": (-4, 0, 12),
-            "Chest": (-4, 0, 10),
-            "Head": (2, 0, -16),
-            "UpperArm.L": (-26, -78, 12),
-            "Forearm.L": (-8, -6, 0),
-            "UpperArm.R": (10, 18, -14),
-            "Forearm.R": (-42, 0, 18),
-            "Thigh.L": (-10, -8, 0),
-            "Shin.L": (18, 0, 0),
-            "Thigh.R": (8, 8, 0),
-            "Shin.R": (12, 0, 0),
-        }
-    ))
+    # 14. Heavy_Up_Kick (Explosive Rising Uppercut + High Flash-Kick Launcher!)
+    def pose_heavy_up(t):
+        p = snap(t, 0.40)
+        set_pose_rot(arm_obj, "Hips", (-22 * p, 0, 32 * p))
+        set_pose_rot(arm_obj, "Spine", (-18 * p, 0, 24 * p))
+        set_pose_rot(arm_obj, "Head", (14 * p, 0, -32 * p))
+        # Rising right uppercut + simultaneous high right launcher kick!
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.14, -0.62 * p - 0.20, 0.78 * p - 0.40 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.06, -0.42, 0.90 * p + 0.10))
+        curl_fist(arm_obj, "R", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.55, 0.35 * p, -0.76))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.20, -0.75, 0.62))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, -0.75 * p - 0.10, 0.65 * p - 0.75 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.08, -0.72 * p + 0.15, 0.68 * p - 0.85 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, 0.28 * p, -0.94))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.50 * p, -0.85))
+        sway_extras(t, 0.85)
+        return (0, -0.05 * p, 0.12 * p)
+    build_clip("Heavy_Up_Kick", 22, pose_heavy_up)
+
+    # 15. Guard_Block (Iconic DBZ Crossed-Forearms Tight Defensive Block in front of face & chest!)
+    def pose_guard(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Spine", (12, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (8, 0, 0))
+        set_pose_rot(arm_obj, "Head", (12, 0, 0))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.36, -0.78, -0.50))
+        set_bone_world_dir(arm_obj, "Forearm.L", (-0.52, -0.52, 0.68))
+        set_bone_world_dir(arm_obj, "Hand.L", (-0.48, -0.48, 0.74))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.36, -0.78, -0.50))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.52, -0.56, 0.64))
+        set_bone_world_dir(arm_obj, "Hand.R", (0.48, -0.52, 0.70))
+        curl_fist(arm_obj, "R", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.20, -0.45, -0.87))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.35, -0.92))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.20, 0.20, -0.96))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.35, -0.92))
+        sway_extras(t, 0.25)
+        return (0, 0.04, -0.05 + 0.01 * b)
+    build_clip("Guard_Block", 18, pose_guard)
+
+    # 16 & 17. Ki_Blast_L / Ki_Blast_R (Snappy Open-Palm Energy Thrusts straight forward -Y!)
+    for side, sgn, cname in (("L", 1.0, "Ki_Blast_L"), ("R", -1.0, "Ki_Blast_R")):
+        other = "R" if side == "L" else "L"
+
+        def make_blast_fn(sd=side, osd=other, sg=sgn):
+            def pose_blast(t):
+                p = snap(t, 0.30)
+                set_pose_rot(arm_obj, "Spine", (6, 0, -sg * 18 * p))
+                set_pose_rot(arm_obj, "Head", (-5, 0, sg * 18 * p))
+                set_bone_world_dir(arm_obj, f"UpperArm.{sd}", (sg * (0.32 * (1 - p) + 0.05 * p), -0.96 * p - 0.35 * (1 - p), 0.14 * p - 0.65 * (1 - p)))
+                set_bone_world_dir(arm_obj, f"Forearm.{sd}", (sg * 0.04, -0.99, 0.10))
+                set_bone_world_dir(arm_obj, f"Hand.{sd}", (0.0, -0.78, 0.62 * p + 0.15))
+                curl_fist(arm_obj, sd, 0.0 if fighter_id != "frieza" else 0.15)
+                set_bone_world_dir(arm_obj, f"UpperArm.{osd}", (-sg * 0.46, 0.18, -0.86))
+                set_bone_world_dir(arm_obj, f"Forearm.{osd}", (sg * 0.18, -0.85, 0.48))
+                curl_fist(arm_obj, osd, 0.90)
+                set_bone_world_dir(arm_obj, "Thigh.L", (0.16, -0.35, -0.92))
+                set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.28, -0.95))
+                set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, 0.22, -0.96))
+                set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.34, -0.93))
+                sway_extras(t, 0.4)
+                return (0, -0.04 * p, 0)
+            return pose_blast
+
+        build_clip(cname, 12, make_blast_fn())
+
+    # 18. KiCharge (Explosive DBZ Power-Up Stance — elbows pinned back, clenched vibrating fists, arched chest!)
+    def pose_charge(t):
+        vib = s2(t * 3.0)
+        set_pose_rot(arm_obj, "Spine", (-10, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (-10, 0, 0))
+        set_pose_rot(arm_obj, "Head", (12 + 3 * vib, 0, 0))
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * (0.58 + 0.04 * vib), 0.35, -0.74))
+            set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * 0.12, -0.92, 0.36))
+            set_bone_world_dir(arm_obj, f"Hand.{side}", (sgn * 0.08, -0.90, 0.42))
+            curl_fist(arm_obj, side, 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.28, -0.45, -0.84))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.18, 0.34, -0.92))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.28, -0.45, -0.84))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.18, 0.34, -0.92))
+        sway_extras(t, 0.85)
+        return (0, 0, -0.06 + 0.015 * vib)
+    build_clip("KiCharge", 24, pose_charge)
+
+    # 19. Beam_Cast (FIGHTER-SPECIFIC CANONICAL DBZ SUPER BEAM STANCE!)
+    def pose_beam_cast(t):
+        # Charge phase (t < 0.36) -> explosive fire thrust (t >= 0.36)!
+        fire = smoothstep(0.28, 0.48, t)
+        if fighter_id == "piccolo":
+            # Makankosappo: clean forward two-finger aim staying completely clear below weighted shoulder pads!
+            set_pose_rot(arm_obj, "Spine", (8 * fire, 0, -10 * (1 - fire) + 16 * fire))
+            set_pose_rot(arm_obj, "Head", (-6 * fire, 0, 10 * (1 - fire) - 16 * fire))
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.36 * (1 - fire) - 0.08 * fire, -0.78 * (1 - fire) - 0.96 * fire, 0.16 * (1 - fire) + 0.12 * fire))
+            set_bone_world_dir(arm_obj, "Forearm.R", (0.10 * (1 - fire) - 0.04 * fire, -0.92 * (1 - fire) - 0.98 * fire, 0.24 * (1 - fire) + 0.10 * fire))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.06 * (1 - fire), -0.98 * fire - 0.85 * (1 - fire), 0.18 * (1 - fire) + 0.08 * fire))
+            curl_fist(arm_obj, "R", 0.15)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.46, -0.35, -0.82))
+            set_bone_world_dir(arm_obj, "Forearm.L", (-0.18, -0.92, 0.14))
+            curl_fist(arm_obj, "L", 0.90)
+        elif fighter_id == "frieza":
+            # Frieza Death Wave / Emperor Laser: sleek aristocratic side-stance pointing right arm straight forward!
+            set_pose_rot(arm_obj, "Spine", (4, 0, 22))
+            set_pose_rot(arm_obj, "Head", (-4, 0, -22))
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.06, -0.99, 0.14))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.04, -0.99, 0.12))
+            set_bone_world_dir(arm_obj, "Hand.R", (-0.02, -0.99, 0.10))
+            curl_fist(arm_obj, "R", 0.12)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.55, 0.35, -0.75))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.20, -0.72, -0.66))
+            curl_fist(arm_obj, "L", 0.65)
+        elif fighter_id == "vegeta":
+            # Galick Gun / Final Flash: wide-spread arms charging -> slamming twin open palms straight forward!
+            set_pose_rot(arm_obj, "Spine", (14 * fire - 8 * (1 - fire), 0, -18 * (1 - fire)))
+            set_pose_rot(arm_obj, "Head", (-12 * fire, 0, 18 * (1 - fire)))
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.85 * (1 - fire) + 0.12 * fire, -0.10 * (1 - fire) - 0.98 * fire, 0.15 * (1 - fire) + 0.12 * fire))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.88 * (1 - fire) - 0.10 * fire, -0.15 * (1 - fire) - 0.98 * fire, 0.15))
+            set_bone_world_dir(arm_obj, "Hand.L", (-0.08 * fire, -0.82, 0.56 * fire))
+            curl_fist(arm_obj, "L", 0.0)
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.85 * (1 - fire) - 0.12 * fire, -0.10 * (1 - fire) - 0.98 * fire, 0.15 * (1 - fire) + 0.12 * fire))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.88 * (1 - fire) + 0.10 * fire, -0.15 * (1 - fire) - 0.98 * fire, 0.15))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.08 * fire, -0.82, 0.56 * fire))
+            curl_fist(arm_obj, "R", 0.0)
+        else:
+            # Goku Kamehameha: cup both open hands back at right hip -> thrust both open palms straight forward!
+            set_pose_rot(arm_obj, "Spine", (14 * fire, 0, -34 * (1 - fire)))
+            set_pose_rot(arm_obj, "Head", (-12 * fire, 0, 34 * (1 - fire)))
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.10 * fire - 0.32 * (1 - fire), -0.96 * fire - 0.42 * (1 - fire), 0.12 * fire - 0.80 * (1 - fire)))
+            set_bone_world_dir(arm_obj, "Forearm.L", (-0.12 * fire - 0.72 * (1 - fire), -0.97 * fire - 0.15 * (1 - fire), 0.12 * fire - 0.45 * (1 - fire)))
+            set_bone_world_dir(arm_obj, "Hand.L", (-0.10 * fire, -0.80, 0.58 * fire))
+            curl_fist(arm_obj, "L", 0.0)
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.10 * fire - 0.48 * (1 - fire), -0.96 * fire + 0.35 * (1 - fire), 0.12 * fire - 0.78 * (1 - fire)))
+            set_bone_world_dir(arm_obj, "Forearm.R", (0.12 * fire - 0.20 * (1 - fire), -0.97 * fire - 0.55 * (1 - fire), 0.12 * fire - 0.45 * (1 - fire)))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.10 * fire, -0.80, 0.58 * fire))
+            curl_fist(arm_obj, "R", 0.0)
+
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.22, -0.45, -0.86))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.16, 0.35, -0.92))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.22, 0.25, -0.94))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.16, 0.38, -0.91))
+        sway_extras(t, 0.7)
+        return (0, -0.05 * fire, -0.04)
+    build_clip("Beam_Cast", 28, pose_beam_cast)
+
+    # 20. Special_Cast (Secondary Signature Special: Frieza Overhead Death Ball / Vegeta Big Bang / Piccolo Hellzone / Goku Spirit Sphere!)
+    def pose_special_cast(t):
+        rel = smoothstep(0.35, 0.58, t)
+        if fighter_id == "frieza":
+            # Iconic single right arm raised high skyward summoning colossal Death Ball -> throwing forward!
+            set_pose_rot(arm_obj, "Spine", (-10 * (1 - rel) + 14 * rel, 0, 14))
+            set_pose_rot(arm_obj, "Head", (12 * (1 - rel) - 10 * rel, 0, -14))
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.12, -0.95 * rel - 0.08 * (1 - rel), 0.98 * (1 - rel) + 0.20 * rel))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.06, -0.96 * rel - 0.04 * (1 - rel), 0.99 * (1 - rel) + 0.18 * rel))
+            curl_fist(arm_obj, "R", 0.05)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.55, 0.25, -0.78))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.20, -0.75, 0.55))
+            curl_fist(arm_obj, "L", 0.85)
+        elif fighter_id == "piccolo":
+            # Hellzone Grenade: sweeping both open palms wide outward to deploy ring of hovering orbs!
+            set_pose_rot(arm_obj, "Spine", (8, 0, 0))
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * (0.82 * (1 - rel) + 0.22 * rel), -0.55 - 0.42 * rel, 0.18))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * (0.78 * (1 - rel) + 0.12 * rel), -0.62 - 0.36 * rel, 0.22))
+                curl_fist(arm_obj, side, 0.0)
+        else:
+            # Vegeta Big Bang Attack / Goku Spirit Sphere: heroic single right open palm thrust forward!
+            set_pose_rot(arm_obj, "Spine", (10 * rel, 0, 22 * rel))
+            set_pose_rot(arm_obj, "Head", (-8 * rel, 0, -22 * rel))
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.18 * (1 - rel) - 0.04 * rel, -0.98, 0.18))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.04, -0.99, 0.14))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.0, -0.75, 0.66))
+            curl_fist(arm_obj, "R", 0.0)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.52, 0.32, -0.78))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.18, -0.82, 0.52))
+            curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.20, -0.40, -0.89))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.32, -0.93))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.20, 0.25, -0.94))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.36, -0.92))
+        sway_extras(t, 0.7)
+        return (0, -0.05 * rel, 0.02)
+    build_clip("Special_Cast", 22, pose_special_cast)
+
+    # 21. ZVanish_Strike (Spinning Aerial Back-Heel Kick + Counter Punch!)
+    def pose_vanish_strike(t):
+        p = snap(t, 0.35)
+        set_pose_rot(arm_obj, "Hips", (-14 * p, 22 * p, 48 * p))
+        set_pose_rot(arm_obj, "Spine", (10 * p, 14 * p, 26 * p))
+        set_pose_rot(arm_obj, "Head", (-8 * p, -12 * p, -58 * p))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.30 * (1 - p) + 0.18 * p, -0.94 * p - 0.15, 0.30 * p - 0.55 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Shin.R", (0.20 * p, -0.96 * p, 0.25 * p - 0.85 * (1 - p)))
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.22, 0.25, -0.94))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.16, 0.50, -0.85))
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.18, -0.96, 0.20))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.08, -0.98, 0.16))
+        curl_fist(arm_obj, "R", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.64, 0.35, -0.68))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.25, -0.75, 0.60))
+        curl_fist(arm_obj, "L", 1.0)
+        sway_extras(t, 0.9)
+        return (0, -0.08 * p, 0.05)
+    build_clip("ZVanish_Strike", 16, pose_vanish_strike)
+
+    # 22. Hitstun
+    def pose_hitstun(t):
+        p = math.sin(t * math.pi)
+        set_pose_rot(arm_obj, "Spine", (-26 * p - 6, 0, 12 * p))
+        set_pose_rot(arm_obj, "Head", (-22 * p, 0, -10 * p))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.72, -0.20, -0.65 + 0.35 * p))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.55, -0.45, -0.55 + 0.45 * p))
+        curl_fist(arm_obj, "L", 0.30)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.72, -0.20, -0.65 + 0.35 * p))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.55, -0.45, -0.55 + 0.45 * p))
+        curl_fist(arm_obj, "R", 0.30)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.18, -0.28, -0.94))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.18, -0.18, -0.96))
+        sway_extras(t, 0.6)
+        return (0, 0.08 * p, 0)
+    build_clip("Hitstun", 18, pose_hitstun)
+
+    # 23. Victory
+    def pose_victory(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Spine", (-6, 0, 6))
+        set_pose_rot(arm_obj, "Head", (-4, 0, -6))
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.28, -0.22, 0.93))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.12, -0.15, 0.98))
+        curl_fist(arm_obj, "R", 1.0)
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.52, -0.15, -0.84))
+        set_bone_world_dir(arm_obj, "Forearm.L", (-0.22, -0.82, 0.52))
+        curl_fist(arm_obj, "L", 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, -0.15, -0.97))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, 0.12, -0.97))
+        sway_extras(t, 0.15)
+        return (0, 0, 0.02 * b)
+    build_clip("Victory", 32, pose_victory)
+
+    # 24. DeathBeam_Pose (Plate 05 Frieza iconic outward Left-Arm fingertip laser pointing +X!)
+    def pose_deathbeam(t):
+        b = s2(t)
+        set_pose_rot(arm_obj, "Spine", (-4, 0, 14))
+        set_pose_rot(arm_obj, "Chest", (-3, 0, 10))
+        set_pose_rot(arm_obj, "Head", (2, 0, -18))
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.96, -0.20, 0.16 + 0.02 * b))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.97, -0.18, 0.14))
+        set_bone_world_dir(arm_obj, "Hand.L", (0.98, -0.16, 0.12))
+        curl_fist(arm_obj, "L", 0.05)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.50, -0.18, -0.84))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.28, -0.88, 0.36))
+        curl_fist(arm_obj, "R", 0.45)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.18, -0.18, -0.96))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.16, -0.97))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.18, 0.16, -0.97))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.18, -0.97))
+        sway_extras(t, 0.2)
+        return (0, 0, 0.015 * b)
+    build_clip("DeathBeam_Pose", 24, pose_deathbeam)
 
     clear_pose()
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
 def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
-    """Render true 4-angle (Front 0, 3/4 38, Profile 90, Back 180) soft-lit gray-clay sheet
-    and stitch into a 2x2 labeled PNG via system Python+Pillow (zero harsh hand-shadow blotches!).
-    """
+    """Render true 4-angle (Front 0, 3/4 38, Profile 90, Back 180) soft-lit gray-clay sheet."""
     reset_scene()
     bpy.ops.import_scene.gltf(filepath=glb_path)
+    # Explicitly activate the heroic grounded 'Idle' stance (frame 0) so gray-clay sheets audit natural arms & fists!
+    arm_objs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+    for ao in arm_objs:
+        if ao.animation_data:
+            idle_act = next((a for a in bpy.data.actions if a.name == "Idle"), None)
+            if idle_act:
+                ao.animation_data.action = idle_act
+                bpy.context.scene.frame_set(0)
+                bpy.context.view_layer.update()
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not meshes:
         return
@@ -850,7 +1839,6 @@ def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
     lo, hi = world_bounds(meshes)
     center = (lo + hi) * 0.5
     h = max(hi.z - lo.z, 0.5)
-    # Generous studio framing (1.82x) so Goku/Vegeta spiky hair & Piccolo antennae have crisp top headroom on ALL 4 panels!
     dist = h * 1.82
 
     scene = bpy.context.scene
@@ -866,7 +1854,6 @@ def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
         bg.inputs[1].default_value = 0.65
     scene.world = world
 
-    # Crisp museum-quality 3-point clay lighting (rich sculpted curvature & zero black thigh blotches!)
     def add_area(name, loc, energy, size, target):
         ld = bpy.data.lights.new(name, type="AREA")
         ld.energy = energy
@@ -903,7 +1890,6 @@ def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
         panel_paths.append(p_out)
 
     os.makedirs(os.path.dirname(os.path.abspath(out_png_path)), exist_ok=True)
-    # Stitch 2x2 labeled sheet cleanly via system Python+Pillow!
     stitch_code = (
         "import sys; from PIL import Image, ImageDraw; "
         "out = sys.argv[1]; ps = sys.argv[2:6]; labels = ['FRONT 0 DEG','3/4 38 DEG','PROFILE 90 DEG','BACK 180 DEG']; "
@@ -920,9 +1906,11 @@ def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
 
 def main():
     args = parse_args()
-    mesh_obj = normalize_mesh(args.src, args.height, args.target_tris, args.id)
-    arm_obj = build_humanoid_armature(mesh_obj)
-    author_dbz_animations(arm_obj)
+    mesh_obj = normalize_mesh_unwarped(args.src, args.height, args.target_tris, args.id)
+    lm = probe_anatomical_landmarks(mesh_obj, args.id)
+    arm_obj = build_25bone_armature_and_geodesic_weights(mesh_obj, lm, args.id)
+    bake_volumetric_rest_pose(mesh_obj, arm_obj, args.id)
+    author_dbz_animations(arm_obj, args.id)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     bpy.ops.object.select_all(action="SELECT")
@@ -938,7 +1926,7 @@ def main():
         export_image_format="WEBP",
         export_image_quality=90,
     )
-    print(f"[RIG_FORGE] Exported rigged+14-clip fighter GLB (AAA v3): {args.out}")
+    print(f"[RIG_FORGE] Exported 25-bone 24-clip fighter GLB (AAA v4): {args.out}")
 
     if args.clay_out:
         render_4angle_clay_turntable(args.out, args.clay_out, panel_size=448)

@@ -96,6 +96,7 @@ export class DBZBattleHud {
     onReturnToTitle = () => {},
     onTouchInput = () => {},
     onUpgradePerk = () => {},
+    onToggleLockOn = () => {},
   } = {}) {
     this.callbacks = {
       onStartSolo,
@@ -111,6 +112,7 @@ export class DBZBattleHud {
       onReturnToTitle,
       onTouchInput,
       onUpgradePerk,
+      onToggleLockOn,
     };
 
     this.selectedMode = 'solo';
@@ -217,9 +219,26 @@ export class DBZBattleHud {
       }
       .dbz-stock-pip.on { background:var(--dbz-gold-hi); border-color:#ffffff; box-shadow:0 0 8px var(--dbz-gold); }
 
+      /* Compact clickable Lock-On / Free-Fly pill & translucent Free-Aim center crosshair */
+      .dbz-fly-pill {
+        position:fixed; top:14px; left:50%; transform:translateX(-50%);
+        padding:4px 13px; clip-path:var(--dbz-plate-sm);
+        background:rgba(6,10,20,0.78); border:1px solid rgba(251,191,36,0.55);
+        font-family:var(--dbz-display); font-size:10px; letter-spacing:0.1em; color:var(--dbz-gold-hi);
+        pointer-events:auto; cursor:pointer; text-transform:uppercase;
+        transition:all 0.14s ease; backdrop-filter:blur(6px);
+      }
+      .dbz-fly-pill:hover { filter:brightness(1.18); }
+      .dbz-fly-pill.free { border-color:var(--dbz-cyan); color:#7dd3fc; box-shadow:0 0 14px rgba(56,189,248,0.35); }
+      .dbz-free-crosshair {
+        position:fixed; left:50%; top:50%; width:28px; height:28px;
+        margin:-14px 0 0 -14px; pointer-events:none; display:none;
+        color:rgba(125,211,252,0.78); filter:drop-shadow(0 0 5px rgba(56,189,248,0.85));
+      }
+
       /* Subtle hidden-by-default FPS telemetry badge */
       .dbz-fps-badge {
-        position:fixed; top:14px; left:50%; transform:translateX(-50%);
+        position:fixed; top:42px; left:50%; transform:translateX(-50%);
         padding:3px 11px; clip-path:var(--dbz-plate-sm);
         background:rgba(6,10,20,0.72); border:1px solid rgba(56,189,248,0.35);
         font-size:10px; font-weight:700; letter-spacing:0.1em; color:#7dd3fc;
@@ -406,6 +425,7 @@ export class DBZBattleHud {
         .dbz-portrait-frame { width:36px; height:36px; }
         .dbz-fname { font-size:11px; }
         .dbz-skill-dock { display:none; }
+        .dbz-fly-pill { display:none !important; }
         .dbz-touch-pad { display:block; }
         .dbz-mobile-menu-btn { display:block; }
         .dbz-callout { top:14%; font-size:20px; line-height:1.15; letter-spacing:0.06em; }
@@ -445,6 +465,7 @@ export class DBZBattleHud {
           </div>
         </div>
 
+        <button class="dbz-fly-pill" id="dbz-fly-pill" type="button" title="Toggle Lock-On / Free-Fly (Tab)">[TAB] LOCK-ON</button>
         <div class="dbz-fps-badge" id="dbz-fps-badge" title="Pause / Settings (Esc)">60 FPS</div>
         <button class="dbz-mobile-menu-btn" id="dbz-mobile-menu-btn" type="button">MENU</button>
 
@@ -471,6 +492,7 @@ export class DBZBattleHud {
 
       <div class="dbz-callout" id="dbz-callout">Z-VANISH</div>
       <div class="dbz-reticle" id="dbz-reticle">${AAA_SVG_ICONS.reticle}</div>
+      <div class="dbz-free-crosshair" id="dbz-free-crosshair">${AAA_SVG_ICONS.reticle}</div>
       <div class="dbz-context-prompt" id="dbz-context-prompt">[R] AWAKEN</div>
 
       <div class="dbz-clash-banner" id="dbz-clash-banner">
@@ -489,13 +511,16 @@ export class DBZBattleHud {
         <div class="dbz-skill-slot" id="dbz-sk-strike" title="Rush Combo (LMB / J)">
           <span class="dbz-skill-key">J</span>${AAA_SVG_ICONS.strike}
         </div>
+        <div class="dbz-skill-slot cyan" id="dbz-sk-special" title="Signature Special (G / MMB)">
+          <span class="dbz-skill-key">G</span>${AAA_SVG_ICONS.reticle}
+        </div>
         <div class="dbz-skill-slot cyan" id="dbz-sk-beam" title="Super Beam (Q)">
           <span class="dbz-skill-key">Q</span>${AAA_SVG_ICONS.beam}
         </div>
         <div class="dbz-skill-slot" id="dbz-sk-vanish" title="Z-Vanish Guard (F)">
           <span class="dbz-skill-key">F</span>${AAA_SVG_ICONS.guard}
         </div>
-        <div class="dbz-skill-slot" id="dbz-sk-awaken" title="Super Saiyan (R)">
+        <div class="dbz-skill-slot" id="dbz-sk-awaken" title="Awaken (R)">
           <span class="dbz-skill-key">R</span>${AAA_SVG_ICONS.aura}
         </div>
       </div>
@@ -511,11 +536,11 @@ export class DBZBattleHud {
         </div>
         <div class="dbz-touch-right">
           <button class="dbz-tbtn gold" data-t="attack">RUSH</button>
-          <button class="dbz-tbtn" data-t="vanish">VANISH</button>
+          <button class="dbz-tbtn" data-t="special">SPEC</button>
           <button class="dbz-tbtn gold" data-t="beam">BEAM</button>
-          <button class="dbz-tbtn" data-t="dash">DASH</button>
+          <button class="dbz-tbtn" data-t="toggleFly">FLY</button>
           <button class="dbz-tbtn" data-t="charge">KI</button>
-          <button class="dbz-tbtn gold" data-t="transform">SSJ</button>
+          <button class="dbz-tbtn gold" data-t="transform">AWKN</button>
         </div>
       </div>
 
@@ -573,11 +598,12 @@ export class DBZBattleHud {
               <option value="piccolo">VS PICCOLO</option>
               <option value="goku">VS GOKU</option>
             </select>
-            <select class="dbz-select" id="dbz-diff-sel" title="CPU Difficulty">
+            <select class="dbz-select" id="dbz-diff-sel" title="CPU Difficulty / Mode">
               <option value="dynamic" selected>ADAPTIVE (DYNAMIC)</option>
               <option value="z_fighter">Z-FIGHTER (CASUAL)</option>
               <option value="super_warrior">SUPER WARRIOR</option>
               <option value="sparking_master">SPARKING MASTER</option>
+              <option value="free_roam">FREE ROAM (SANDBOX)</option>
             </select>
           </div>
           <button class="dbz-btn" id="btn-enter-solo">ENTER BATTLE</button>
@@ -616,16 +642,16 @@ export class DBZBattleHud {
         <div class="dbz-ctrl-table">
           <div><span class="dbz-ctrl-key">WASD</span>Fly / Move</div>
           <div><span class="dbz-ctrl-key">SPACE / C</span>Ascend / Dive</div>
+          <div><span class="dbz-ctrl-key">TAB</span>Free-Fly / Lock-On</div>
+          <div><span class="dbz-ctrl-key">ARROWS / DRAG</span>Steer Free-Fly</div>
           <div><span class="dbz-ctrl-key">SHIFT</span>Dragon Dash</div>
-          <div><span class="dbz-ctrl-key">LMB / J</span>Rush Combo</div>
+          <div><span class="dbz-ctrl-key">LMB / J</span>5-Hit Aerial Combo</div>
           <div><span class="dbz-ctrl-key">K</span>Smash Launch</div>
-          <div><span class="dbz-ctrl-key">RMB / L</span>Ki Blast</div>
-          <div><span class="dbz-ctrl-key">F</span>Guard / Z-Vanish</div>
-          <div><span class="dbz-ctrl-key">E</span>Charge Ki</div>
-          <div><span class="dbz-ctrl-key">Q</span>Super Beam</div>
-          <div><span class="dbz-ctrl-key">R</span>Super Saiyan</div>
-          <div><span class="dbz-ctrl-key">Z</span>Switch Arena</div>
-          <div><span class="dbz-ctrl-key">T</span>Cycle Lighting</div>
+          <div><span class="dbz-ctrl-key">RMB / L</span>Ki Blast / Volley</div>
+          <div><span class="dbz-ctrl-key">G / MMB</span>Signature Special</div>
+          <div><span class="dbz-ctrl-key">Q</span>Ultimate Super Beam</div>
+          <div><span class="dbz-ctrl-key">F / E</span>Guard-Vanish / Ki</div>
+          <div><span class="dbz-ctrl-key">R / Z</span>Awaken / Arena</div>
         </div>
 
         <div class="dbz-sec-label">GRAPHICS QUALITY</div>
@@ -667,11 +693,26 @@ export class DBZBattleHud {
     const skillDock = this.root.querySelector('#dbz-skill-dock');
     const callout = this.root.querySelector('#dbz-callout');
     const prompt = this.root.querySelector('#dbz-context-prompt');
+    const crosshair = this.root.querySelector('#dbz-free-crosshair');
     const disp = gameplayVisible ? '' : 'none';
     if (topHud) topHud.style.display = disp;
     if (skillDock) skillDock.style.display = disp;
     if (callout && !gameplayVisible) callout.style.opacity = '0';
     if (prompt && !gameplayVisible) prompt.classList.remove('show');
+    if (crosshair && !gameplayVisible) crosshair.style.display = 'none';
+  }
+
+  setFlightMode(isLockOn, isFreeRoam = false) {
+    const pill = this.root.querySelector('#dbz-fly-pill');
+    const crosshair = this.root.querySelector('#dbz-free-crosshair');
+    if (pill) {
+      pill.textContent = isFreeRoam ? '[TAB] FREE ROAM' : isLockOn ? '[TAB] LOCK-ON' : '[TAB] FREE FLY';
+      pill.classList.toggle('free', !isLockOn || isFreeRoam);
+    }
+    if (crosshair) {
+      const visible = !isLockOn && this.lobby.style.display === 'none' && this.root.style.display !== 'none';
+      crosshair.style.display = visible ? 'block' : 'none';
+    }
   }
 
   _populateFighterGrid() {
@@ -824,6 +865,10 @@ export class DBZBattleHud {
 
     this.root.querySelector('#dbz-clash-mash-btn').addEventListener('click', () => this.callbacks.onTouchInput('clashMash', true));
     this.root.querySelector('#dbz-clash-surge-btn').addEventListener('click', () => this.callbacks.onTouchInput('clashSurge', true));
+    this.root.querySelector('#dbz-fly-pill')?.addEventListener('click', () => {
+      this.synth.hover();
+      this.callbacks.onToggleLockOn();
+    });
     this.root.querySelector('#dbz-fps-badge').addEventListener('click', () => this.toggleSettings());
     this.root.querySelector('#dbz-mobile-menu-btn')?.addEventListener('click', () => {
       this.synth.hover();
@@ -1045,12 +1090,18 @@ export class DBZBattleHud {
     updateCard('p0', f0, d0);
     updateCard('p1', f1, d1);
 
-    // Highlight ready SVG ability slots based on local fighter's Ki & Skill Stocks
+    // Highlight ready SVG ability slots based on local fighter's Ki & Skill Stocks (ki is 0..5.0!)
     const me = sim.fighters[localSlot] || f0;
+    const myDef = FIGHTERS_DATA[me.fighterId] || FIGHTERS_DATA.goku;
     this.root.querySelector('#dbz-sk-strike')?.classList.toggle('ready', me.state !== 'hitstun');
-    this.root.querySelector('#dbz-sk-beam')?.classList.toggle('ready', me.ki >= 40);
-    this.root.querySelector('#dbz-sk-vanish')?.classList.toggle('ready', me.ki >= 18);
-    this.root.querySelector('#dbz-sk-awaken')?.classList.toggle('ready', !me.isAwakened && me.skillStocks >= 2);
+    const specSlot = this.root.querySelector('#dbz-sk-special');
+    if (specSlot) {
+      specSlot.classList.toggle('ready', me.ki >= 1.0 && me.specialCooldownTicks === 0);
+      specSlot.title = `${me.isAwakened ? myDef.awakenedSpecialName : myDef.specialName} (G / MMB)`;
+    }
+    this.root.querySelector('#dbz-sk-beam')?.classList.toggle('ready', me.ki >= 1.5 && me.beamCooldownTicks === 0);
+    this.root.querySelector('#dbz-sk-vanish')?.classList.toggle('ready', me.ki >= 0.75 || me.skillStocks >= 1);
+    this.root.querySelector('#dbz-sk-awaken')?.classList.toggle('ready', !me.isAwakened && (me.ki >= 2.0 || me.skillStocks >= 2));
 
     // Contextual 2-word prompt when Super Saiyan becomes ready!
     if (!me.isAwakened && me.skillStocks >= 2 && this.lobby.style.display === 'none') {

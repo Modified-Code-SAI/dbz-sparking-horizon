@@ -50,10 +50,11 @@ async function loadManifestCyclorama() {
 }
 
 async function boot() {
-  // 1. AAA Render Pipeline (`enableSAO: false` for crisp transparent Ki VFX + 140-200 FPS headroom!)
+  // 1. AAA Render Pipeline (`enableSAO: false` + wide 125m shadow frustum so Namek/Wasteland hillsides NEVER show a shadow cutoff edge!)
   const pipe = createAAARenderPipeline({
     container: document.body,
     mood: 'photoreal_daylight',
+    shadowAreaRadius: 125,
     enableSAO: false,
   });
   const { renderer, scene, camera, composer, bloomPass, finishPass, applyMood, setQualityTier, renderFrame } = pipe;
@@ -118,6 +119,7 @@ async function boot() {
   let cpuDifficulty = 'dynamic';
   let moodIdx = 0;
   let lockOn = true;
+  let freeRoam = false;
   let matchOutcomeSaved = false;
   let koOverlayTimer = null;
   let dda = null;
@@ -129,6 +131,7 @@ async function boot() {
   const edgePress = {
     attack: false,
     kiTap: false,
+    special: false,
     vanish: false,
     dashTap: false,
     transform: false,
@@ -138,6 +141,10 @@ async function boot() {
   };
   const touchState = {};
   let pointerDrag = false;
+  let rmbDown = false;
+  let rmbDragged = false;
+  let rmbStartX = 0;
+  let rmbStartY = 0;
   let lastMouseX = 0;
   let lastMouseY = 0;
 
@@ -177,7 +184,7 @@ async function boot() {
     },
     onError: (err) => hud.setOnlineStatus({ error: err }),
   });
-  net.connect();
+  // Defer net.connect() until user enters Online VS / Quick Match / Create / Join so static playtest servers emit 0 WS 404 console errors on boot.
 
   function clearKoOverlayTimer() {
     if (koOverlayTimer) {
@@ -217,12 +224,19 @@ async function boot() {
       mode = 'solo';
       localSlot = 0;
       cpuDifficulty = difficulty || 'dynamic';
+      freeRoam = cpuDifficulty === 'free_roam';
       isAttract = false;
       audio.unlock();
       resetCombatRuntime({ zoneId, fighter0, fighter1, seed: Date.now() & 0xffff, perks0: perks });
       await Promise.all([fighterViews[0].setFighter(fighter0), fighterViews[1].setFighter(fighter1)]);
       applyMood(zoneId === 'namek' ? 'high_fantasy_day' : 'photoreal_daylight');
-      hud.showCallout('FIGHT!');
+      lockOn = !freeRoam;
+      if (freeRoam) {
+        cameraRig.snapToPlayer(sim, localSlot);
+        cameraRig.syncFreeAnglesFromCamera();
+      }
+      hud.setFlightMode(lockOn, freeRoam);
+      hud.showCallout(freeRoam ? 'FREE ROAM — BLAST ANYTHING!' : 'FIGHT!');
     },
     onQuickMatch: async ({ fighterId, zoneId }) => {
       await net.connect();
@@ -277,15 +291,29 @@ async function boot() {
       worldZones.buildZone(sim.zoneId, sim.destruction);
       hud.showLobby();
     },
+    onToggleLockOn: () => {
+      if (isAttract) return;
+      lockOn = !lockOn;
+      if (!lockOn) cameraRig.syncFreeAnglesFromCamera();
+      hud.setFlightMode(lockOn, freeRoam);
+      hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
+    },
     onTouchInput: (key, pressed) => {
       touchState[key] = pressed;
       if (pressed) {
         if (key === 'attack') edgePress.attack = true;
+        if (key === 'special') edgePress.special = true;
         if (key === 'vanish') edgePress.vanish = true;
         if (key === 'beam') edgePress.beam = true;
         if (key === 'transform') edgePress.transform = true;
         if (key === 'clashMash') edgePress.clashMash = true;
         if (key === 'clashSurge') edgePress.clashSurge = true;
+        if (key === 'toggleFly') {
+          lockOn = !lockOn;
+          if (!lockOn) cameraRig.syncFreeAnglesFromCamera();
+          hud.setFlightMode(lockOn, freeRoam);
+          hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
+        }
       }
     },
     onUpgradePerk: (perks) => {
@@ -307,13 +335,20 @@ async function boot() {
     if (!keys.has(code)) {
       if (code === 'KeyJ') { edgePress.attack = true; edgePress.clashMash = true; }
       if (code === 'KeyL') edgePress.kiTap = true;
+      if (code === 'KeyG') edgePress.special = true;
       if (code === 'KeyF') edgePress.vanish = true;
       if (code === 'ShiftLeft' || code === 'ShiftRight') edgePress.dashTap = true;
       if (code === 'KeyR') edgePress.transform = true;
       if (code === 'KeyQ') edgePress.beam = true;
       if (code === 'Space') edgePress.clashMash = true;
       if (code === 'KeyE') edgePress.clashSurge = true;
-      if (code === 'Tab') { e.preventDefault(); lockOn = !lockOn; hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT'); }
+      if (code === 'Tab') {
+        e.preventDefault();
+        lockOn = !lockOn;
+        if (!lockOn) cameraRig.syncFreeAnglesFromCamera();
+        hud.setFlightMode(lockOn, freeRoam);
+        hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
+      }
       if (code === 'KeyZ' && !isAttract) applyZoneSwitch(sim.zoneId === 'wasteland' ? 'namek' : 'wasteland');
       if (code === 'KeyT') {
         moodIdx = (moodIdx + 1) % MOOD_ORDER.length;
@@ -330,26 +365,53 @@ async function boot() {
     if (e.button === 0) {
       edgePress.attack = true;
       edgePress.clashMash = true;
+    } else if (e.button === 1) {
+      e.preventDefault();
+      edgePress.special = true;
     } else if (e.button === 2) {
-      edgePress.kiTap = true;
+      // Decoupled RMB: short click fires Ki Blast; drag smoothly steers 3D Free-Fly camera WITHOUT firing!
+      rmbDown = true;
+      rmbDragged = false;
+      rmbStartX = e.clientX;
+      rmbStartY = e.clientY;
       pointerDrag = true;
       lastMouseX = e.clientX;
       lastMouseY = e.clientY;
     }
   });
-  window.addEventListener('mouseup', () => { pointerDrag = false; });
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 2 && rmbDown) {
+      if (!rmbDragged && !isAttract) {
+        edgePress.kiTap = true;
+      }
+      rmbDown = false;
+      rmbDragged = false;
+    }
+    pointerDrag = false;
+  });
   window.addEventListener('mousemove', (e) => {
     if (!pointerDrag) return;
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
+    if (rmbDown && Math.hypot(e.clientX - rmbStartX, e.clientY - rmbStartY) > 6) {
+      rmbDragged = true;
+    }
     cameraRig.freeYaw -= dx * 0.0055;
-    cameraRig.freePitch = Math.max(-0.55, Math.min(0.85, cameraRig.freePitch + dy * 0.0045));
+    cameraRig.freePitch = Math.max(-1.0, Math.min(1.0, cameraRig.freePitch - dy * 0.0045));
   });
   renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
   function collectLocalInput() {
+    // Effortless keyboard arrow steering in Free-Fly (no mouse drag required!)
+    if (!lockOn) {
+      const steerYaw = (keys.has('ArrowLeft') ? 1 : 0) - (keys.has('ArrowRight') ? 1 : 0);
+      const steerPitch = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
+      cameraRig.freeYaw += steerYaw * 0.038;
+      cameraRig.freePitch = Math.max(-1.0, Math.min(1.0, cameraRig.freePitch + steerPitch * 0.030));
+    }
+
     const inp = createEmptyInput();
     inp.moveX = (keys.has('KeyD') || touchState.right ? 1 : 0) - (keys.has('KeyA') || touchState.left ? 1 : 0);
     inp.moveZ = (keys.has('KeyW') || touchState.fwd ? 1 : 0) - (keys.has('KeyS') || touchState.back ? 1 : 0);
@@ -361,6 +423,7 @@ async function boot() {
     inp.heavyHold = keys.has('KeyK');
     inp.kiBlastTap = edgePress.kiTap;
     inp.kiBlastHold = keys.has('KeyL');
+    inp.specialPressed = edgePress.special;
     inp.guardHold = keys.has('KeyF');
     inp.vanishPressed = edgePress.vanish;
     inp.chargeHold = keys.has('KeyE') || Boolean(touchState.charge);
@@ -370,10 +433,13 @@ async function boot() {
     inp.clashSurge = edgePress.clashSurge;
     inp.lockOn = lockOn;
     inp.cameraYaw = cameraRig.freeYaw;
+    inp.cameraPitch = cameraRig.freePitch;
+    inp.freeRoam = freeRoam;
 
     // Reset edge-triggered presses
     edgePress.attack = false;
     edgePress.kiTap = false;
+    edgePress.special = false;
     edgePress.vanish = false;
     edgePress.dashTap = false;
     edgePress.transform = false;
@@ -520,7 +586,7 @@ async function boot() {
         fighterViews[1].syncFromSim(sim.fighters[1], 1.0, visDt, sim.zoneId);
         cameraRig.update(visDt, { sim, localSlot, lockOn, fighterRoots: fighterViews, zoneId: sim.zoneId, isAttract: false });
         worldZones.update(visDt, camera, sim.destruction);
-        vfx.update(visDt, sim, camera);
+        vfx.update(visDt, sim, camera, fighterViews);
       }
       renderFrame(nowMs * 0.001, 0.016);
     },
@@ -554,7 +620,7 @@ async function boot() {
         if (finishPass?.uniforms?.uSharpness) {
           // Disciplined <= 0.55 sharpening prevents horizon ridge ringing & skin/fabric moire while preserving crisp PBR rock/cloth detail!
           finishPass.uniforms.uSharpness.value =
-            presetId === 'character_hero' ? 0.54 : 0.44;
+            presetId === 'character_hero' ? 0.54 : presetId === 'overall_gameplay' ? 0.55 : 0.44;
         }
         if (presetId === 'character_action_roster') {
           applyMood('storm_noir');
@@ -647,8 +713,8 @@ async function boot() {
           extraRosterViews[1].animCtrl?.update(0.25);
           extraRosterViews[0].root.updateMatrixWorld(true);
           extraRosterViews[1].root.updateMatrixWorld(true);
-          lookDevKeyLight.position.set(-18.0, gyVeg + 2.6, 22.8);
-          lookDevKeyLight.intensity = 42;
+          lookDevKeyLight.position.set(-18.0, gyVeg + 2.7, 23.0);
+          lookDevKeyLight.intensity = 34;
         }
       } else {
         hud.setLookDevCleanMode(false);
@@ -659,7 +725,7 @@ async function boot() {
       fighterViews[0].syncFromSim(sim.fighters[0], 1.0, 0.05, sim.zoneId);
       fighterViews[1].syncFromSim(sim.fighters[1], 1.0, 0.05, sim.zoneId);
       cameraRig.update(0.016, { sim, localSlot, lockOn, zoneId: sim.zoneId, isAttract: false });
-      vfx.update(0.016, sim, camera);
+      vfx.update(0.016, sim, camera, fighterViews);
       if (presetId === 'overall_gameplay') {
         vfx.fighterFx[0].animeAura.setActive(true);
         vfx.fighterFx[0].animeAura.setColors('#ffe066', '#ff8c00');
@@ -669,10 +735,11 @@ async function boot() {
         vfx.fighterFx[1].animeAura.update(0.016, 1.2, false, camera, sim.fighters[1].pos);
       } else if (presetId === 'character_action_roster') {
         vfx.fighterFx[0].animeAura.setActive(false);
-        // Keep Super Saiyan Vegeta's rich golden flame aura & lightning ON matching Plate 05!
+        // Keep Super Saiyan Vegeta's rich golden flame aura & lightning ON without blowing out his face/armor!
         vfx.fighterFx[1].animeAura.setActive(true);
-        vfx.fighterFx[1].animeAura.setColors('#ffe066', '#ff8c00');
+        vfx.fighterFx[1].animeAura.setColors('#fcd34d', '#f59e0b');
         vfx.fighterFx[1].animeAura.update(0.016, 1.2, false, camera, sim.fighters[1].pos);
+        vfx.fighterFx[1].auraLight.intensity = 0.0;
         // Anchor Goku Kamehameha Orb + Piccolo Special Beam Cannon + Frieza Death Beam directly to live bone hands!
         vfx.setRosterShowcaseFx(
           true,
@@ -820,11 +887,19 @@ async function boot() {
         const sx = -16.5;
         const sz = 14.5;
         const gy = sampleFloorOrWaterY(sim.zoneId, sx, sz);
+        if (!window.__TITLE_FILL_LIGHT__) {
+          const fill = new THREE.PointLight(0xffcf9e, 0, 14, 1.2);
+          fill.name = 'TitlePortraitFillLight';
+          scene.add(fill);
+          window.__TITLE_FILL_LIGHT__ = fill;
+        }
+        window.__TITLE_FILL_LIGHT__.position.set(sx + 2.4, gy + 2.1, sz + 3.2);
+        window.__TITLE_FILL_LIGHT__.intensity = 0.55;
         const f0 = sim.fighters[0];
         f0.pos = { x: sx, y: gy + 0.02, z: sz };
         f0.prevPos = { ...f0.pos };
         f0.vel = { x: 0, y: 0, z: 0 };
-        f0.yaw = -0.35;
+        f0.yaw = 0.16;
         f0.pitchTilt = 0;
         f0.bankRoll = 0;
         f0.isAwakened = false;
@@ -841,7 +916,9 @@ async function boot() {
         f1.state = 'idle';
         f1.animClip = 'Idle';
         return;
-      } else if (demoAutoScriptTicks > 0) {
+      }
+      if (window.__TITLE_FILL_LIGHT__) window.__TITLE_FILL_LIGHT__.intensity = 0;
+      if (demoAutoScriptTicks > 0) {
         advanceDemoSimTick(dt);
         return;
       } else if (mode === 'online') {
@@ -877,6 +954,8 @@ async function boot() {
         }
         if (ev.type === 'z_vanish') hud.showCallout('Z-VANISH COUNTER!');
         else if (ev.type === 'super_saiyan_transform') hud.showCallout(`${ev.awakenedName}!`);
+        else if (ev.type === 'special_fired' && ev.slot === localSlot) hud.showCallout(`${ev.specialName}!`);
+        else if (ev.type === 'beam_hit' && ev.guardPierced) hud.showCallout('GUARD PIERCED!');
         else if (ev.type === 'beam_clash_started') hud.showCallout('MID-AIR BEAM CLASH!');
         else if (ev.type === 'beam_clash_resolved') hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
         else if (ev.type === 'formation_shattered') hud.showCallout('ROCK FORMATION SHATTERED!');
@@ -924,7 +1003,7 @@ async function boot() {
     fighterViews[1].syncFromSim(sim.fighters[1], alpha, rawDt, sim.zoneId);
     cameraRig.update(rawDt, { sim, localSlot, lockOn, fighterRoots: fighterViews, zoneId: sim.zoneId, isAttract });
     worldZones.update(rawDt, camera, sim.destruction);
-    vfx.update(rawDt, sim, camera);
+    vfx.update(rawDt, sim, camera, fighterViews);
 
     const combatHeat = sim.beamClash.clash.active ? 1.0 : sim.fighters[0].isAwakened ? 0.82 : isAttract ? 0.25 : 0.62;
     audio.setMusicIntensity(combatHeat);

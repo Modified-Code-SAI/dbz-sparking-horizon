@@ -23,7 +23,24 @@ export class DestructibleFormationSystem {
     const rng = createSeededRng(seed + (zoneId === 'namek' ? 997 : 101));
     this.formations = [];
 
-    // 18 carefully staged formations around the central aerial arena (clear central 24m spawn bowl)
+    // 1. Hero Landmark right behind central arena (100% shootable & shatterable!)
+    const heroY = sampleTerrainHeight(zoneId, 0, -24);
+    this.formations.push({
+      id: `${zoneId}_hero_landmark`,
+      kind: zoneId === 'wasteland' ? 'rock_arch' : 'namek_crag_spire',
+      pos: v3(0, +heroY.toFixed(2), -24),
+      yaw: zoneId === 'wasteland' ? 0.14 : 0.22,
+      scale: zoneId === 'wasteland' ? 1.15 : 1.18,
+      radius: zoneId === 'wasteland' ? 6.2 : 5.5,
+      height: zoneId === 'wasteland' ? 15.5 : 22.0,
+      hp: 220,
+      maxHp: 220,
+      intact: true,
+      shatteredAtTick: -1,
+      debrisImpulses: [],
+    });
+
+    // 2. 18 major arena ring formations around the central aerial arena (clear central 24m spawn bowl)
     const rings = [
       { count: 6, rMin: 26, rMax: 52 },
       { count: 6, rMin: 62, rMax: 108 },
@@ -83,6 +100,44 @@ export class DestructibleFormationSystem {
         idx++;
       }
     }
+
+    // 3. 35 mid/foreground destructible sandstone outcrops & Namek Ajisa trees (total = 54 shootable landmarks!)
+    let outIdx = 0;
+    let attempts = 0;
+    while (outIdx < 35 && attempts < 220) {
+      attempts++;
+      const ang = (outIdx / 35) * Math.PI * 2 + rngRange(rng, -0.25, 0.25);
+      const dist = rngRange(rng, 16.5, 145.0);
+      const x = Math.cos(ang) * dist;
+      const z = Math.sin(ang) * dist;
+      // Keep clear of hero landmark at (0, -24) and fighter spawn lanes
+      if (Math.hypot(x, z + 24) < 8.5) continue;
+      const y = sampleTerrainHeight(zoneId, x, z);
+      if (y < -2.6) continue; // Don't bury underwater in deep river/sea floor
+
+      const isTree = zoneId === 'namek' && outIdx % 3 !== 0;
+      const kind = isTree ? 'namek_ajisa_tree' : 'sandstone_outcrop';
+      const radius = isTree ? rngRange(rng, 2.5, 3.4) : rngRange(rng, 2.2, 3.2);
+      const height = isTree ? rngRange(rng, 7.5, 11.0) : rngRange(rng, 3.8, 6.8);
+      const maxHp = isTree ? 80 : 70;
+      const scale = isTree ? rngRange(rng, 0.68, 0.94) : rngRange(rng, 0.36, 0.56);
+
+      this.formations.push({
+        id: `${zoneId}_prop_${outIdx}`,
+        kind,
+        pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+        yaw: +(rngRange(rng, 0, Math.PI * 2)).toFixed(3),
+        scale: +scale.toFixed(3),
+        radius: +radius.toFixed(2),
+        height: +height.toFixed(2),
+        hp: maxHp,
+        maxHp,
+        intact: true,
+        shatteredAtTick: -1,
+        debrisImpulses: [],
+      });
+      outIdx++;
+    }
   }
 
   /**
@@ -140,6 +195,40 @@ export class DestructibleFormationSystem {
   }
 
   /**
+   * Tests a Ki Blast, Death Beam, or Special projectile point against intact destructible landmarks.
+   * Chips rock HP with `formation_damaged` visual shake/sparks, and shatters cleanly when HP <= 0!
+   */
+  damageAtPoint(point, hitRadius, damage, impactDir, tick, eventsOut, causeSlot = -1) {
+    for (const form of this.formations) {
+      if (!form.intact) continue;
+      if (point.y < form.pos.y - 1.5 || point.y > form.pos.y + form.height + hitRadius) continue;
+      const dx = point.x - form.pos.x;
+      const dz = point.z - form.pos.z;
+      if (Math.hypot(dx, dz) <= form.radius + hitRadius) {
+        form.hp -= damage;
+        if (form.hp <= 0) {
+          this.shatterFormation(form, impactDir || v3(0, 0.35, 1), tick, eventsOut, causeSlot);
+          return { hit: true, shattered: true, form };
+        }
+        if (eventsOut) {
+          eventsOut.push({
+            type: 'formation_damaged',
+            formationId: form.id,
+            kind: form.kind,
+            pos: { ...point },
+            basePos: { ...form.pos },
+            hp: form.hp,
+            maxHp: form.maxHp,
+            causeSlot,
+          });
+        }
+        return { hit: true, shattered: false, form };
+      }
+    }
+    return { hit: false, shattered: false, form: null };
+  }
+
+  /**
    * Shatters any intact formations intersecting a blast sphere (Awakening, Beam Explosion, Charged Smash).
    */
   damageInRadius(centerPos, blastRadius, damage, tick, eventsOut, causeSlot = -1) {
@@ -193,8 +282,8 @@ export class DestructibleFormationSystem {
 
     const rng = createSeededRng(this.seed + tick * 31 + form.id.length * 17);
     const debris = [];
-    for (let i = 0; i < 10; i++) {
-      const ang = (i / 10) * Math.PI * 2 + rngRange(rng, -0.25, 0.25);
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + rngRange(rng, -0.25, 0.25);
       const spd = rngRange(rng, 10.0, 24.0);
       const v = {
         x: impactDir.x * spd * 0.65 + Math.cos(ang) * spd * 0.55,

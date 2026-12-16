@@ -63,13 +63,14 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((mat) => {
       if (!mat.isMeshStandardMaterial && !mat.isMeshPhysicalMaterial) return;
-      mat.roughness = Math.max(0.68, mat.roughness ?? 0.72);
-      mat.metalness = isFrieza ? 0.14 : 0.03;
+      mat.roughness = isFrieza ? 0.64 : Math.max(0.88, mat.roughness ?? 0.88);
+      mat.metalness = isFrieza ? 0.10 : 0.01;
 
       const uAwakened = { value: 0.0 };
       const uRimColor = { value: new THREE.Color(rimHex) };
       const uAwakenedRim = { value: new THREE.Color(awakenedRimHex) };
-      const uHairMinY = { value: modelHeight * (fighterId === 'vegeta' ? 0.78 : 0.80) };
+      // Strictly above eye/browline so Super Saiyan golden transform NEVER paints over dark anime eyes or brows!
+      const uHairMinY = { value: modelHeight * (fighterId === 'vegeta' ? 0.838 : 0.848) };
       const uIsSaiyan = { value: isSaiyan ? 1.0 : 0.0 };
       const uIsFrieza = { value: isFrieza ? 1.0 : 0.0 };
       uniformsList.push({ uAwakened, uRimColor, uAwakenedRim });
@@ -111,17 +112,18 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
             '#include <map_fragment>',
             `#include <map_fragment>
              float vUnlitSkinMask = 0.0;
+             float vSsjHairMask = 0.0;
              {
                float luma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
                float maxA = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
                float minA = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
                float satA = (maxA - minA) / max(maxA, 0.001);
-               // Identify warm skin & Frieza white armor BEFORE lighting shadows darken it (0 smudging on shaded biceps/face!)
+               // Identify warm skin, pale neck/arm highlights & Frieza white armor BEFORE lighting shadows darken it
                float warmSkin = smoothstep(0.06, 0.16, diffuseColor.r)
                  * smoothstep(0.95, 1.08, diffuseColor.r / max(diffuseColor.g, 0.01))
                  * (1.0 - smoothstep(0.46, 0.64, satA))
                  * (1.0 - smoothstep(2.6, 3.6, diffuseColor.r / max(diffuseColor.b, 0.01)));
-               float whiteArmor = smoothstep(0.42, 0.60, minA);
+               float whiteArmor = smoothstep(0.40, 0.58, minA) * (1.0 - smoothstep(0.22, 0.38, satA));
                vUnlitSkinMask = clamp(max(warmSkin, whiteArmor), 0.0, 1.0);
 
                // Crisp anime color saturation & dark-line contrast (keeps eyes, brows & ink creases razor-sharp!)
@@ -133,14 +135,15 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                  float headMask = smoothstep(uHairMinY - 0.04, uHairMinY + 0.05, vLocalPosY);
                  float darkHairMask = smoothstep(0.14, 0.035, luma);
                  float ssjMask = headMask * darkHairMask * uAwakened;
+                 vSsjHairMask = ssjMask;
                  vec3 ssjGold = mix(vec3(0.92, 0.62, 0.05), vec3(1.0, 0.91, 0.28), smoothstep(0.0, 0.10, luma));
                  diffuseColor.rgb = mix(diffuseColor.rgb, ssjGold, ssjMask);
                }
-               // GOLDEN FRIEZA CARAPACE TRANSFORM
+               // CLASSIC DBZ 100% FULL POWER FRIEZA OVERDRIVE (pearl bio-armor + crimson-violet power surge!)
                if (uAwakened > 0.01 && uIsFrieza > 0.5) {
-                 float whiteBody = smoothstep(0.35, 0.65, luma);
-                 vec3 goldArmor = vec3(0.96, 0.74, 0.14) * (0.75 + luma * 0.45);
-                 diffuseColor.rgb = mix(diffuseColor.rgb, goldArmor, whiteBody * uAwakened * 0.85);
+                 float whiteBody = smoothstep(0.32, 0.68, luma);
+                 vec3 fullPowerSheen = mix(diffuseColor.rgb * 1.12, vec3(1.0, 0.90, 0.96), 0.28);
+                 diffuseColor.rgb = mix(diffuseColor.rgb, fullPowerSheen, whiteBody * uAwakened * 0.72);
                }
              }`
           )
@@ -151,7 +154,7 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                vec3 Nv = normalize(normal);
                vec3 Vv = normalize(vViewPosition);
                float ndv = clamp(dot(Nv, Vv), 0.0, 1.0);
-               float rim = pow(1.0 - ndv, 2.55);
+               float rim = pow(1.0 - ndv, 2.85);
 
                // Quantize lighting gently toward crisp anime cel-shaded tonal bands
                float lumOut = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -168,16 +171,19 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                float innerInk = smoothstep(0.24, 0.52, curv) * (1.0 - uAwakened * 0.35) * clothOnly;
                gl_FragColor.rgb *= (1.0 - innerInk * 0.46);
 
-               // Crisp anime Fresnel rim highlight (disciplined so faces & skin never bloom white!)
+               // Crisp anime Fresnel rim highlight (ALWAYS clamped on skin/face/white armor even when Awakened so face NEVER blows out!)
                vec3 activeRimCol = mix(uRimColor, uAwakenedRim, uAwakened);
-               float rimBoost = mix(0.22, 0.56, uAwakened);
+               float skinRimScale = mix(1.0, 0.12, skinSafe);
+               float rimBoost = mix(0.19, 0.44, uAwakened) * skinRimScale;
                gl_FragColor.rgb += activeRimCol * rim * rimBoost;
 
-               // Radiant golden shine on Super Saiyan hair spikes
+               // Radiant golden shine STRICTLY on Super Saiyan hair spikes (ZERO yellow emission on face/forehead/eyes!)
                if (uAwakened > 0.01 && uIsSaiyan > 0.5) {
-                 float topGlow = smoothstep(uHairMinY, uHairMinY + 0.12, vLocalPosY);
-                 gl_FragColor.rgb += vec3(0.95, 0.76, 0.14) * topGlow * (0.16 + rim * 0.42) * uAwakened;
+                 gl_FragColor.rgb += vec3(0.95, 0.76, 0.14) * vSsjHairMask * (0.12 + rim * 0.28);
                }
+
+               // Keep face skin & white Saiyan/Frieza armor below HDR UnrealBloomPass threshold (1.08) so features stay razor-crisp!
+               gl_FragColor.rgb = mix(gl_FragColor.rgb, min(gl_FragColor.rgb, vec3(0.90)), skinSafe * (1.0 - vSsjHairMask));
              }
              #include <dithering_fragment>`
           );
@@ -212,6 +218,7 @@ export class FighterView {
     this.fighterId = null;
     this.isAwakenedVisual = false;
     this.currentClip = '';
+    this.lastActionSeq = -1;
     this.studioFloorY = null;
     this._cache = new Map();
   }
@@ -279,9 +286,9 @@ export class FighterView {
 
     for (const m of bodyMeshes) {
       if (m.userData._hasOutline) continue;
-      // Skip inverted-hull dark outline on thin double-sided PiccoloWeightedCapeMat so ZERO black backface pokes through white cape!
+      // Skip inverted-hull dark outline on thin double-sided PiccoloWeightedCapeMat AND flush AnimeFaceMat patches so ZERO black borders poke across capes or cheeks!
       const mats = Array.isArray(m.material) ? m.material : [m.material];
-      if (mats.some((mm) => mm && typeof mm.name === 'string' && mm.name.includes('PiccoloWeightedCape'))) continue;
+      if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape|AnimeFaceMat/i.test(mm.name))) continue;
       m.userData._hasOutline = true;
       let outline;
       if (m.isSkinnedMesh && m.skeleton) {
@@ -315,6 +322,7 @@ export class FighterView {
     this.animCtrl = new AAAAnimationController(THREE, model, gltf.animations || []);
     this.animCtrl.play('Idle', { fadeSec: 0.05 });
     this.currentClip = 'Idle';
+    this.lastActionSeq = -1;
     this.isAwakenedVisual = false;
   }
 
@@ -347,9 +355,30 @@ export class FighterView {
 
     if (this.animCtrl) {
       const targetClip = fighterState.animClip || 'Idle';
-      if (targetClip !== this.currentClip) {
-        this.animCtrl.play(targetClip, { fadeSec: 0.1 });
+      const seq = Number.isFinite(fighterState.actionSeq) ? fighterState.actionSeq : -1;
+      const seqChanged = seq >= 0 && seq !== this.lastActionSeq;
+      if (targetClip !== this.currentClip || seqChanged) {
+        const isStrike =
+          targetClip === 'Attack_Jab' ||
+          targetClip === 'Rush_2_Cross' ||
+          targetClip === 'Rush_3_Kick' ||
+          targetClip === 'Rush_4_KneeBarrage' ||
+          targetClip === 'Attack_Heavy' ||
+          targetClip === 'Heavy_Up_Kick' ||
+          targetClip === 'ZVanish_Strike' ||
+          targetClip === 'Ki_Blast_L' ||
+          targetClip === 'Ki_Blast_R' ||
+          targetClip === 'DeathBeam_Pose' ||
+          targetClip === 'Special_Cast';
+        const played = this.animCtrl.play(targetClip, {
+          fadeSec: isStrike ? 0.055 : 0.11,
+          forceRestart: isStrike && seqChanged,
+        });
+        if (!played && targetClip !== 'Idle') {
+          this.animCtrl.play('Idle', { fadeSec: 0.1 });
+        }
         this.currentClip = targetClip;
+        this.lastActionSeq = seq;
       }
       const horizSpeed = Math.hypot(fighterState.vel.x, fighterState.vel.z);
       this.animCtrl.update(dt, horizSpeed, 12.0);

@@ -736,10 +736,10 @@ export class AAAAnimationController {
     this.fallbackLocomotion = this.actions.has('Idle') ? 'Idle' : (gltfAnimations[0]?.name || '');
   }
 
-  play(clipName, { fadeSec = 0.12, timeScale = 1.0, once = false, clampWhenFinished = true } = {}) {
+  play(clipName, { fadeSec = 0.12, timeScale = 1.0, once = false, clampWhenFinished = true, forceRestart = false } = {}) {
     const next = this.actions.get(clipName);
     if (!next) return false;
-    if (this.activeName === clipName && !once) {
+    if (this.activeName === clipName && !once && !forceRestart) {
       next.setEffectiveTimeScale(timeScale);
       return true;
     }

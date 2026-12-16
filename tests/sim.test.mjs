@@ -234,14 +234,14 @@ test('12. Super Beam blasts through intact rock formations along its 3D corridor
   assert.ok(shattered, 'Super Beam intersecting rock crag must shatter it');
 });
 
-test('13. Zone switch cleanly swaps terrain heightfield, water level, and 18 zone formations', () => {
+test('13. Zone switch cleanly swaps terrain heightfield, water level, and 54 shootable zone formations', () => {
   const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 105 });
-  assert.equal(sim.destruction.formations.length, 18);
+  assert.equal(sim.destruction.formations.length, 54);
   assert.equal(getWaterLevel('wasteland'), -1.6);
   sim.reset({ zoneId: 'namek', fighter0: 'piccolo', fighter1: 'frieza', seed: 105 });
   assert.equal(sim.zoneId, 'namek');
   assert.equal(getWaterLevel('namek'), 0.4);
-  assert.equal(sim.destruction.formations.length, 18);
+  assert.equal(sim.destruction.formations.length, 54);
   assert.ok(sim.destruction.formations.every((f) => f.id.startsWith('namek_')));
   assert.ok(sampleTerrainHeight('namek', 0, 0) > getWaterLevel('namek'), 'Central Namek island rises above sea');
 });
@@ -447,4 +447,145 @@ test('18. Human-fair CPU AI scales cleanly by skill01 and eliminates 60Hz beam-c
     masterRate > noviceRate + 0.25,
     `Master CPU (${(masterRate * 100).toFixed(1)}%) must counter beams noticeably more often than Novice (${(noviceRate * 100).toFixed(1)}%)`
   );
+});
+
+test('19. 5-hit aerial Rush combo plays 5 distinct punch/kick clips and increments actionSeq cleanly', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 901 });
+  sim.fighters[0].pos = { x: 0, y: 18, z: 2.2 };
+  sim.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  const seenClips = [];
+  const seqs = new Set();
+  for (let t = 0; t < 75; t++) {
+    const in0 = createEmptyInput();
+    if (t % 9 === 0) in0.attackPressed = true;
+    sim.step([in0, createEmptyInput()]);
+    const c = sim.fighters[0].animClip;
+    if (seenClips[seenClips.length - 1] !== c && (c.startsWith('Attack_') || c.startsWith('Rush_'))) {
+      seenClips.push(c);
+    }
+    seqs.add(sim.fighters[0].actionSeq);
+  }
+  assert.ok(seenClips.includes('Attack_Jab'), `Expected Attack_Jab, saw ${seenClips}`);
+  assert.ok(seenClips.includes('Rush_2_Cross'), `Expected Rush_2_Cross, saw ${seenClips}`);
+  assert.ok(seenClips.includes('Rush_3_Kick'), `Expected Rush_3_Kick, saw ${seenClips}`);
+  assert.ok(seenClips.includes('Rush_4_KneeBarrage'), `Expected Rush_4_KneeBarrage, saw ${seenClips}`);
+  assert.ok(seenClips.includes('Attack_Heavy'), `Expected Attack_Heavy finisher, saw ${seenClips}`);
+  assert.ok(seqs.size >= 5, `actionSeq must increment for each distinct strike, got ${seqs.size}`);
+});
+
+test('20. All 4 canonical KeyG Signature Specials execute unique DBZ kit behaviors', () => {
+  // Goku: Instant Transmission Warp + Spirit Sphere
+  const sGoku = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1001 });
+  sGoku.fighters[0].pos = { x: 0, y: 18, z: 16 };
+  sGoku.fighters[1].pos = { x: 0, y: 18, z: 0 };
+  sGoku.fighters[0].ki = 3.0;
+  const inSpec = createEmptyInput();
+  inSpec.specialPressed = true;
+  const gEvs = sGoku.step([inSpec, createEmptyInput()]);
+  assert.ok(gEvs.some((e) => e.type === 'z_vanish'), 'Goku KeyG must Instant Transmission warp near rival');
+  assert.ok(sGoku.kiProjectiles.some((p) => p.kind === 'spirit_sphere'), 'Goku KeyG must launch Spirit Sphere');
+
+  // Vegeta: Big Bang Attack (8.5m AoE)
+  const sVeg = new DBZBattleSimulation({ fighter0: 'vegeta', fighter1: 'goku', seed: 1002 });
+  sVeg.fighters[0].ki = 3.0;
+  sVeg.step([inSpec, createEmptyInput()]);
+  const bb = sVeg.kiProjectiles.find((p) => p.kind === 'big_bang');
+  assert.ok(bb && bb.aoeRadius >= 8.0, 'Vegeta KeyG must launch Big Bang Attack with >= 8m AoE');
+
+  // Piccolo: Hellzone Grenade (5 hovering converging emerald orbs)
+  const sPic = new DBZBattleSimulation({ fighter0: 'piccolo', fighter1: 'frieza', seed: 1003 });
+  sPic.fighters[0].ki = 3.0;
+  sPic.step([inSpec, createEmptyInput()]);
+  const hz = sPic.kiProjectiles.filter((p) => p.kind === 'hellzone_orb');
+  assert.equal(hz.length, 5, 'Piccolo KeyG must spawn 5 Hellzone Grenade orbs');
+
+  // Frieza: Death Ball (10.0m AoE) + 88 m/s Crimson Finger Death Beam
+  const sFri = new DBZBattleSimulation({ fighter0: 'frieza', fighter1: 'goku', seed: 1004 });
+  sFri.fighters[0].ki = 4.0;
+  sFri.step([inSpec, createEmptyInput()]);
+  const db = sFri.kiProjectiles.find((p) => p.kind === 'death_ball');
+  assert.ok(db && db.aoeRadius >= 9.5, 'Frieza KeyG must launch Death Ball with >= 9.5m AoE');
+  sFri.fighters[0].state = 'idle';
+  sFri.fighters[0].specialCastTicks = 0;
+  const inKi = createEmptyInput();
+  inKi.kiBlastTap = true;
+  sFri.step([inKi, createEmptyInput()]);
+  const beam = sFri.kiProjectiles.find((p) => p.kind === 'death_beam');
+  assert.ok(beam && Math.hypot(beam.vel.x, beam.vel.y, beam.vel.z) >= 85.0, 'Frieza L must fire 88 m/s Death Beam');
+});
+
+test('21. Piccolo Special Beam Cannon pierces Guard 100% cleanly', () => {
+  const sim = new DBZBattleSimulation({ fighter0: 'piccolo', fighter1: 'frieza', seed: 1010 });
+  sim.fighters[0].pos = { x: 0, y: 20, z: 14 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0 };
+  sim.fighters[0].ki = 4.0;
+  const hpBefore = sim.fighters[1].hp;
+  let pierced = false;
+  for (let t = 0; t < 35; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.beamPressed = true;
+    in1.guardHold = true;
+    const evs = sim.step([in0, in1]);
+    if (evs.some((e) => e.type === 'beam_hit' && e.guardPierced === true && e.guarded === false)) {
+      pierced = true;
+    }
+  }
+  assert.ok(pierced, 'Piccolo Special Beam Cannon must pierce Guard (guardPierced=true, guarded=false)');
+  assert.ok(sim.fighters[1].hp <= hpBefore - 180, 'Guard-piercing Special Beam Cannon must deal full damage');
+});
+
+test('22. True 360-deg 3D Free-Fly climbs along cameraPitch and fires non-homing Free-Aim shots', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1020 });
+  sim.fighters[0].pos = { x: 0, y: 12, z: 20 };
+  sim.fighters[1].pos = { x: 40, y: 12, z: -20 };
+  const startY = sim.fighters[0].pos.y;
+  for (let t = 0; t < 25; t++) {
+    const in0 = createEmptyInput();
+    in0.lockOn = false;
+    in0.cameraYaw = 0;
+    in0.cameraPitch = 0.55; // Pitch upward into the sky!
+    in0.moveZ = 1.0;
+    in0.dash = true;
+    if (t === 2) in0.kiBlastTap = true;
+    sim.step([in0, createEmptyInput()]);
+  }
+  assert.ok(sim.fighters[0].pos.y > startY + 5.0, `Free-Fly Dragon Dash pitched up must climb in +Y (${startY} -> ${sim.fighters[0].pos.y})`);
+  const p = sim.kiProjectiles[0];
+  assert.ok(p && p.homing === false && p.vel.y > 10.0, 'Free-Fly Ki Blast must travel upward along 3D pitch without homing');
+
+  // Verify Smart CPU Exploration Leash keeps CPU peaceful when player is far away in Free-Fly
+  const rng = createSeededRng(1021);
+  const cpuIn = computeCpuBotInput(sim, 1, 'super_warrior', rng);
+  assert.equal(cpuIn.beamPressed, false);
+  assert.equal(cpuIn.attackPressed, false);
+  assert.equal(cpuIn.kiBlastTap, false);
+});
+
+test('23. Shooting intact rock formations with Ki Blasts chips HP and shatters them into 14 debris chunks', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1030 });
+  // Target the central Hero Landmark Arch (`maxHp = 220`) from the open canyon spawn bowl!
+  const targetForm = sim.destruction.formations.find((f) => f.id.endsWith('hero_landmark'));
+  assert.ok(targetForm && targetForm.intact, 'Must have intact Hero Landmark formation');
+  sim.fighters[0].pos = { x: targetForm.pos.x, y: targetForm.pos.y + 4.5, z: targetForm.pos.z + 12.0 };
+  sim.fighters[0].ki = 5.0;
+  sim.fighters[1].pos = { x: 80, y: 20, z: 80 };
+
+  let sawDamaged = false;
+  let sawShattered = false;
+  for (let t = 0; t < 180 && !sawShattered; t++) {
+    const in0 = createEmptyInput();
+    in0.lockOn = false;
+    in0.cameraYaw = 0; // Aim straight toward -Z into Hero Arch!
+    in0.cameraPitch = 0;
+    in0.freeRoam = true;
+    if (t % 14 === 0) in0.kiBlastTap = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'formation_damaged' && e.formationId === targetForm.id)) sawDamaged = true;
+    if (evs.some((e) => e.type === 'formation_shattered' && e.formationId === targetForm.id)) sawShattered = true;
+  }
+  assert.ok(sawDamaged, 'Ki Blast hitting rock must emit formation_damaged');
+  assert.ok(sawShattered, 'Repeated Ki Blasts must shatter shot rock formation');
+  assert.equal(targetForm.intact, false);
+  assert.equal(targetForm.debrisImpulses.length, 14, 'Shattered formation must spawn 14 debris chunks');
 });
