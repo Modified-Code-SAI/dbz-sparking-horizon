@@ -589,3 +589,171 @@ test('23. Shooting intact rock formations with Ki Blasts chips HP and shatters t
   assert.equal(targetForm.intact, false);
   assert.equal(targetForm.debrisImpulses.length, 14, 'Shattered formation must spawn 14 debris chunks');
 });
+
+test('24. Grounded single-tap Space performs a gravity jump arc while double-tap or hold engages 6-DOF Ki flight', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1040 });
+  const floorY = sampleTerrainHeight('wasteland', -16.5, 14.5);
+  sim.fighters[0].pos = { x: -16.5, y: floorY, z: 14.5 };
+  sim.fighters[0].prevPos = { ...sim.fighters[0].pos };
+  sim.fighters[0].isGrounded = true;
+  sim.fighters[0].isFlying = false;
+
+  // Tap Space for 2 ticks -> must rise on a gravity arc and fall back onto the ground!
+  let peakY = floorY;
+  let landedBack = false;
+  for (let t = 0; t < 90; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) { in0.ascend = true; in0.ascendPressed = true; }
+    sim.step([in0, createEmptyInput()]);
+    peakY = Math.max(peakY, sim.fighters[0].pos.y);
+    if (t > 20 && sim.fighters[0].isGrounded) {
+      landedBack = true;
+      break;
+    }
+  }
+  assert.ok(peakY > floorY + 2.5, `Gravity jump must clear >= 2.5m, got ${(peakY - floorY).toFixed(2)}m`);
+  assert.equal(sim.fighters[0].isFlying, false, 'Single tap Space must stay in gravity jump, not lock into 0g flight');
+  assert.ok(landedBack, 'Gravity jump must return cleanly to ground under -28/-42 m/s^2 gravity');
+
+  // Now double-tap Space mid-jump -> engages 6-DOF Bukujutsu Ki-Flight and stays airborne!
+  for (let t = 0; t < 35; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0 || t === 6) { in0.ascend = true; in0.ascendPressed = true; }
+    sim.step([in0, createEmptyInput()]);
+  }
+  assert.equal(sim.fighters[0].isFlying, true, 'Mid-air double-tap Space must engage Bukujutsu Ki-Flight');
+  assert.ok(sim.fighters[0].pos.y > floorY + 1.5, 'Fighter in Ki-Flight must hover aloft without falling');
+});
+
+test('25. Downward Meteor Smash into terrain triggers DBZ Ground-Bounce crater rebound', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1050 });
+  const floorY = sampleTerrainHeight('wasteland', -16.5, 14.5);
+  sim.fighters[1].pos = { x: -16.5, y: floorY + 5.0, z: 14.5 };
+  sim.fighters[1].vel = { x: 8.0, y: -26.0, z: 0 };
+  sim.fighters[1].hitstunTicks = 28;
+  sim.fighters[1].state = 'hitstun';
+  sim.fighters[1].bouncedThisHitstun = false;
+
+  let bounceEv = null;
+  let reboundVelY = 0;
+  for (let t = 0; t < 30; t++) {
+    const evs = sim.step([createEmptyInput(), createEmptyInput()]);
+    const b = evs.find((e) => e.type === 'terrain_impact' && e.kind === 'ground_bounce');
+    if (b) {
+      bounceEv = b;
+      reboundVelY = sim.fighters[1].vel.y;
+      break;
+    }
+  }
+  assert.ok(bounceEv, 'High-speed downward slam into solid ground must emit ground_bounce terrain_impact');
+  assert.ok(reboundVelY >= 5.0, `Ground-Bounce must rebound rival upward >= 5 m/s, got ${reboundVelY.toFixed(2)}`);
+});
+
+test('26. 3D Dragon Homing melee step-in tracks across 8.2m horizontal + 2.4m elevation gap and lands 5-hit Rush combo', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1060 });
+  sim.fighters[0].pos = { x: 0, y: 18.0, z: 8.2 };
+  sim.fighters[1].pos = { x: 0, y: 20.4, z: 0.0 };
+  const startHp = sim.fighters[1].hp;
+  let hits = 0;
+  for (let t = 0; t < 110; t++) {
+    const in0 = createEmptyInput();
+    if (t % 9 === 0) in0.attackPressed = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    hits += evs.filter((e) => e.type === 'melee_hit' && e.attackerSlot === 0).length;
+  }
+  assert.ok(hits >= 4, `Expected >= 4 connected hits via 3D Dragon Homing + coupled Rush momentum, got ${hits}`);
+  assert.ok(sim.fighters[1].hp < startHp - 180, 'Homing Rush combo must deal substantial damage');
+});
+
+test('27. Super Beam splits cleanly into Beam_Charge -> Beam_Fire and Transformation plays Transform_Awaken', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'piccolo', fighter1: 'frieza', seed: 1070 });
+  sim.fighters[0].ki = 5.0;
+  const seen = [];
+  let beamFireSeq = -1;
+  let beamChargeSeq = -1;
+  for (let t = 0; t < 40; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.beamPressed = true;
+    sim.step([in0, createEmptyInput()]);
+    const c = sim.fighters[0].animClip;
+    if (seen[seen.length - 1] !== c) seen.push(c);
+    if (c === 'Beam_Charge' && beamChargeSeq < 0) beamChargeSeq = sim.fighters[0].actionSeq;
+    if (c === 'Beam_Fire' && beamFireSeq < 0) beamFireSeq = sim.fighters[0].actionSeq;
+  }
+  assert.ok(seen.includes('Beam_Charge'), `Must enter Beam_Charge, saw ${seen}`);
+  assert.ok(seen.includes('Beam_Fire'), `Must transition into Beam_Fire, saw ${seen}`);
+  assert.ok(beamFireSeq > beamChargeSeq, 'Transition from Beam_Charge to Beam_Fire must increment actionSeq');
+
+  const sim2 = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1071 });
+  sim2.fighters[0].ki = 4.0;
+  const tr = createEmptyInput();
+  tr.transformPressed = true;
+  sim2.step([tr, createEmptyInput()]);
+  assert.equal(sim2.fighters[0].animClip, 'Transform_Awaken', 'Awakening must trigger Transform_Awaken clip');
+});
+
+test('28. Lateral 5th-hit Rush executes Rush_5_SpinKick and Dragon-Dash melee cancel inherits lunge momentum', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1080 });
+  sim.fighters[0].pos = { x: 0, y: 18, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  let sawSpinKick = false;
+  for (let t = 0; t < 85; t++) {
+    const in0 = createEmptyInput();
+    in0.moveX = 0.8;
+    if (t % 9 === 0) in0.attackPressed = true;
+    sim.step([in0, createEmptyInput()]);
+    if (sim.fighters[0].animClip === 'Rush_5_SpinKick') sawSpinKick = true;
+  }
+  assert.ok(sawSpinKick, 'Lateral 5th-hit Rush must trigger Rush_5_SpinKick');
+
+  // Dragon Dash into immediate melee cancel closes 9m gap fast!
+  const sim2 = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1081 });
+  sim2.fighters[0].pos = { x: 0, y: 18, z: 9.2 };
+  sim2.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  const dIn = createEmptyInput();
+  dIn.dash = true;
+  dIn.moveZ = 1;
+  sim2.step([dIn, createEmptyInput()]);
+  assert.equal(sim2.fighters[0].state, 'dragon_dash');
+  const atkIn = createEmptyInput();
+  atkIn.attackPressed = true;
+  sim2.step([atkIn, createEmptyInput()]);
+  assert.equal(sim2.fighters[0].state, 'attack_rush');
+  assert.ok(vLen(sim2.fighters[0].vel) >= 14.0, 'Dragon-Dash melee cancel must retain high lunge velocity');
+});
+
+test('29. Melee startup emits melee_whiff kind with comboStep for layered martial-arts audio', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1090 });
+  sim.fighters[0].pos = { x: 0, y: 18, z: 6.0 };
+  sim.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  let sawWhiff = false;
+  for (let t = 0; t < 12; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'attack_whiff_vfx' && e.kind === 'melee_whiff' && e.comboStep === 1)) {
+      sawWhiff = true;
+    }
+  }
+  assert.ok(sawWhiff, 'Melee rush startup must emit melee_whiff with comboStep');
+});
+
+test('30. Holding LMB after initial rush tap seamlessly chains into Charged Heavy Smash', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1095 });
+  sim.fighters[0].pos = { x: 0, y: 18, z: 2.5 };
+  sim.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  let maxCharge = 0;
+  let enteredHeavy = false;
+  for (let t = 0; t < 28; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    // Simulate LMB held past 175ms (~11 ticks) then released at tick 20
+    if (t >= 11 && t < 20) in0.heavyHold = true;
+    if (t === 20) in0.heavyRelease = true;
+    sim.step([in0, createEmptyInput()]);
+    maxCharge = Math.max(maxCharge, sim.fighters[0].heavyChargeTicks);
+    if (sim.fighters[0].state === 'attack_heavy') enteredHeavy = true;
+  }
+  assert.ok(maxCharge >= 5, `Expected heavyChargeTicks >= 5 during LMB hold, got ${maxCharge}`);
+  assert.ok(enteredHeavy, 'Releasing LMB hold after initial rush tap must trigger attack_heavy');
+});

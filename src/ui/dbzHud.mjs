@@ -508,19 +508,22 @@ export class DBZBattleHud {
       </div>
 
       <div class="dbz-skill-dock" id="dbz-skill-dock">
-        <div class="dbz-skill-slot" id="dbz-sk-strike" title="Rush Combo (LMB / J)">
-          <span class="dbz-skill-key">J</span>${AAA_SVG_ICONS.strike}
+        <div class="dbz-skill-slot" id="dbz-sk-strike" title="Melee Punches/Kicks (LMB Tap) · Heavy Smash (Hold LMB)">
+          <span class="dbz-skill-key">LMB</span>${AAA_SVG_ICONS.strike}
+        </div>
+        <div class="dbz-skill-slot cyan" id="dbz-sk-shoot" title="Ki Shoot / Volley (RMB Tap or Hold)">
+          <span class="dbz-skill-key">RMB</span>${AAA_SVG_ICONS.dash}
         </div>
         <div class="dbz-skill-slot cyan" id="dbz-sk-special" title="Signature Special (G / MMB)">
           <span class="dbz-skill-key">G</span>${AAA_SVG_ICONS.reticle}
         </div>
-        <div class="dbz-skill-slot cyan" id="dbz-sk-beam" title="Super Beam (Q)">
+        <div class="dbz-skill-slot cyan" id="dbz-sk-beam" title="Ultimate Super Beam (Q / Shift+RMB)">
           <span class="dbz-skill-key">Q</span>${AAA_SVG_ICONS.beam}
         </div>
-        <div class="dbz-skill-slot" id="dbz-sk-vanish" title="Z-Vanish Guard (F)">
+        <div class="dbz-skill-slot" id="dbz-sk-vanish" title="Guard / Z-Vanish Counter (F)">
           <span class="dbz-skill-key">F</span>${AAA_SVG_ICONS.guard}
         </div>
-        <div class="dbz-skill-slot" id="dbz-sk-awaken" title="Awaken (R)">
+        <div class="dbz-skill-slot" id="dbz-sk-awaken" title="Super Saiyan / Awaken (R)">
           <span class="dbz-skill-key">R</span>${AAA_SVG_ICONS.aura}
         </div>
       </div>
@@ -640,18 +643,18 @@ export class DBZBattleHud {
 
         <div class="dbz-sec-label">COMBAT CONTROLS</div>
         <div class="dbz-ctrl-table">
-          <div><span class="dbz-ctrl-key">WASD</span>Fly / Move</div>
-          <div><span class="dbz-ctrl-key">SPACE / C</span>Ascend / Dive</div>
-          <div><span class="dbz-ctrl-key">TAB</span>Free-Fly / Lock-On</div>
-          <div><span class="dbz-ctrl-key">ARROWS / DRAG</span>Steer Free-Fly</div>
-          <div><span class="dbz-ctrl-key">SHIFT</span>Dragon Dash</div>
-          <div><span class="dbz-ctrl-key">LMB / J</span>5-Hit Aerial Combo</div>
-          <div><span class="dbz-ctrl-key">K</span>Smash Launch</div>
-          <div><span class="dbz-ctrl-key">RMB / L</span>Ki Blast / Volley</div>
+          <div><span class="dbz-ctrl-key">WASD</span>Move / 3D Flight</div>
+          <div><span class="dbz-ctrl-key">SPACE / CTRL</span>Jump-Fly / Dive</div>
+          <div><span class="dbz-ctrl-key">LMB TAP</span>5-Hit Punch &amp; Kick</div>
+          <div><span class="dbz-ctrl-key">HOLD LMB</span>Charged Heavy Smash</div>
+          <div><span class="dbz-ctrl-key">RMB CLICK/HOLD</span>Ki Shoot / Volley</div>
+          <div><span class="dbz-ctrl-key">Q / SHIFT+RMB</span>Ultimate Super Beam</div>
           <div><span class="dbz-ctrl-key">G / MMB</span>Signature Special</div>
-          <div><span class="dbz-ctrl-key">Q</span>Ultimate Super Beam</div>
-          <div><span class="dbz-ctrl-key">F / E</span>Guard-Vanish / Ki</div>
-          <div><span class="dbz-ctrl-key">R / Z</span>Awaken / Arena</div>
+          <div><span class="dbz-ctrl-key">SHIFT</span>Dragon Dash / Z-Step</div>
+          <div><span class="dbz-ctrl-key">E</span>Ki Charge / Surge</div>
+          <div><span class="dbz-ctrl-key">F</span>Guard / Z-Vanish</div>
+          <div><span class="dbz-ctrl-key">R / TAB</span>Awaken / Free-Fly</div>
+          <div><span class="dbz-ctrl-key">Z / ARROWS</span>Arena / Steer Fly</div>
         </div>
 
         <div class="dbz-sec-label">GRAPHICS QUALITY</div>

@@ -130,10 +130,12 @@ async function boot() {
   const keys = new Set();
   const edgePress = {
     attack: false,
+    heavyRelease: false,
     kiTap: false,
     special: false,
     vanish: false,
     dashTap: false,
+    ascendPressed: false,
     transform: false,
     beam: false,
     clashMash: false,
@@ -141,10 +143,14 @@ async function boot() {
   };
   const touchState = {};
   let pointerDrag = false;
-  let rmbDown = false;
-  let rmbDragged = false;
-  let rmbStartX = 0;
-  let rmbStartY = 0;
+  let lmbDown = false;
+  let lmbDownAtMs = 0;
+  let lmbHeavyTriggered = false;
+  let rmbShootHold = false;
+  let mmbDown = false;
+  let mmbDragged = false;
+  let mmbStartX = 0;
+  let mmbStartY = 0;
   let lastMouseX = 0;
   let lastMouseY = 0;
 
@@ -340,7 +346,7 @@ async function boot() {
       if (code === 'ShiftLeft' || code === 'ShiftRight') edgePress.dashTap = true;
       if (code === 'KeyR') edgePress.transform = true;
       if (code === 'KeyQ') edgePress.beam = true;
-      if (code === 'Space') edgePress.clashMash = true;
+      if (code === 'Space') { edgePress.ascendPressed = true; edgePress.clashMash = true; }
       if (code === 'KeyE') edgePress.clashSurge = true;
       if (code === 'Tab') {
         e.preventDefault();
@@ -363,30 +369,62 @@ async function boot() {
     if (isAttract) return;
     audio.unlock();
     if (e.button === 0) {
+      // LMB = ALL melee attacks (tap/click = 5-hit punch & kick Rush combo; hold >=175ms = Charged Heavy Smash; Beam Clash mash!)
+      if (!lockOn && (keys.has('AltLeft') || keys.has('AltRight'))) {
+        pointerDrag = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        return;
+      }
+      lmbDown = true;
+      lmbDownAtMs = performance.now();
+      lmbHeavyTriggered = false;
       edgePress.attack = true;
       edgePress.clashMash = true;
     } else if (e.button === 1) {
+      // Middle-Mouse: short click = Signature Special; drag in Free-Fly = camera steer!
       e.preventDefault();
-      edgePress.special = true;
-    } else if (e.button === 2) {
-      // Decoupled RMB: short click fires Ki Blast; drag smoothly steers 3D Free-Fly camera WITHOUT firing!
-      rmbDown = true;
-      rmbDragged = false;
-      rmbStartX = e.clientX;
-      rmbStartY = e.clientY;
+      mmbDown = true;
+      mmbDragged = false;
+      mmbStartX = e.clientX;
+      mmbStartY = e.clientY;
       pointerDrag = true;
       lastMouseX = e.clientX;
       lastMouseY = e.clientY;
+    } else if (e.button === 2) {
+      // Dedicated RMB = Shoot character's shooting capability IMMEDIATELY on click + rapid-fire volley on hold (Shift+RMB = Super Beam, Alt+RMB = Special!)
+      e.preventDefault();
+      if (keys.has('ShiftLeft') || keys.has('ShiftRight')) {
+        edgePress.beam = true;
+      } else if (keys.has('AltLeft') || keys.has('AltRight')) {
+        edgePress.special = true;
+      } else {
+        edgePress.kiTap = true;
+        rmbShootHold = true;
+      }
     }
   });
   window.addEventListener('mouseup', (e) => {
-    if (e.button === 2 && rmbDown) {
-      if (!rmbDragged && !isAttract) {
-        edgePress.kiTap = true;
-      }
-      rmbDown = false;
-      rmbDragged = false;
+    if (e.button === 0) {
+      if (lmbHeavyTriggered) edgePress.heavyRelease = true;
+      lmbDown = false;
+      lmbHeavyTriggered = false;
+    } else if (e.button === 1 && mmbDown) {
+      if (!mmbDragged && !isAttract) edgePress.special = true;
+      mmbDown = false;
+      mmbDragged = false;
+    } else if (e.button === 2) {
+      rmbShootHold = false;
     }
+    pointerDrag = false;
+  });
+  window.addEventListener('blur', () => {
+    keys.clear();
+    lmbDown = false;
+    lmbHeavyTriggered = false;
+    rmbShootHold = false;
+    mmbDown = false;
+    mmbDragged = false;
     pointerDrag = false;
   });
   window.addEventListener('mousemove', (e) => {
@@ -395,8 +433,8 @@ async function boot() {
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
-    if (rmbDown && Math.hypot(e.clientX - rmbStartX, e.clientY - rmbStartY) > 6) {
-      rmbDragged = true;
+    if (mmbDown && Math.hypot(e.clientX - mmbStartX, e.clientY - mmbStartY) > 6) {
+      mmbDragged = true;
     }
     cameraRig.freeYaw -= dx * 0.0055;
     cameraRig.freePitch = Math.max(-1.0, Math.min(1.0, cameraRig.freePitch - dy * 0.0045));
@@ -416,13 +454,17 @@ async function boot() {
     inp.moveX = (keys.has('KeyD') || touchState.right ? 1 : 0) - (keys.has('KeyA') || touchState.left ? 1 : 0);
     inp.moveZ = (keys.has('KeyW') || touchState.fwd ? 1 : 0) - (keys.has('KeyS') || touchState.back ? 1 : 0);
     inp.ascend = keys.has('Space') || Boolean(touchState.ascend);
-    inp.dive = keys.has('KeyC') || keys.has('ControlLeft') || Boolean(touchState.dive);
+    inp.ascendPressed = edgePress.ascendPressed;
+    inp.dive = keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight') || Boolean(touchState.dive);
     inp.dash = keys.has('ShiftLeft') || keys.has('ShiftRight') || Boolean(touchState.dash);
     inp.dashTap = edgePress.dashTap;
     inp.attackPressed = edgePress.attack;
-    inp.heavyHold = keys.has('KeyK');
+    const lmbChargingHeavy = lmbDown && !pointerDrag && (performance.now() - lmbDownAtMs >= 175);
+    if (lmbChargingHeavy) lmbHeavyTriggered = true;
+    inp.heavyHold = keys.has('KeyK') || lmbChargingHeavy;
+    inp.heavyRelease = edgePress.heavyRelease;
     inp.kiBlastTap = edgePress.kiTap;
-    inp.kiBlastHold = keys.has('KeyL');
+    inp.kiBlastHold = rmbShootHold || keys.has('KeyL');
     inp.specialPressed = edgePress.special;
     inp.guardHold = keys.has('KeyF');
     inp.vanishPressed = edgePress.vanish;
@@ -438,10 +480,12 @@ async function boot() {
 
     // Reset edge-triggered presses
     edgePress.attack = false;
+    edgePress.heavyRelease = false;
     edgePress.kiTap = false;
     edgePress.special = false;
     edgePress.vanish = false;
     edgePress.dashTap = false;
+    edgePress.ascendPressed = false;
     edgePress.transform = false;
     edgePress.beam = false;
     edgePress.clashMash = false;
@@ -568,6 +612,9 @@ async function boot() {
     sim,
     dda,
     hud,
+    audio,
+    vfx,
+    fighterViews,
     worldZones,
     cameraRig,
     composer,
@@ -1007,6 +1054,7 @@ async function boot() {
 
     const combatHeat = sim.beamClash.clash.active ? 1.0 : sim.fighters[0].isAwakened ? 0.82 : isAttract ? 0.25 : 0.62;
     audio.setMusicIntensity(combatHeat);
+    audio.updateContinuousCombatLoops(sim, rawDt, isAttract);
     audio.updateListener(camera.position);
 
     hud.updateFromSim(sim, {
