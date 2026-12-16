@@ -17,6 +17,7 @@ import {
   segmentToSegmentDistance,
   pointToSegmentDistance,
 } from './math3d.mjs';
+import { getFighterDef } from './fightersData.mjs';
 
 export const BEAM_CLASH_DURATION_TICKS = 192; // 3.2 seconds @ 60 Hz
 export const BEAM_MAX_RANGE = 135.0;
@@ -59,18 +60,22 @@ export class BeamClashSystem {
   spawnBeam(fighter, targetPos, beamHex, beamName) {
     // Replace any existing beam owned by this slot
     this.beams = this.beams.filter((b) => b.ownerSlot !== fighter.slot);
+    const def = getFighterDef(fighter.fighterId);
     const origin = v3(fighter.pos.x, fighter.pos.y + 1.18, fighter.pos.z);
     const targetChest = v3(targetPos.x, targetPos.y + 1.12, targetPos.z);
     const dir = vNorm(vSub(targetChest, origin), fighter.facingDir);
     const power = 1.0 * (fighter.isAwakened ? 1.25 : 1.0) * (fighter.sparkingMode ? 1.15 : 1.0);
+    const radius = fighter.isAwakened ? 1.75 + (def.awakenedBeamRadiusBonus || 0) : 1.45;
     const beam = {
       ownerSlot: fighter.slot,
+      fighterId: def.id,
       origin,
       dir,
       length: 4.0,
       maxRange: BEAM_MAX_RANGE,
-      radius: fighter.isAwakened ? 1.75 : 1.45,
+      radius,
       power,
+      piercesGuard: Boolean(def.beamPiercesGuard),
       beamHex,
       beamName,
       tickAge: 0,
@@ -278,7 +283,8 @@ export class BeamClashSystem {
             });
           } else {
             b.hasHitTarget = true;
-            const guarded = victim.state === 'guard';
+            const guardPierced = victim.state === 'guard' && Boolean(b.piercesGuard);
+            const guarded = victim.state === 'guard' && !b.piercesGuard;
             const rawDmg = Math.round(195 * b.power);
             const dmg = guarded ? Math.round(rawDmg * 0.32) : rawDmg;
             victim.hp = Math.max(0, victim.hp - dmg);
@@ -294,6 +300,7 @@ export class BeamClashSystem {
               victimSlot: victim.slot,
               damage: dmg,
               guarded,
+              guardPierced,
               pos: chest,
               beamHex: b.beamHex,
               hitstopMs: guarded ? 32 : 62,

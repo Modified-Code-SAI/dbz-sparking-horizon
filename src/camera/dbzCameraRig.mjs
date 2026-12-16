@@ -36,6 +36,13 @@ export class DBZBattleCameraRig {
     this.trauma = Math.min(1.0, this.trauma + amount);
   }
 
+  syncFreeAnglesFromCamera() {
+    const dir = this._tmpA;
+    this.camera.getWorldDirection(dir);
+    this.freeYaw = Math.atan2(-dir.x, -dir.z);
+    this.freePitch = Math.max(-1.0, Math.min(1.0, Math.asin(Math.max(-0.98, Math.min(0.98, dir.y)))));
+  }
+
   setLookDevPreset(presetId) {
     this.lookDevPreset = presetId || null;
     if (this.cyclorama && presetId !== 'character_hero') {
@@ -82,17 +89,17 @@ export class DBZBattleCameraRig {
       const rightX = Math.cos(player.yaw);
       const rightZ = -Math.sin(player.yaw);
 
-      // Place camera 4.3m in front of the selected fighter, shifted left so fighter stands heroically on the right!
+      // Place camera 4.3m in front of the selected fighter at heroic waist-level upward angle (peeks cleanly under bangs so pupils read crisp!)
       const camX = player.pos.x + fwdX * 4.2 + rightX * (-1.15 + sway);
       const camZ = player.pos.z + fwdZ * 4.2 + rightZ * (-1.15 + sway);
-      let camY = heroY + 1.48;
-      const minY = sampleFloorOrWaterY(zoneId, camX, camZ) + 1.2;
+      let camY = heroY + 0.96;
+      const minY = sampleFloorOrWaterY(zoneId, camX, camZ) + 0.85;
       if (camY < minY) camY = minY;
 
       const desired = this._tmpA.set(camX, camY, camZ);
       // Aim slightly to the left of the warrior so they occupy the right ~62% open column cleanly!
       const aimX = player.pos.x - rightX * 0.72;
-      const aimY = heroY + 1.18;
+      const aimY = heroY + 1.06;
       const aimZ = player.pos.z - rightZ * 0.72;
 
       this.pos.lerp(desired, Math.min(1, dt * 4.5));
@@ -198,19 +205,26 @@ export class DBZBattleCameraRig {
       this.lookTarget.lerp(desiredLook, Math.min(1, dt * 11.0));
       targetFov = isDashing ? 73 : player.state === 'ki_charge' ? 56 : 62;
     } else {
-      // Free Exploration 3D Flight Camera (DBZ: Kakarot style)
+      // True 360-deg Spherical 3D Free-Fly & Free-Aim Camera (aligns center crosshair exactly with sim aimDir!)
       const cy = Math.cos(this.freeYaw);
       const sy = Math.sin(this.freeYaw);
       const cp = Math.cos(this.freePitch);
       const sp = Math.sin(this.freePitch);
-      const back = new THREE.Vector3(sy * cp, sp, cy * cp);
-      const desiredPos = pHead.clone().addScaledVector(back, 7.6);
-      desiredPos.y += 1.4;
+      const aimDir = new THREE.Vector3(-sy * cp, sp, -cy * cp).normalize();
+      const right = new THREE.Vector3(cy, 0, -sy).normalize();
+      const isDashing = player.state === 'dragon_dash';
+      const backDist = isDashing ? 8.0 : 6.6;
+      const desiredPos = pHead
+        .clone()
+        .addScaledVector(aimDir, -backDist)
+        .addScaledVector(right, 0.92);
+      desiredPos.y += 1.05;
       const floorY = sampleFloorOrWaterY(zoneId, desiredPos.x, desiredPos.z) + 1.45;
       if (desiredPos.y < floorY) desiredPos.y = floorY;
-      this.pos.lerp(desiredPos, Math.min(1, dt * 9.0));
-      this.lookTarget.lerp(pHead.clone().addScaledVector(back, -12.0), Math.min(1, dt * 10.0));
-      targetFov = player.state === 'dragon_dash' ? 74 : 64;
+      this.pos.lerp(desiredPos, Math.min(1, dt * 10.5));
+      const aimFar = pHead.clone().addScaledVector(aimDir, 52.0);
+      this.lookTarget.lerp(aimFar, Math.min(1, dt * 13.0));
+      targetFov = isDashing ? 74 : 64;
     }
 
     this._setFov(targetFov, dt);

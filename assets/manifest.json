@@ -6,9 +6,9 @@
       "category": "character",
       "path": "assets/models/fighter_goku.glb",
       "dimensions_m": {
-        "width": 0.675,
-        "height": 1.761,
-        "depth": 0.464
+        "width": 0.800,
+        "height": 1.794,
+        "depth": 0.579
       },
       "tolerance_pct": 12.0,
       "max_triangles": 12000,
@@ -23,9 +23,9 @@
       "category": "character",
       "path": "assets/models/fighter_vegeta.glb",
       "dimensions_m": {
-        "width": 0.624,
-        "height": 1.66,
-        "depth": 0.454
+        "width": 0.749,
+        "height": 1.669,
+        "depth": 0.526
       },
       "tolerance_pct": 12.0,
       "max_triangles": 12000,
@@ -40,9 +40,9 @@
       "category": "character",
       "path": "assets/models/fighter_piccolo.glb",
       "dimensions_m": {
-        "width": 1.312,
-        "height": 1.92,
-        "depth": 0.892
+        "width": 1.318,
+        "height": 1.948,
+        "depth": 1.056
       },
       "tolerance_pct": 12.0,
       "max_triangles": 12000,
@@ -57,9 +57,9 @@
       "category": "character",
       "path": "assets/models/fighter_frieza.glb",
       "dimensions_m": {
-        "width": 0.688,
-        "height": 1.559,
-        "depth": 0.727
+        "width": 0.848,
+        "height": 1.585,
+        "depth": 0.818
       },
       "tolerance_pct": 12.0,
       "max_triangles": 12000,

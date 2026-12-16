@@ -194,7 +194,7 @@ export function createAAARenderPipeline({
     powerPreference: 'high-performance',
     stencil: false,
   });
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.35);
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -276,13 +276,13 @@ export function createAAARenderPipeline({
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 5;
-  sunLight.shadow.camera.far = 260;
+  sunLight.shadow.camera.far = 360;
   sunLight.shadow.camera.left = -shadowAreaRadius;
   sunLight.shadow.camera.right = shadowAreaRadius;
   sunLight.shadow.camera.top = shadowAreaRadius;
   sunLight.shadow.camera.bottom = -shadowAreaRadius;
-  sunLight.shadow.bias = -0.00035;
-  sunLight.shadow.normalBias = 0.022;
+  sunLight.shadow.bias = -0.00045;
+  sunLight.shadow.normalBias = 0.032;
   scene.add(sunLight);
 
   const hemiLight = new THREE.HemisphereLight(preset.skyHorizon, preset.groundBounce, 0.85);
@@ -296,7 +296,7 @@ export function createAAARenderPipeline({
   // 3. Post-Processing Stack (RenderPass -> Optional SAOPass -> Selective HDR Bloom -> Output -> Sharp/Vignette)
   const rt = new THREE.WebGLRenderTarget(window.innerWidth * dpr, window.innerHeight * dpr, {
     type: THREE.HalfFloatType,
-    samples: 4,
+    samples: 2,
   });
   const composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
@@ -377,12 +377,12 @@ export function createAAARenderPipeline({
   });
 
   // 4. Automatic 60 FPS AdaptiveQualityGovernor (prevents 4K + SAO + Puddle lag spikes)
-  const maxNativeDpr = Math.min(window.devicePixelRatio || 1, 2.25);
+  const maxNativeDpr = Math.min(window.devicePixelRatio || 1, 1.35);
   const TIER_SPECS = {
     ultra: { dpr: maxNativeDpr, sao: Boolean(saoPass), bloom: true },
-    high: { dpr: Math.min(maxNativeDpr, 1.75), sao: false, bloom: true },
-    balanced: { dpr: Math.min(maxNativeDpr, 1.35), sao: false, bloom: true },
-    performance: { dpr: 1.0, sao: false, bloom: false },
+    high: { dpr: Math.min(maxNativeDpr, 1.15), sao: false, bloom: true },
+    balanced: { dpr: 1.0, sao: false, bloom: true },
+    performance: { dpr: 0.85, sao: false, bloom: false },
   };
   const TIER_ORDER = ['ultra', 'high', 'balanced', 'performance'];
   let qualityMode = 'auto';
@@ -1595,6 +1595,9 @@ export function installInternalBrowserPlayBridge({
         recorderDone = new Promise((resolve) => {
           rec.onstop = async () => {
             try {
+              stream.getTracks().forEach((t) => t.stop());
+            } catch (_) {}
+            try {
               const blob = new Blob(chunks, { type: 'video/webm' });
               const buf = await blob.arrayBuffer();
               await fetch('/__telemetry/webm', {
@@ -1630,6 +1633,22 @@ export function installInternalBrowserPlayBridge({
 
   const sweepLookDevAndAudits = async () => {
     onStartGame();
+    // Guarantee exact 16:9 1280x720 LookDev aspect ratio whenever canvas backing buffer isn't 1280x720!
+    const prevW = window.innerWidth;
+    const prevH = window.innerHeight;
+    const prevAspect = camera ? camera.aspect : 16 / 9;
+    const prevDpr = renderer ? Math.min(renderer.getPixelRatio(), 1.5) : 1;
+    const needAspectFix = Boolean(
+      renderer && camera && (renderer.domElement.width !== 1280 || renderer.domElement.height !== 720)
+    );
+    if (needAspectFix) {
+      renderer.setPixelRatio(1);
+      renderer.setSize(1280, 720, false);
+      if (getGameDebug()?.composer) getGameDebug().composer.setSize(1280, 720);
+      if (getGameDebug()?.finishPass?.uniforms?.uResolution) getGameDebug().finishPass.uniforms.uResolution.value.set(1280, 720);
+      camera.aspect = 1280 / 720;
+      camera.updateProjectionMatrix();
+    }
     const views = [
       ['overall_gameplay', 'chrome_overall_gameplay.png'],
       ['environment_vista', 'chrome_environment_vista.png'],
@@ -1653,6 +1672,14 @@ export function installInternalBrowserPlayBridge({
     await sleep(160);
     await captureCanvasPng('chrome_mid_combat_dark.png');
     onSetLookDevCamera(null);
+    if (needAspectFix) {
+      renderer.setPixelRatio(prevDpr);
+      renderer.setSize(prevW, prevH, false);
+      if (getGameDebug()?.composer) getGameDebug().composer.setSize(prevW, prevH);
+      if (getGameDebug()?.finishPass?.uniforms?.uResolution) getGameDebug().finishPass.uniforms.uResolution.value.set(prevW * prevDpr, prevH * prevDpr);
+      camera.aspect = prevAspect;
+      camera.updateProjectionMatrix();
+    }
 
     const fidelity = auditSceneVisualFidelity(scene, { domRoot: document.body, ribbonTrails });
     await postJson('scene_fidelity_audit.json', fidelity);
@@ -1738,9 +1765,13 @@ export function installInternalBrowserPlayBridge({
       if (params.get('capture_all') === '1') {
         await captureMotionBurstAndClip();
         await sweepLookDevAndAudits();
-        // Wait 600ms after LookDev/bot sweeps settle, then measure clean uninterrupted 90-frame live gameplay!
+        // Wait 1200ms after LookDev/bot sweeps settle, then measure clean uninterrupted 90-frame live gameplay!
         onSetLookDevCamera(null);
-        await sleep(600);
+        await sleep(1200);
+        await measure90FrameProfile('live_combat_90f');
+      } else if (params.get('perf90') === '1') {
+        onSetLookDevCamera(null);
+        await sleep(2200);
         await measure90FrameProfile('live_combat_90f');
       }
     }, 350);
@@ -1760,6 +1791,12 @@ export function installInternalBrowserPlayBridge({
       const sorted = [...frameMs].sort((a, b) => a - b);
       const avgMs = +(frameMs.reduce((s, v) => s + v, 0) / frameMs.length).toFixed(2);
       const p95Ms = +sorted[Math.floor(sorted.length * 0.95)].toFixed(2);
+      let gpuRenderer = 'unknown';
+      try {
+        const gl = renderer?.getContext?.();
+        const ext = gl?.getExtension?.('WEBGL_debug_renderer_info');
+        if (ext) gpuRenderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
+      } catch (_) {}
       const report = {
         label,
         frames: 90,
@@ -1769,6 +1806,8 @@ export function installInternalBrowserPlayBridge({
         triangles: renderer?.info?.render?.triangles ?? 0,
         geometries: renderer?.info?.memory?.geometries ?? 0,
         textures: renderer?.info?.memory?.textures ?? 0,
+        canvasSize: `${renderer?.domElement?.width || 0}x${renderer?.domElement?.height || 0}`,
+        gpuRenderer,
       };
       postJson('perf_90frame_profile.json', report);
       resolve(report);

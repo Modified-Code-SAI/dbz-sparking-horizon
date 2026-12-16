@@ -26,10 +26,16 @@ def enhance_anime_texture_clean(im: Image.Image, fighter_id: str) -> Image.Image
     rmx = np.maximum(np.maximum(rr, rg), rb)
     rmn = np.minimum(np.minimum(rr, rg), rb)
     rsat = (rmx - rmn) / np.maximum(rmx, 1e-4)
-    raw_warm_skin = (rr > rg * 1.05) & (rg > rb * 1.03) & (rr > 0.28) & (rsat < 0.56) & ((rr / np.maximum(rb, 0.02)) < 2.85)
-    # Dilate skin island mask by 12px to catch dark gray-brown AO crease streaks INSIDE arm/bicep/cheek UV islands!
-    skin_island = np.asarray(Image.fromarray((raw_warm_skin * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(25))) > 128
-    # Clean blurred warm skin reference for lifting muddy bicep/cheek streaks while keeping crisp eyes/brows intact
+    raw_warm_skin = (rr > rg * 1.05) & (rg > rb * 1.03) & (rr > 0.34) & (rsat < 0.56) & ((rr / np.maximum(rb, 0.02)) < 2.85)
+    # Sample fighter's own clean sunlit anime skin tone so muddy bicep/arm AO patches lift cleanly to warm skin (NOT blurred gray!)
+    bright_skin_mask = raw_warm_skin & (rr > 0.62) & (rg > 0.44)
+    if np.count_nonzero(bright_skin_mask) > 80:
+        clean_skin_median = np.median(arr_raw[bright_skin_mask], axis=0).astype(np.float32)
+    else:
+        clean_skin_median = np.array([0.91, 0.73, 0.59], dtype=np.float32)
+    # Wide dilation (22px radius) catches dark gray-brown AO smudges on rear arms/biceps/neck inside skin UV islands!
+    skin_island = np.asarray(Image.fromarray((raw_warm_skin * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(45))) > 128
+    # Clean blurred warm skin reference for smoothing micro-noise on already-clean skin
     im_skin_smooth = im.filter(ImageFilter.GaussianBlur(radius=4.0))
     arr_smooth = np.asarray(im_skin_smooth, dtype=np.float32) / 255.0
 
@@ -45,16 +51,49 @@ def enhance_anime_texture_clean(im: Image.Image, fighter_id: str) -> Image.Image
     mn = np.minimum(np.minimum(r, g), b)
     sat = (mx - mn) / np.maximum(mx, 1e-4)
 
-    is_warm_skin = (r > g * 1.06) & (g > b * 1.04) & (r > 0.26) & (sat < 0.56) & ((r / np.maximum(b, 0.02)) < 2.85)
+    is_warm_skin = (r > g * 1.06) & (g > b * 1.04) & (r > 0.30) & (sat < 0.56) & ((r / np.maximum(b, 0.02)) < 2.85)
     is_skin_or_white = is_warm_skin | (mn > 0.66)
+    is_orange_gi = (rr > 0.56) & (rb < 0.32) & (rsat > 0.56) & ((rr / np.maximum(rb, 0.02)) > 2.35)
+    is_navy_cloth = (rb > rr * 1.10) & (rsat > 0.22)
 
-    # Remove muddy gray-brown AO smudges on arms/biceps/cheeks inside skin islands (preserving crisp black eyes/hair!)
-    is_muddy_skin_smudge = skin_island & (~is_warm_skin) & (gray > 0.14) & (gray < 0.58) & (sat < 0.45)
-    # Blend muddy streaks gently toward clean warm shaded peach-tan skin
-    clean_skin_fill = np.clip(arr_smooth * np.array([1.06, 0.99, 0.94], dtype=np.float32), 0.0, 1.0)
-    arr = np.where(is_muddy_skin_smudge[:, :, None], arr * 0.25 + clean_skin_fill * 0.75, arr)
-    # Also replace over-sharpened skin pixels with silky-clean raw+warm skin (zero noisy skin grain!)
-    arr = np.where(is_warm_skin[:, :, None], arr_raw * 0.65 + arr_smooth * 0.35, arr)
+    # Completely eliminate chalk-white baked glare blotches (back-of-neck, rear right bicep) AND muddy AO smudges on Goku/Vegeta skin islands!
+    # (Strictly preserves black hair/linework via gray > 0.22 and preserves orange gi, navy undershirt/wristbands, Kame badge & white armor!)
+    if fighter_id == "goku":
+        # Expand from raw_warm_skin across adjacent neutral chalk-white specular patches (RGB ~245,245,245) on neck/arms!
+        non_cloth_non_ink = (~is_orange_gi) & (~is_navy_cloth) & (gray > 0.22)
+        goku_skin = raw_warm_skin.copy()
+        for _ in range(3):
+            dil = np.asarray(Image.fromarray((goku_skin * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(55))) > 128
+            goku_skin = goku_skin | (dil & non_cloth_non_ink & (rsat < 0.56))
+        # Low-frequency smooth shading preserves natural deltoid/bicep volume with ZERO white-vs-tan blotches!
+        im_soft = im.filter(ImageFilter.GaussianBlur(radius=14.0))
+        arr_soft = np.asarray(im_soft, dtype=np.float32) / 255.0
+        luma_soft = 0.2126 * arr_soft[:, :, 0] + 0.7152 * arr_soft[:, :, 1] + 0.0722 * arr_soft[:, :, 2]
+        shade = np.clip(0.86 + (luma_soft - 0.64) * 0.32, 0.80, 1.02)
+        # Authentic Plate 04 warm sunlit anime Saiyan peach skin (zero chalk-white, zero gray-brown!)
+        base_peach = np.array([0.92, 0.72, 0.56], dtype=np.float32)
+        unified_skin = np.clip(base_peach[None, None, :] * shade[:, :, None], 0.0, 1.0)
+        # Keep crisp dark anatomical creases (gray <= 0.22) untouched; unify all lit/chalk/muddy skin smoothly!
+        is_goku_skin_px = goku_skin & non_cloth_non_ink
+        arr = np.where(is_goku_skin_px[:, :, None], arr_raw * 0.10 + unified_skin * 0.90, arr)
+        skin_island = skin_island | goku_skin
+    elif fighter_id == "vegeta":
+        warm_peach_ref = np.array([0.94, 0.75, 0.60], dtype=np.float32)
+        target_skin = clean_skin_median * 0.35 + warm_peach_ref * 0.65
+        warm_shaded_skin = np.clip(target_skin * np.array([0.89, 0.82, 0.77], dtype=np.float32), 0.0, 1.0)
+        is_white_armor = (rmn > 0.76) & (rsat < 0.14)
+        is_muddy_skin_smudge = (
+            skin_island & (~is_orange_gi) & (~is_navy_cloth) & (~is_white_armor) &
+            (gray > 0.13) & (gray < 0.66) & (sat < 0.54) &
+            ((~is_warm_skin) | (rr < clean_skin_median[0] * 0.78))
+        )
+        arr = np.where(is_muddy_skin_smudge[:, :, None], arr_raw * 0.14 + warm_shaded_skin[None, None, :] * 0.86, arr)
+        is_lit_skin = is_warm_skin & (~is_white_armor) & (rr >= clean_skin_median[0] * 0.78)
+        warmed_lit = np.clip((arr_raw * 0.65 + arr_smooth * 0.35) * np.array([1.03, 0.94, 0.86], dtype=np.float32), 0.0, 1.0)
+        arr = np.where(is_lit_skin[:, :, None], warmed_lit, arr)
+    else:
+        # Piccolo / Frieza: keep original silky-clean skin/carapace
+        arr = np.where(is_warm_skin[:, :, None], arr_raw * 0.65 + arr_smooth * 0.35, arr)
 
     # Crisp anime ink crease & organic woven canvas/gi cloth micro-texture ONLY on costume fabric (ZERO periodic moire, 0.0 on skin!)
     gx = np.abs(np.roll(gray, -1, axis=1) - np.roll(gray, 1, axis=1))

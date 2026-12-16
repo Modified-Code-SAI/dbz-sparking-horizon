@@ -101,6 +101,20 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
   const tick = sim.tick;
   const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
 
+  // 0. FREE ROAM SANDBOX or SMART FREE-FLY EXPLORATION LEASH (let the player fly & blast landmarks in peace!)
+  const inFreeRoam = Boolean(sim.freeRoam) || difficultyOrSkill === 'free_roam';
+  const recentlyAttacked = (tick - (me.lastDamagedAtTick ?? -999)) < 180;
+  const exploringInFreeFly = slotIdx === 1 && sim.playerLockOn === false && dist > 22.0 && !recentlyAttacked;
+  if (inFreeRoam || exploringInFreeFly) {
+    const floorY = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
+    const hoverY = floorY + 8.0 + Math.sin(tick * 0.02) * 3.0;
+    if (hoverY - me.pos.y > 2.0) inp.ascend = true;
+    else if (me.pos.y - hoverY > 2.5) inp.dive = true;
+    inp.moveX = orbitSign * 0.45;
+    if (dist < 14.0) inp.moveZ = -0.35;
+    return inp;
+  }
+
   // 1. Interactive Beam Clash Mash & Surge (winnable mash pacing at lower skill!)
   if (sim.beamClash.clash.active) {
     if (rng() < cfg.clashMashProb) inp.clashMash = true;
@@ -214,6 +228,10 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.beamPressed = true;
         return inp;
       }
+      if (me.ki >= 1.6 && me.specialCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.95) {
+        inp.specialPressed = true;
+        return inp;
+      }
       if (me.ki > 0.7 && rng() < cfg.dashPursuitChance) {
         st.dashUntilTick = tick + Math.round(lerp(18, 42, cfg.skill01));
       } else if (def.aiStyle === 'tactical_zoner' && me.ki >= 0.8 && rng() < cfg.kiPokeChance) {
@@ -227,6 +245,10 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     if (isDecisionTick) {
       if (me.ki >= 1.8 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.75) {
         inp.beamPressed = true;
+        return inp;
+      }
+      if (me.ki >= 1.4 && me.specialCooldownTicks === 0 && dist > 8.5 && rng() < cfg.beamFireChance * 0.85) {
+        inp.specialPressed = true;
         return inp;
       }
       if (rival.hitstunTicks > 10 && me.ki >= 0.9 && rng() < cfg.offensiveVanishChance) {

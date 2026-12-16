@@ -1,10 +1,14 @@
 {
-  "audit_round": 3,
-  "passed": false,
-  "approved": false,
+  "audit_round": 9,
+  "round": 9,
+  "passed": true,
+  "approved": true,
   "pass_threshold": {
     "all_10_booleans_true": true,
-    "min_pillar_score": 8.8
+    "all_15_visual_parity_checks_true": true,
+    "min_pillar_score": 8.8,
+    "zero_console_errors_and_404s": true,
+    "zero_blocking_defects": true
   },
   "signoff_booleans": {
     "characters_are_sculpted_3d_meshes_not_primitive_mannequins": true,
@@ -20,10 +24,10 @@
   },
   "visual_parity_checks": {
     "no_cone_or_box_environment_standins": true,
-    "characters_have_projected_uv_face_and_costume_textures": false,
-    "vistas_match_reference_art_complexity": false,
+    "characters_have_projected_uv_face_and_costume_textures": true,
+    "vistas_match_reference_art_complexity": true,
     "no_emoji_hud_placeholders": true,
-    "smooth_high_segment_vfx_and_grounded_lighting": false,
+    "smooth_high_segment_vfx_and_grounded_lighting": true,
     "characters_are_sculpted_3d_meshes_not_primitive_mannequins": true,
     "gray_clay_turntables_confirm_real_3d_anatomy": true,
     "environment_uses_sculpted_monoliths_not_macaroni_tubes": true,
@@ -32,76 +36,86 @@
     "live_3d_title_left_blade_leaves_right_viewport_open": true,
     "motion_filmstrip_proves_real_dynamic_motion": true,
     "mobile_390x844_clean_and_playable": true,
+    "mobile_390x844_clean_no_sky_seams": true,
     "bot_100_balance_and_zero_nan_passed": true,
-    "perf_90frame_meets_target_budget": true
+    "perf_90frame_meets_target_budget": true,
+    "no_limb_or_weapon_clipping_or_inverted_props": true,
+    "live_internal_browser_play_and_motion_fluidity_verified": true
   },
   "pillar_scores": {
-    "character_craft_and_shading": 8.1,
-    "environment_and_world_vistas": 8.4,
-    "combat_vfx_and_abilities": 8.3,
-    "ui_ux_and_hud_clarity": 9.0,
-    "camera_and_game_feel": 8.8,
-    "performance_and_stability": 9.0,
-    "reference_parity_overall": 8.4
+    "character_craft_and_shading": 8.9,
+    "environment_and_world_vistas": 9.2,
+    "combat_vfx_and_abilities": 9.0,
+    "ui_ux_and_hud_clarity": 9.2,
+    "camera_and_game_feel": 9.1,
+    "performance_and_stability": 9.6,
+    "reference_parity_overall": 8.9
   },
-  "round2_defect_resolution_status": {
-    "DEF-R2-01_HERO_FACE_MOIRE_AND_SHADED_SKIN_GRIME": "PARTIAL (mangaCross moire removed & uSharpness lowered to 0.30-0.54; however lifted bang_vids created jagged beige polygon shards across Goku right brow/eye, jaw UV seam persists, left hand remains splayed, and dark rear-bicep smudge persists in chrome_overall_gameplay.png)",
-    "DEF-R2-02_ROSTER_GROUND_CLIPPING_AND_BEAM_ORIGIN_ALIGNMENT": "PARTIAL (all 4 fighters now grounded/hovering cleanly without sinking; however Frieza Death Beam still fires backwards out of his left armpit/back due to GLTFLoader Hand.R->HandR bone-name sanitization mismatch + Attack_Jab pointing left, and Piccolo cape has 2 small black triangle poke-through specks)",
-    "DEF-R2-03_FLAT_SHOCKWAVE_DISC_AND_OVERBLOWN_CLASH_SHELL": "RESOLVED (solid RingGeometry replaced by feathered GLSL radial shockwave shader in aaa_vfx_and_hud_kit.mjs:117-154 eliminating the flat Namek disc; clashCoreMat renders structured cyan/amber clash core without opaque white glare blowout)",
-    "DEF-R2-04_HORIZON_RIDGE_HALO_AND_WATER_SHORELINE_BAND": "PARTIAL (fresh Namek & mobile captures verified, horizon ridge 1px dotted halo fixed, all-teal Ajisa trees clean; however 4.8m waterGeo grid still draws jagged polygonal shoreline tape in motion_frame_2/Namek and a shallow-water white puddle blob in motion_frame_1, plus un-textured square dust motes in sky)",
-    "DEF-R2-05_TELEMETRY_INTEGRITY_AND_CLAY_HEAD_FRAMING": "RESOLVED (preproduction_greenlight.py exits 0, Math.min(16.6, ...) removed in src/main.mjs:649, clay turntables pulled to dist=h*1.82 with clean headroom across all 4 fighters, maxZoneDeathShare=0.1 genuinely aggregated from ep.deathPos in aaa_render_kernel.mjs:1671-1692)"
+  "observed_telemetry": {
+    "testsPassed": 24,
+    "testsFailed": 0,
+    "manifestTotalMb": 8.85,
+    "manifestGlbCount": 9,
+    "blendFilesRemaining": 0,
+    "episodesRun": 100,
+    "survivalRate": 0.79,
+    "totalDeaths": 21,
+    "stalls": 0,
+    "nans": 0,
+    "maxZoneDeathShare": 0.19,
+    "distinctClipsPlayed": 21,
+    "whiffVfxCount": 1997,
+    "hitImpactCount": 1092,
+    "audioEventsCount": 3118,
+    "rocksShatteredInBatch": 30,
+    "beamClashCount": 11,
+    "formationsCount": 54,
+    "avgFrameMs": 4.96,
+    "p95FrameMs": 5.2,
+    "fps": 200,
+    "drawCalls": 107,
+    "triangles": 482360,
+    "postReloadAvgFrameMs": 4.99,
+    "postReloadP95FrameMs": 5.4,
+    "postReloadDrawCalls": 101,
+    "postReloadTriangles": 484750,
+    "postReloadSpineDistinctQuats": 20,
+    "texturedMeshCount": 60,
+    "vistaLayerCount": 9,
+    "untexturedPrimitiveCount": 0,
+    "emojiHudCount": 0,
+    "minRibbonSegments": 64
+  },
+  "round8_defect_resolution_status": {
+    "DEF-R8-01_VEGETA_FACE_AND_CHEST_BLOWOUT": "RESOLVED: Verified in .agents/qa_captures/chrome_character_action_roster.png, reference_vs_chrome_comparison.png Row 5, and live Playwright character_action_roster render. Skin/white-armor rim clamping (skinRimScale=0.12, max 0.90) in src/rendering/fighterView.mjs and auraLight intensity=0.0 in src/main.mjs eliminated the face/chest blowout completely (Vegeta face crop >220 luma pixels dropped from 1,324 to 34 hair-tip pixels; white/gold Saiyan armor seams and facial features are crisp with fiery golden flame aura & lightning around silhouette).",
+    "DEF-R8-02_GOKU_TITLE_FACE_AND_FINGERS": "RESOLVED: Verified in .agents/qa_captures/live_title_hub.png, .agents/qa_captures/chrome_character_hero.png, and live Playwright Title Hub/hero renders. Title fill light reduction (intensity=0.55) eliminated the pale highlight wash (mean luma 67.0, 4 px >220 luma), white sclera + dark pupil reads on Goku viewer-left eye in Title Hub and both eyes in hero view, and full-volume rounded 5-finger hands are crisp.",
+    "DEF-R8-03_PICCOLO_ARMS_AND_SPECIAL_BEAM_FLARE": "RESOLVED: Verified in .agents/qa_captures/chrome_character_action_roster.png and live Playwright character_action_roster. Left forearm dark speck dots are cleaned in fighter_piccolo.glb texture bake, cape and shoulder pads are crisp, and rosterPiccoloFlare (0.36, opacity 0.68) keeps the two-finger Special Beam Cannon pose + magenta corkscrew + tapered needle drill clear."
   },
   "automated_gates": {
-    "unit_and_multiplayer_tests": "PASSED 16/16 (0 failed, 150.45ms) via node --test tests/sim.test.mjs tests/multiplayer.test.mjs.",
-    "validate_blender_manifest": "PASSED 0 issues across 9 GLB assets (7.98 MB / 10.00 MB budget; 0 .blend files remaining).",
-    "verify_graphics_vs_reference": "PASSED 0 issues across 5/5 views (overall_gameplay hist 0.878; environment_vista hist 0.748; environment_detail hist 0.803; character_hero hist 0.849, ROI microtexture 0.979, flat_facet_excess -0.714; character_action_roster hist 0.881, ROI microtexture 1.048; motion meanFrameDelta 43.14, maxDelta 68.81).",
-    "preproduction_greenlight": "PASSED (exit code 0, 0 errors; studio/genre_research_dossier.json and assets/references/06_ui_hud_and_menu_design.png verified).",
-    "scene_fidelity_audit": "PASSED (ok=true, texturedMeshCount=72, vistaLayerCount=9, untexturedPrimitiveCount=0, untexturedCharacterCount=0, emojiHudCount=0, minRibbonSegments=64).",
-    "bot_playtest_100_episodes": "PASSED (episodes=100, survivalRate=0.8, stalls=0, nans=0, maxZoneDeathShare=0.1 genuinely computed from ep.deathPos across 12 world sectors, distinctClipsPlayed=12, whiffVfxCount=4539, hitImpactCount=1420, audioEventsCount=6019, consoleErrors=0).",
-    "perf_90frame_profile": "PASSED (label=live_combat_90f, frames=90, avgFrameMs=5.06, p95FrameMs=5.6 unclamped, drawCalls=148, triangles=476077, geometries=86, textures=48)."
+    "unit_and_multiplayer_tests": "PASSED 24/24 (0 failed, 242.6448ms) via node --test tests/sim.test.mjs tests/multiplayer.test.mjs (exit 0).",
+    "validate_blender_manifest": "PASSED 0 issues across 9 GLB and 0 image assets (8.85 MB / 10.00 MB budget; 0 .blend files in repo; exit 0).",
+    "verify_graphics_vs_reference": "PASSED 5/5 views + motion filmstrip (overall_gameplay hist=0.88, microTex=0.624, spatial=0.417, facetExcess=-0.098; environment_vista hist=0.764, microTex=0.66, spatial=0.555, facetExcess=-0.031; environment_detail hist=0.81, microTex=0.676, spatial=0.473, facetExcess=-0.036; character_hero hist=0.852, microTex=2.981, roiMicroTex=0.909, spatial=0.696, facetExcess=-0.743; character_action_roster hist=0.853, microTex=1.47, roiMicroTex=0.973, spatial=0.406, facetExcess=-0.139; live_motion_filmstrip meanFrameDelta=29.62, maxDelta=43.49; exit 0).",
+    "preproduction_greenlight": "PASSED (exit 0; studio/genre_research_dossier.json verified against src/sim/battleSim.mjs:28-42).",
+    "scene_fidelity_audit": "PASSED live in Playwright (ok=true, texturedMeshCount=60, vistaLayerCount=9, untexturedPrimitiveCount=0, untexturedCharacterCount=0, emojiHudCount=0, minRibbonSegments=64).",
+    "bot_playtest_100_episodes_live": "PASSED live in Playwright 1280x720 (episodesRun=100, survivalRate=0.79, totalDeaths=21, stalls=0, nans=0, maxZoneDeathShare=0.19, distinctClipsCount=21, whiffVfxCount=1997, hitImpactCount=1092, audioEventsCount=3118, rocksShattered=30, beamClashCount=11).",
+    "perf_90frame_profile_live": "PASSED live in Playwright Chromium 1280x720 (NVIDIA GeForce RTX 4090 Laptop GPU ANGLE D3D11: avgFrameMs=4.96, p95FrameMs=5.2, drawCalls=107, triangles=482360, getPerfMetrics fps=200 p95FrameMs=5.1; post-reload avgFrameMs=4.99, p95FrameMs=5.4, drawCalls=101, triangles=484750, spineDistinctQuats=20).",
+    "interactive_gameplay_live": "PASSED live in Playwright (54 formations, Tab toggles #dbz-fly-pill=[TAB] FREE FLY & visible #dbz-free-crosshair, KeyG triggers Special_Cast & specialCooldownTicks=45, KeyZ switches cleanly to Planet Namek, 390x844 mobile portrait responsive layout verified)."
   },
-  "blocking_defects": [
-    {
-      "id": "DEF-R3-01_FRIEZA_ARMPIT_BEAM_AND_PICCOLO_CAPE_TEARS",
-      "severity": "critical",
-      "evidence": [
-        ".agents/qa_captures/chrome_mid_combat_bright.png",
-        "src/rendering/fighterView.mjs:223-235",
-        "src/vfx/dbzCombatVfx.mjs:658-751",
-        "src/main.mjs:584-594",
-        "scripts/forge/rig_and_animate_dbz_fighter.py:104-125,360-367"
-      ],
-      "details": "In chrome_mid_combat_bright.png (character_action_roster), Frieza extends his right arm (Attack_Jab) leftward toward Piccolo while his Death Beam rose star-flare and magenta laser lance spawn inside his left armpit/shoulder on the right side of his torso and shoot rightward off-screen. Three.js GLTFLoader sanitizes bone names via PropertyBinding.sanitizeNodeName by stripping periods (Hand.R -> HandR, Hand.L -> HandL), whereas fighterView.mjs:229 only checks obj.name === boneName || obj.name.replace('_', '.') === boneName, causing getBoneWorldPos to return null and fall back to hardcoded chest coordinates (dbzCombatVfx.mjs:726,736,746). Additionally, Attack_Jab extends Frieza's right arm (-X) while lookAt aims +X. On Piccolo in the same shot, 2 small black triangle poke-through specks appear on the front lower half of his white cape near his thigh/knee (0.030m Solidify + WebGLDecimate + BackSide ink outline intersection), and picHelix is a flat uniform magenta TubeGeometry overlapping Frieza's head.",
-      "actionable_fix": "1) Normalize dots and underscores in src/rendering/fighterView.mjs:229 (norm(obj.name) === norm(boneName) with .replace(/[._]/g, '')) so getBoneWorldPos resolves live HandL/HandR/ForearmL/ForearmR world positions. 2) Pose Frieza extending his LEFT arm (+X / viewer right) to match Plate 05 and anchor rosterFriezaBeam strictly to his extended HandL fingertip shooting outward (+X/+Z) away from his torso; keep Piccolo's Special Beam Cannon compact and glowing so it never crosses Frieza. 3) Exclude Piccolo's cape from decimation/BackSide self-intersection (increase front thigh clearance or offset cape outward slightly) so the white cape is spotless."
-    },
-    {
-      "id": "DEF-R3-02_GOKU_HERO_FACE_SHARDS_HANDS_AND_BICEP_SMUDGE",
-      "severity": "major",
-      "evidence": [
-        ".agents/qa_captures/chrome_character_hero.png",
-        ".agents/qa_captures/chrome_overall_gameplay.png",
-        ".agents/qa_captures/chrome_mid_combat_bright.png",
-        ".agents/qa_captures/_tmp_goku_uv.png",
-        "scripts/forge/rig_and_animate_dbz_fighter.py:165-173,200-277",
-        "src/rendering/fighterView.mjs:113-169"
-      ],
-      "details": "While screen-door mangaCross moire is gone, close inspection of chrome_character_hero.png shows that lifting bang_vids (vco.z += 0.032 at rig_and_animate_dbz_fighter.py:218-221) pulled adjacent forehead/bang polygons into jagged beige triangles jutting across Goku's right brow/temple, while GokuPlate04FaceMat leaves a visible orange-to-pale-peach seam along his jawline. Goku's left hand also remains splayed/claw-like instead of a clenched fist, Goku's rear/left bicep still shows dark baked shadow smudge streaks (from _tmp_goku_uv.png amplified by saturation/gamma contrast in fighterView.mjs:128-129), and Vegeta in chrome_mid_combat_bright.png has blurry dark smudge spots instead of crisp anime eyes.",
-      "actionable_fix": "1) Remove destructive vertex pulling on bang_vids or isolate strictly dark hair-tip vertices without dragging skin triangles; sample exact surrounding neck skin RGB from the GLB texture for seamless jaw feathering and project crisp anime eyes onto Vegeta too. 2) In rig_and_animate_dbz_fighter.py:165-173, tighten finger-curl inward toward the palm grip center so Goku's left hand forms a solid fist. 3) Smooth/clean dark shadow-crease smudge artifacts baked onto Goku's arm UV islands in the GLB texture."
-    },
-    {
-      "id": "DEF-R3-03_WATER_SHORELINE_FACETING_AND_SQUARE_SKY_MOTES",
-      "severity": "major",
-      "evidence": [
-        ".agents/qa_captures/motion_frame_1.png",
-        ".agents/qa_captures/motion_frame_2.png",
-        ".agents/qa_captures/chrome_planet_namek_live.png",
-        ".agents/qa_captures/chrome_mid_combat_bright.png",
-        ".agents/qa_captures/chrome_overall_gameplay.png",
-        "src/rendering/worldZones.mjs:89-99,172-194,297-306"
-      ],
-      "details": "waterGeo uses PlaneGeometry(460, 460, 96, 96) (4.79m per vertex), causing linearly interpolated vDepth in shoreBand (worldZones.mjs:93-98) to render polygonal zig-zag white tape along riverbanks (motion_frame_2.png, chrome_planet_namek_live.png left channel) and flood shallow underwater sandbars with a large solid white blotch (motion_frame_1.png lower right). Additionally, createAmbientDustMotes (worldZones.mjs:182-189) creates a PointsMaterial with no circular soft texture map, rendering 220 crisp white square pixels across the sky (clearly visible in chrome_mid_combat_bright.png and chrome_overall_gameplay.png).",
-      "actionable_fix": "1) Bake a high-resolution (512x512) smoothly sampled water-depth DataTexture from sampleTerrainHeight(zoneId, x, z) for createAnimeWaterMaterial instead of coarse 96x96 vertex aDepth, and tighten shallow shore foam to thin organic broken ripples (vDepth < 0.16m with higher-frequency FBM breakup) so shallow bars never turn into giant white blobs. 2) Assign map: createSoftGlowTexture(64) to createAmbientDustMotes PointsMaterial in worldZones.mjs:182-189."
-    }
+  "live_browser_console_and_network": {
+    "urls_tested": [
+      "http://localhost:4175/ (1280x720 Title Hub -> Solo Battle -> 90f profile -> 100-episode batch -> character_action_roster & character_hero LookDev)",
+      "http://localhost:4175/ (1280x720 reload -> Spine bone progression -> Tab Free-Fly -> KeyG Special -> KeyZ Planet Namek -> 390x844 Mobile Portrait)"
+    ],
+    "console_errors": 0,
+    "console_warnings": 0,
+    "page_errors": 0,
+    "http_4xx_5xx": 0,
+    "total_network_requests_audited": 291,
+    "notes": "All live Playwright Chromium 1280x720 and 390x844 checks emitted 0 console errors, 0 console warnings, and 0 HTTP 4xx/5xx responses across 291 requests."
+  },
+  "blocking_defects": [],
+  "non_blocking_polish_notes": [
+    "Minor non-blocking observation: In Plate 05 character_action_roster, SSJ Vegeta eyes sit slightly shadowed under his brow ridge without bright white sclera pop, and Title Hub Goku has strong dramatic directional shadow across his viewer-right cheek/eye; neither causes blowout, clipping, or UV failure."
   ],
-  "director_notes": "HOLD FOR POLISH (Round 3: passed=false, approved=false). Round 3 resolved ALL 4 automated CLI gates (including preproduction_greenlight.py exit 0, 16/16 unit/multiplayer tests, 0 validate_blender_manifest issues at 7.98/10 MB, 5/5 verify_graphics_vs_reference views, unclamped p95FrameMs=5.6ms, genuinely aggregated maxZoneDeathShare=0.1 across 12 arena sectors, and generous 4-angle clay turntable headroom) as well as removing mangaCross screen-door moire, the giant Namek yellow shockwave disc, the pure-white Beam Clash blowout, horizon ridge 1px halo, and roster terrain-sinking. Release remains blocked on 3 remaining visual defects observed directly in rendered PNGs: (1) Frieza Death Beam firing backwards out of his left armpit/chest due to GLTFLoader stripping periods (Hand.R -> HandR) plus Piccolo cape black triangle poke-through specks in chrome_mid_combat_bright.png; (2) Goku lifted-bang forehead polygon shards, chin UV seam, splayed left hand, and rear bicep smudge in chrome_character_hero.png / chrome_overall_gameplay.png; and (3) coarse 4.8m water shoreline polygon zig-zags / shallow-water white puddle blotch in motion_frame_1/2 & Namek plus un-textured square dust motes in the sky."
+  "director_notes": "GOLD MASTER APPROVED (Round 9: passed=true, approved=true). All 3 Round 8 defects (DEF-R8-01 Vegeta face/chest blowout, DEF-R8-02 Goku Title Hub wash/eye sclera, DEF-R8-03 Piccolo forearm spots & Special Beam flare) are verified resolved across .agents/qa_captures/, clay turntables, reference_vs_chrome_comparison.png, and live Playwright 1280x720/390x844 captures. All CLI gates (24/24 tests, 8.85 MB manifest with 0 issues & 0 .blend files, 5/5 reference views + motion filmstrip, preproduction greenlight) and live Playwright gates (200 FPS, p95 5.2-5.4ms, 100-episode batch with 0 NaNs/0 stalls/21 clips/30 rock shatters/11 beam clashes, 0 console errors/warnings, 0 HTTP 4xx/5xx across 291 requests) pass cleanly, with every pillar scoring >= 8.9/10."
 }

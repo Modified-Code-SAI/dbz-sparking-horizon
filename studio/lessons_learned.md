@@ -1,3 +1,8 @@
 # Validated Studio Lessons (Candidates for `/learn`)
 
 - Enforce ascending-Y outward CCW winding on procedural glTF lofted limbs, isolate painted faces with soft-feathered inner oval masks, use 6 back-to-back FrontSide crossed planes (never DoubleSide) for cutout vista cards, and set renderer.info.autoReset=false with reset() before EffectComposer.render() for accurate draw-call telemetry.
+- Single-material watertight UV face baking (rasterizing crisp front-view T-masked anime eyes/brows/nose/mouth directly onto the 2048x2048 base albedo without partial Laplacian face indentation or a 2nd face material) eliminates concave BackSide inverted-hull outline seams on cheeks completely.
+- Clench open Hunyuan3D A-pose hands into compact martial-arts fists BEFORE arm-folding while hands are isolated in open space at outer arm tips, and normalize neutral chalk-white baked specular patches inside dilated skin islands while clamping non-awakened skin Fresnel rim.
+- Defer WebSocket net.connect() until the user initiates Online VS so static/local playtest servers emit 0 boot console errors and 0 WS 404 handshakes, and always recapture all QA views synchronously after final source/GLB edits.
+- Dual-Quaternion rest-pose baking (use_deform_preserve_volume=True) on unwarped 1:1:1 A-pose meshes with geodesic-Dijkstra skin weights preserves cylindrical arms and full-size hands at Z/X=0.70-0.97; compute tail cutoffs relative to true torso body_cy.
+- Offset fighter aura PointLights behind torso (never at y+1.25 inside a 1.66m skull), clamp awakened skin/white-armor <=0.90 below HDR bloom threshold, and set uHairMinY above browline (0.838-0.848).

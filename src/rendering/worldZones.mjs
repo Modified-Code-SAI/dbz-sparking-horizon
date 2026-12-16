@@ -63,10 +63,13 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
       uSunDir: { value: new THREE.Vector3(0.55, 0.72, -0.42).normalize() },
     },
     vertexShader: /* glsl */ `
+      uniform float uTime;
       varying vec3 vWorldPos;
       varying vec3 vNormalW;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
+        float t = uTime * 1.9;
+        wp.y += sin(wp.x * 0.09 + t) * 0.14 + cos(wp.z * 0.11 - t * 0.85) * 0.10;
         vWorldPos = wp.xyz;
         vNormalW = normalize(mat3(modelMatrix) * normal);
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -119,28 +122,28 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
         waterCol *= (1.0 - trough * 0.26);
         waterCol += vec3(0.08, 0.25, 0.28) * caustic * 0.62;
 
-        // Delicate narrow organic anime shoreline foam lace (< 0.18m depth, fine 2-octave FBM breakup — ZERO thick tape or white blobs!)
-        float fn1 = vnoise(vWorldPos.xz * 0.95 + vec2(uTime * 0.24, -uTime * 0.18));
-        float fn2 = vnoise(vWorldPos.xz * 2.15 - vec2(uTime * 0.30, uTime * 0.22));
-        float lace = fn1 * 0.58 + fn2 * 0.42;
+        // Delicate narrow organic anime shoreline foam lace (< 0.18m depth, fast FBM breakup — ZERO thick tape or white blobs!)
+        float fn2 = vnoise(vWorldPos.xz * 1.95 - vec2(uTime * 0.30, uTime * 0.22));
+        float lace = n2 * 0.52 + fn2 * 0.48;
         float shoreBand = smoothstep(0.0, 0.03, depth) * (1.0 - smoothstep(0.03, 0.20, depth));
         float shoreWave = sin(depth * 24.0 - uTime * 3.2 + lace * 5.2) * 0.5 + 0.5;
         float foamLine = smoothstep(0.50, 0.76, shoreBand * (0.45 + lace * 0.82) + shoreWave * shoreBand * 0.26);
-        // Subtle open-water anime surface shimmer
-        float fineRipple = smoothstep(0.82, 0.93, vnoise(vWorldPos.xz * 0.85 + vec2(uTime * 0.15, uTime * 0.32)) * (0.45 + 0.55 * fn2));
-        float totalFoam = clamp(foamLine * 0.72 + fineRipple * 0.14, 0.0, 0.78);
+        // Subtle open-water anime surface shimmer (reuses n1 & fn2 for maximum GPU fill speed!)
+        float fineRipple = smoothstep(0.84, 0.95, (n1 * 0.55 + fn2 * 0.45) * (0.5 + 0.5 * fn2));
+        float totalFoam = clamp(foamLine * 0.70 + fineRipple * 0.08, 0.0, 0.74);
 
-        // Crisp anime sun specular sparkles
+        // Crisp broken anime sun specular sparkles (NEVER a giant clustered white sun-glint patch!)
         vec3 V = normalize(cameraPosition - vWorldPos);
-        vec3 N = normalize(vNormalW + vec3((n1 - 0.5) * 0.22, 0.0, (n2 - 0.5) * 0.22));
+        vec3 N = normalize(vNormalW + vec3((n1 - 0.5) * 0.26, 0.0, (n2 - 0.5) * 0.26));
         vec3 H = normalize(uSunDir + V);
-        float spec = pow(max(dot(N, H), 0.0), 72.0);
-        float glint = smoothstep(0.42, 0.68, spec);
-        float fres = pow(1.0 - max(dot(N, V), 0.0), 3.4);
+        float spec = pow(max(dot(N, H), 0.0), 175.0);
+        float sparkleMask = smoothstep(0.70, 0.92, fn2);
+        float glint = smoothstep(0.42, 0.78, spec) * sparkleMask;
+        float fres = pow(1.0 - max(dot(N, V), 0.0), 3.8);
 
         vec3 col = mix(waterCol, uFoamColor, totalFoam);
-        col += vec3(0.18, 0.42, 0.48) * fres * 0.32;
-        col += vec3(0.95, 0.94, 0.86) * glint * 0.62;
+        col += vec3(0.16, 0.38, 0.44) * fres * 0.25;
+        col += vec3(0.95, 0.94, 0.86) * glint * 0.28;
 
         float shoreFade = smoothstep(-0.02, 0.08, depth);
         float alpha = clamp(mix(0.76, 0.95, depthT) + totalFoam * 0.14, 0.0, 0.96) * shoreFade;
@@ -217,9 +220,9 @@ function createAmbientDustMotes(isNamek) {
   const mat = new THREE.PointsMaterial({
     color: isNamek ? 0xbef264 : 0xfde68a,
     map: softDustTex,
-    size: 0.34,
+    size: 0.18,
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.26,
     alphaTest: 0.02,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -228,6 +231,45 @@ function createAmbientDustMotes(isNamek) {
   pts.userData.isVFX = true;
   pts.frustumCulled = false;
   return pts;
+}
+
+function createScorchedCraterTexture(size = 256) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+  ctx.clearRect(0, 0, size, size);
+
+  // Dark scorched center bowl + warm terracotta rim
+  const grad = ctx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.48);
+  grad.addColorStop(0.0, 'rgba(18, 12, 10, 0.92)');
+  grad.addColorStop(0.36, 'rgba(34, 22, 16, 0.78)');
+  grad.addColorStop(0.68, 'rgba(62, 38, 24, 0.44)');
+  grad.addColorStop(0.88, 'rgba(92, 58, 34, 0.16)');
+  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, size * 0.48, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sharp anime radial blast fracture cracks!
+  ctx.strokeStyle = 'rgba(10, 8, 8, 0.85)';
+  ctx.lineWidth = 2.6;
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2 + (i % 3) * 0.08;
+    const len = size * (0.28 + (i % 4) * 0.048);
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * size * 0.06, cy + Math.sin(ang) * size * 0.06);
+    const midAng = ang + ((i % 2 === 0 ? 1 : -1) * 0.11);
+    ctx.lineTo(cx + Math.cos(midAng) * len * 0.56, cy + Math.sin(midAng) * len * 0.56);
+    ctx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export class DBZWorldZones {
@@ -253,8 +295,12 @@ export class DBZWorldZones {
 
     this.propTemplates = {};
     this.formationMeshes = new Map();
+    this.damageShakes = new Map();
     this.clutterMeshes = [];
     this.debrisPool = [];
+    this.craterTex = createScorchedCraterTexture(256);
+    this.craterPool = [];
+    this.craterCursor = 0;
     this._elapsed = 0;
   }
 
@@ -302,8 +348,11 @@ export class DBZWorldZones {
       this.cutoutCards = null;
     }
     this.formationMeshes.clear();
+    this.damageShakes.clear();
     this.clutterMeshes = [];
     this.debrisPool = [];
+    this.craterPool = [];
+    this.craterCursor = 0;
 
     const isNamek = zoneId === 'namek';
     const waterY = getWaterLevel(zoneId);
@@ -325,9 +374,9 @@ export class DBZWorldZones {
       peakColor: isNamek ? '#7ee4b6' : '#e6b684',
     });
     terrain.name = `Terrain_${zoneId}`;
-    if (terrain.material?.map) terrain.material.map.repeat.set(36, 36);
-    if (terrain.material?.normalMap) terrain.material.normalMap.repeat.set(36, 36);
-    if (terrain.material?.normalScale) terrain.material.normalScale.set(3.0, 3.0);
+    if (terrain.material?.map) terrain.material.map.repeat.set(38, 38);
+    if (terrain.material?.normalMap) terrain.material.normalMap.repeat.set(38, 38);
+    if (terrain.material?.normalScale) terrain.material.normalScale.set(3.45, 3.45);
     this.zoneGroup.add(terGroup);
 
     // 2. Stylized Anime GLSL Canyon River / Planet Namek Sea (512x512 bilinear smooth depth map — ZERO polygonal shorelines!)
@@ -405,71 +454,94 @@ export class DBZWorldZones {
     this.dustMotes = createAmbientDustMotes(isNamek);
     this.zoneGroup.add(this.dustMotes);
 
-    // 4b. Hero Canyon Stone Arch landmark spanning the river valley (signature Plate 02 & Plate 03 sightline!)
-    const archTmpl = isNamek ? this.propTemplates.namek_crag_spire : this.propTemplates.rock_arch;
-    if (archTmpl) {
-      const heroArch = archTmpl.clone(true);
-      if (isNamek) {
-        heroArch.traverse((o) => {
-          if (o.isMesh && o.material) {
-            o.material = o.material.clone();
-            o.material.color.set('#4ebda8');
-          }
-        });
-      }
-      heroArch.name = `${zoneId}_hero_landmark_arch`;
-      const ay = sampleTerrainHeight(zoneId, 0, -24);
-      heroArch.position.set(0, Math.max(ay, waterY - 1.0) - 0.6, -24);
-      heroArch.rotation.y = 0.24;
-      heroArch.scale.setScalar(1.25);
-      this.zoneGroup.add(heroArch);
-    }
+    // 5. Place ALL 54 100% Shootable & Destructible Landmarks (Hero Arch/Spire + 18 Major Ring + 35 Foreground Outcrops/Trees!)
+    // Zero static indestructible rocks remain — every 3D rock, arch, spire & Ajisa tree chips & shatters when shot!
+    const namekRockMatCache = new Map();
+    const getNamekTintedMat = (srcMat) => {
+      if (!srcMat) return srcMat;
+      if (namekRockMatCache.has(srcMat.uuid)) return namekRockMatCache.get(srcMat.uuid);
+      const cloned = srcMat.clone();
+      if (cloned.color) cloned.color.set('#4ebda8');
+      namekRockMatCache.set(srcMat.uuid, cloned);
+      return cloned;
+    };
 
-    // 4c. Real 3D Sculpted Monolithic Sandstone Outcrops & Namekian Ajisa Groves (ZERO flat cardboard cards!)
-    const outcropTmpl = isNamek
-      ? this.propTemplates.namek_ajisa_tree
-      : (this.propTemplates.wasteland_outcrop || this.propTemplates.shatter_chunk);
-    if (outcropTmpl) {
-      for (let i = 0; i < 64; i++) {
-        const ang = (i / 64) * Math.PI * 2 + (i % 7) * 0.19;
-        const rad = 16 + (i % 8) * 14.5;
-        const bx = Math.cos(ang) * rad;
-        const bz = Math.sin(ang) * rad;
-        const by = sampleTerrainHeight(zoneId, bx, bz);
-        if (by < waterY + 0.35) continue;
-        // Keep central hero arch corridor open
-        if (Math.hypot(bx, bz + 24) < 11.0) continue;
-        const b = outcropTmpl.clone(true);
-        b.position.set(bx, by - 0.55, bz);
-        b.rotation.set(0, ang + i * 1.13, 0);
-        const sc = isNamek ? (0.72 + (i % 4) * 0.22) : (0.68 + (i % 5) * 0.34);
-        b.scale.set(sc * (0.9 + (i % 3) * 0.14), sc * (0.85 + (i % 4) * 0.12), sc);
-        this.zoneGroup.add(b);
-        this.clutterMeshes.push(b);
-      }
-    }
-
-    // 5. Place All 18 Destructible Sculpted `.glb` Rock Pillars, Arches, Namek Spires & Ajisa Trees!
     for (const form of destructionSys.formations) {
-      const tmpl = this.propTemplates[form.kind] || this.propTemplates.mesa_pillar;
+      let tmpl;
+      if (form.kind === 'sandstone_outcrop') {
+        tmpl = this.propTemplates.wasteland_outcrop || this.propTemplates.shatter_chunk || this.propTemplates.mesa_pillar;
+      } else {
+        tmpl = this.propTemplates[form.kind] || this.propTemplates.mesa_pillar;
+      }
       if (!tmpl) continue;
       const inst = tmpl.clone(true);
       if (isNamek && form.kind !== 'namek_ajisa_tree') {
         inst.traverse((o) => {
           if (o.isMesh && o.material) {
-            o.material = o.material.clone();
-            o.material.color.set('#4ebda8');
+            o.material = Array.isArray(o.material)
+              ? o.material.map(getNamekTintedMat)
+              : getNamekTintedMat(o.material);
           }
         });
       }
       inst.name = form.id;
-      inst.position.set(form.pos.x, form.pos.y - 0.65, form.pos.z);
+      const baseY = form.id.endsWith('hero_landmark')
+        ? Math.max(form.pos.y, waterY - 1.0) - 0.6
+        : form.pos.y - 0.65;
+      inst.position.set(form.pos.x, baseY, form.pos.z);
+      inst.userData.baseX = form.pos.x;
+      inst.userData.baseY = baseY;
+      inst.userData.baseZ = form.pos.z;
       inst.rotation.y = form.yaw;
-      inst.scale.setScalar(form.scale);
+      if (form.kind === 'sandstone_outcrop' && tmpl === this.propTemplates.mesa_pillar) {
+        inst.scale.set(form.scale * 1.15, form.scale * 0.72, form.scale * 1.15);
+      } else if (form.kind === 'sandstone_outcrop') {
+        inst.scale.setScalar(form.scale * 2.15);
+      } else {
+        inst.scale.setScalar(form.scale);
+      }
       inst.visible = form.intact;
       this.zoneGroup.add(inst);
       this.formationMeshes.set(form.id, inst);
     }
+
+    // 6. Pre-allocate 24-slot zero-GC Scorched Anime Impact Crater Decal Pool!
+    const craterGeo = new THREE.PlaneGeometry(1.0, 1.0);
+    craterGeo.rotateX(-Math.PI * 0.5);
+    for (let i = 0; i < 24; i++) {
+      const cMat = new THREE.MeshBasicMaterial({
+        map: this.craterTex,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const cMesh = new THREE.Mesh(craterGeo, cMat);
+      cMesh.visible = false;
+      cMesh.userData.isVFX = true;
+      this.zoneGroup.add(cMesh);
+      this.craterPool.push(cMesh);
+    }
+  }
+
+  spawnImpactCrater(pos, radius = 3.2) {
+    if (!this.craterPool.length) return;
+    const gy = sampleTerrainHeight(this.activeZoneId, pos.x, pos.z);
+    if (gy < this.waterBaseY - 0.15) return; // Don't stamp dry scorched craters over deep water!
+    const mesh = this.craterPool[this.craterCursor];
+    this.craterCursor = (this.craterCursor + 1) % this.craterPool.length;
+    mesh.position.set(pos.x, gy + 0.08, pos.z);
+    const sz = Math.max(2.4, Math.min(14.0, radius * 2.1));
+    mesh.scale.set(sz, 1, sz);
+    mesh.rotation.y = (this.craterCursor * 1.37) % (Math.PI * 2);
+    mesh.visible = true;
+  }
+
+  onFormationDamaged(ev) {
+    if (!ev?.formationId) return;
+    this.damageShakes.set(ev.formationId, 0.18);
   }
 
   clearDebris() {
@@ -477,11 +549,17 @@ export class DBZWorldZones {
       this.zoneGroup.remove(d.mesh);
     }
     this.debrisPool = [];
+    for (const c of this.craterPool) c.visible = false;
+    this.damageShakes.clear();
   }
 
   onFormationShattered(ev) {
     const mesh = this.formationMeshes.get(ev.formationId);
     if (mesh) mesh.visible = false;
+    this.damageShakes.delete(ev.formationId);
+    if (ev.basePos) {
+      this.spawnImpactCrater(ev.basePos, Math.max(3.6, (ev.radius || 3.5) * 1.35));
+    }
     const chunkTmpl = this.propTemplates.shatter_chunk || this.propTemplates.wasteland_outcrop;
     if (!chunkTmpl) return;
 
@@ -559,32 +637,31 @@ export class DBZWorldZones {
     if (destructionSys) {
       for (const form of destructionSys.formations) {
         const m = this.formationMeshes.get(form.id);
-        if (m) m.visible = form.intact && !m.userData.lookdevHidden;
+        if (!m) continue;
+        m.visible = form.intact && !m.userData.lookdevHidden;
+        const sh = this.damageShakes.get(form.id);
+        if (sh && sh > 0) {
+          const next = sh - dt;
+          if (next <= 0) {
+            this.damageShakes.delete(form.id);
+            m.position.set(m.userData.baseX ?? form.pos.x, m.userData.baseY ?? (form.pos.y - 0.65), m.userData.baseZ ?? form.pos.z);
+          } else {
+            this.damageShakes.set(form.id, next);
+            const amp = (next / 0.18) * 0.26;
+            m.position.set(
+              (m.userData.baseX ?? form.pos.x) + Math.sin(this._elapsed * 95) * amp,
+              m.userData.baseY ?? (form.pos.y - 0.65),
+              (m.userData.baseZ ?? form.pos.z) + Math.cos(this._elapsed * 83) * amp
+            );
+          }
+        }
       }
     }
 
-    // Step ReactiveWaterAndFieldSim & update Stylized Anime Water Shader
+    // Step ReactiveWaterAndFieldSim & update Stylized Anime Water Shader (wave displacement now 100% GPU vertex shader!)
     this.waterSim.step(dt);
     if (this.waterMat) {
       this.waterMat.uniforms.uTime.value = this._elapsed;
-    }
-    if (this.waterMesh && this.waterEnabled) {
-      const pos = this.waterMesh.geometry.attributes.position;
-      const N = this.waterSim.N;
-      const segs = 97;
-      const t = this._elapsed * 1.9;
-      for (let i = 0; i < pos.count; i++) {
-        const ix = i % segs;
-        const iz = Math.floor(i / segs);
-        const gx = Math.min(N - 1, Math.floor((ix / segs) * N));
-        const gz = Math.min(N - 1, Math.floor((iz / segs) * N));
-        const h = this.waterSim.hCurr[gz * N + gx];
-        const wx = pos.getX(i);
-        const wz = pos.getZ(i);
-        const wave = Math.sin(wx * 0.09 + t) * 0.16 + Math.cos(wz * 0.11 - t * 0.85) * 0.12;
-        pos.setY(i, wave + h * 1.15);
-      }
-      pos.needsUpdate = true;
     }
 
     // Step tumbling shattered rock debris chunks (with strict near-camera lens cull so boulders NEVER block mobile/desktop HUD!)
