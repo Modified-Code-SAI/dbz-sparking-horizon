@@ -1,144 +1,265 @@
 /**
- * Tactical 3D Aerial DBZ CPU AI Controller (`z_fighter`, `super_warrior`, `sparking_master`).
- * Drives 6-DOF altitude matching, Dragon Dash gap-closing, Z-Vanish counter timing,
- * Ki charging, Super Saiyan Awakening, and reactive Mid-Air Beam Clashes!
+ * Adaptive & Human-Paced Tactical 3D Aerial DBZ CPU AI Controller.
+ *
+ * Accepts either a continuous `skill01` rating (`0.00..1.00`, driven by `DynamicDifficultyDirector`)
+ * or a preset string (`'dynamic'`, `'z_fighter'`, `'super_warrior'`, `'sparking_master'`).
+ *
+ * Key Fairness Upgrades:
+ *  - Evaluates defensive reactions (Guard, Z-Vanish, Beam Counter) ONCE per incoming attack/beam
+ *    window after a human-realistic reaction delay instead of re-rolling 60 times/sec!
+ *  - Inserts natural post-combo / post-launch breathing pauses so struggling players get clear
+ *    windows to recover, charge Ki, land combos, and mount comebacks.
+ *  - 100% deterministic (uses only `sim.tick`, `sim._cpuState`, and the injected seeded `rng`).
  */
 
-import { vDist, sampleTerrainHeight, getWaterLevel } from './math3d.mjs';
+import { vDist, clamp, sampleTerrainHeight, getWaterLevel } from './math3d.mjs';
 import { createEmptyInput } from './battleSim.mjs';
 import { getFighterDef } from './fightersData.mjs';
 
-const DIFFICULTY_CFG = {
-  z_fighter: {
-    aggression: 0.42,
-    vanishProb: 0.18,
-    beamClashCounterProb: 0.55,
-    clashMashProb: 0.05,
-    guardProb: 0.22,
-  },
-  super_warrior: {
-    aggression: 0.68,
-    vanishProb: 0.38,
-    beamClashCounterProb: 0.72,
-    clashMashProb: 0.08,
-    guardProb: 0.38,
-  },
-  sparking_master: {
-    aggression: 0.88,
-    vanishProb: 0.62,
-    beamClashCounterProb: 0.85,
-    clashMashProb: 0.12,
-    guardProb: 0.54,
-  },
+const PRESET_SKILL_MAP = {
+  rookie: 0.10,
+  z_fighter: 0.22,
+  dynamic: 0.32,
+  super_warrior: 0.52,
+  sparking_master: 0.88,
 };
 
-export function computeCpuBotInput(sim, slotIdx, difficulty = 'super_warrior', rng = Math.random) {
+function lerp(a, b, t) {
+  return a + (b - a) * clamp(t, 0, 1);
+}
+
+/**
+ * Resolves a continuous skill rating (`0.0..1.0`) or named preset into concrete AI parameters.
+ */
+export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
+  let skill01 = 0.52;
+  if (typeof difficultyOrSkill === 'number' && Number.isFinite(difficultyOrSkill)) {
+    skill01 = clamp(difficultyOrSkill, 0.0, 1.0);
+  } else if (difficultyOrSkill && typeof difficultyOrSkill === 'object') {
+    const val = difficultyOrSkill.skill01 ?? difficultyOrSkill.effectiveSkill01;
+    skill01 = clamp(Number.isFinite(val) ? val : 0.52, 0.0, 1.0);
+  } else if (typeof difficultyOrSkill === 'string') {
+    skill01 = PRESET_SKILL_MAP[difficultyOrSkill] ?? 0.52;
+  }
+
+  return {
+    skill01,
+    // Human reaction latency before noticing an incoming attack/beam (ticks @ 60Hz)
+    reactionDelayTicks: Math.round(lerp(9, 2, skill01)),
+    // Tactical decision interval for melee/ranged offense bursts (ticks @ 60Hz)
+    decisionCadenceTicks: Math.round(lerp(18, 5, skill01)),
+    // Evaluated ONCE per incoming player melee attack window (no 60Hz compounding!)
+    guardChance: lerp(0.08, 0.58, skill01),
+    vanishChance: lerp(0.02, 0.48, skill01),
+    // Evaluated ONCE per incoming player Super Beam
+    beamCounterChance: lerp(0.12, 0.78, skill01),
+    // Beam Clash tug-of-war mash frequency per tick (~2.1/s novice -> ~6.3/s master)
+    clashMashProb: lerp(0.035, 0.105, skill01),
+    clashSurgeProb: lerp(0.008, 0.038, skill01),
+    // Breathing room after landing/finishing a combo or launching the player
+    breatherTicks: Math.round(lerp(76, 14, skill01)),
+    // Close-range melee aggression (rolled on decision cadence, not every single tick)
+    meleeAttackChance: lerp(0.32, 0.88, skill01),
+    heavySmashChance: lerp(0.08, 0.28, skill01),
+    // Far/mid-range pressure & Dragon Dash pursuit frequency
+    dashPursuitChance: lerp(0.18, 0.90, skill01),
+    beamFireChance: lerp(0.05, 0.24, skill01),
+    kiPokeChance: lerp(0.14, 0.42, skill01),
+    // Delay Awakening at lower skill so the player gets a dramatic Phase-2 fight
+    awakenHpThreshold: lerp(0.45, 1.0, skill01),
+    awakenChance: lerp(0.18, 0.62, skill01),
+    offensiveVanishChance: lerp(0.04, 0.36, skill01),
+  };
+}
+
+function getCpuSlotState(sim, slotIdx) {
+  if (!sim._cpuState) sim._cpuState = [{}, {}];
+  if (!sim._cpuState[slotIdx]) sim._cpuState[slotIdx] = {};
+  const st = sim._cpuState[slotIdx];
+  if (st._initTick === undefined || st._initTick > sim.tick) {
+    st._initTick = sim.tick;
+    st.lastAttackReactKey = '';
+    st.guardUntilTick = 0;
+    st.lastBeamReactTick = -999;
+    st.breatherUntilTick = 0;
+    st.dashUntilTick = 0;
+    st.lastMeleeFinishTick = -999;
+  }
+  return st;
+}
+
+export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warrior', rng = Math.random) {
   const inp = createEmptyInput();
   const me = sim.fighters[slotIdx];
   const rival = sim.fighters[1 - slotIdx];
   if (!me || !rival || sim.matchOver) return inp;
 
-  const cfg = DIFFICULTY_CFG[difficulty] || DIFFICULTY_CFG.super_warrior;
+  const cfg = resolveBotProfile(difficultyOrSkill);
+  const st = getCpuSlotState(sim, slotIdx);
   const def = getFighterDef(me.fighterId);
   const dist = vDist(me.pos, rival.pos);
-  const dy = rival.pos.y - me.pos.y;
   const tick = sim.tick;
+  const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
 
-  // 1. Interactive Beam Clash Mash & Surge!
+  // 1. Interactive Beam Clash Mash & Surge (winnable mash pacing at lower skill!)
   if (sim.beamClash.clash.active) {
     if (rng() < cfg.clashMashProb) inp.clashMash = true;
-    if (rng() < 0.045 && me.ki >= 0.4) inp.clashSurge = true;
+    if (rng() < cfg.clashSurgeProb && me.ki >= 0.45) inp.clashSurge = true;
     return inp;
   }
 
-  // 2. React to opponent's incoming Super Beam -> Fire Counter-Beam to trigger Mid-Air BEAM CLASH!
+  // Trigger a short natural breathing pause right after knocking the rival away!
+  if (rival.hitstunTicks >= 22 && tick - st.lastMeleeFinishTick > 30) {
+    st.lastMeleeFinishTick = tick;
+    if (cfg.breatherTicks > 16) {
+      st.breatherUntilTick = Math.max(st.breatherUntilTick, tick + cfg.breatherTicks);
+    }
+  }
+
+  // 2. React to opponent's incoming Super Beam — evaluated AT MOST ONCE per beam!
   const rivalBeam = sim.beamClash.beams.find((b) => b.ownerSlot === rival.slot);
   if ((rival.state === 'beam_charge' || rivalBeam) && dist >= 7.0 && dist <= 75.0) {
-    if (me.ki >= 1.5 && me.beamCooldownTicks === 0 && rng() < cfg.beamClashCounterProb) {
-      inp.beamPressed = true;
-      return inp;
+    const beamStartedRecently = rival.state === 'beam_charge' && (14 - rival.beamChargeTicks) < cfg.reactionDelayTicks;
+    if (!beamStartedRecently && tick - st.lastBeamReactTick > 42) {
+      st.lastBeamReactTick = tick;
+      const roll = rng();
+      if (me.ki >= 1.5 && me.beamCooldownTicks === 0 && roll < cfg.beamCounterChance) {
+        inp.beamPressed = true;
+        return inp;
+      }
+      if (roll < cfg.beamCounterChance + cfg.vanishChance * 0.5 && (me.ki >= 0.75 || me.skillStocks >= 1)) {
+        inp.vanishPressed = true;
+        return inp;
+      }
+      if (roll < cfg.beamCounterChance + cfg.vanishChance * 0.5 + cfg.guardChance) {
+        st.guardUntilTick = tick + 22;
+      }
     }
-    if (rng() < cfg.vanishProb && (me.ki >= 0.75 || me.skillStocks >= 1)) {
-      inp.vanishPressed = true;
-      return inp;
-    }
-    inp.guardHold = true;
-    return inp;
-  }
-
-  // 3. Z-Vanish Counter Timing when rival is actively swinging in melee range OR counter-vanishing!
-  const rivalAttacking =
-    rival.state === 'attack_rush' || rival.state === 'attack_heavy' || rival.state === 'z_vanish_strike';
-  if ((rivalAttacking && dist < 4.4) || me.vanishWindowTicks > 0) {
-    if ((me.ki >= 0.75 || me.skillStocks >= 1) && rng() < cfg.vanishProb * 0.45) {
-      inp.vanishPressed = true;
-      return inp;
-    }
-    if (rng() < cfg.guardProb) {
+    if (tick < st.guardUntilTick) {
       inp.guardHold = true;
       return inp;
     }
   }
 
-  // 4. Super Saiyan / Golden Awakening when Ki >= 2.2 and safe distance!
-  if (!me.isAwakened && (me.ki >= 2.2 || me.skillStocks >= 2) && dist > 6.5 && (tick % 35 === 0) && rng() < 0.55) {
+  // 3. Per-Attack Defensive Reaction (Z-Vanish / Guard) — evaluated ONCE per attack step after reaction delay!
+  const rivalAttacking =
+    rival.state === 'attack_rush' || rival.state === 'attack_heavy' || rival.state === 'z_vanish_strike';
+  if ((rivalAttacking && dist < 4.5) || me.vanishWindowTicks > 0) {
+    const attackKey = me.vanishWindowTicks > 0
+      ? `cv_${Math.floor(tick / 12)}`
+      : `${rival.state}_${rival.comboStep}_${Math.floor((tick - rival.actionTicks) / 6)}`;
+    const reactedDelayPassed =
+      me.vanishWindowTicks > 0 || rival.actionTicks >= Math.min(cfg.reactionDelayTicks, 5);
+
+    if (reactedDelayPassed && st.lastAttackReactKey !== attackKey) {
+      st.lastAttackReactKey = attackKey;
+      const roll = rng();
+      if ((me.ki >= 0.75 || me.skillStocks >= 1) && roll < cfg.vanishChance) {
+        inp.vanishPressed = true;
+        return inp;
+      }
+      if (roll < cfg.vanishChance + cfg.guardChance) {
+        st.guardUntilTick = tick + Math.round(lerp(10, 18, cfg.skill01));
+      }
+    }
+    if (tick < st.guardUntilTick) {
+      inp.guardHold = true;
+      return inp;
+    }
+  }
+
+  // 4. Super Saiyan / Golden Awakening (respects Phase-2 HP threshold at lower skill!)
+  const hpPct = me.hp / Math.max(1, me.maxHp);
+  if (
+    !me.isAwakened &&
+    hpPct <= cfg.awakenHpThreshold &&
+    (me.ki >= 2.2 || me.skillStocks >= 2) &&
+    dist > 7.0 &&
+    tick % 45 === 0 &&
+    rng() < cfg.awakenChance
+  ) {
     inp.transformPressed = true;
     return inp;
   }
 
-  // 5. Charge Ki when low and safely spaced
-  if (me.ki < 1.35 && dist > 16.0 && !rivalAttacking) {
+  // 5. Natural Breather / Standoff Window (gives players fair recovery & counterplay openings!)
+  if (tick < st.breatherUntilTick) {
+    if (me.ki < 2.2 && dist > 10.0) {
+      inp.chargeHold = true;
+    } else {
+      inp.moveX = orbitSign * 0.65;
+      if (dist < 7.0) inp.moveZ = -0.6;
+    }
+    return inp;
+  }
+
+  // 6. Charge Ki when low and safely spaced
+  if (me.ki < 1.35 && dist > 15.0 && !rivalAttacking) {
     inp.chargeHold = true;
     return inp;
   }
 
-  // 6. 3D Altitude & Open-World Flight Navigation (soar into sky, dive toward valleys/water)
+  // 7. 3D Altitude & Open-World Flight Navigation
   const floorY = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
   const desiredY = Math.max(floorY + 3.5, rival.pos.y + Math.sin(tick * 0.025 + slotIdx * 2.1) * 5.0);
-  if (desiredY - me.pos.y > 2.2) inp.ascend = true;
-  else if (me.pos.y - desiredY > 3.0) inp.dive = true;
+  if (desiredY - me.pos.y > 2.4) inp.ascend = true;
+  else if (me.pos.y - desiredY > 3.2) inp.dive = true;
 
-  // Periodic cinematic orbit strafing in 3D space
-  const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
+  const isDecisionTick = tick % Math.max(2, cfg.decisionCadenceTicks) === 0;
 
-  // 7. Distance-band tactical decisions
+  // 8. Distance-band tactical decisions (paced on decision cadence!)
   if (dist > 22.0) {
-    // Far range: Dragon Dash pursuit, or fire Super Beam / Ki Volley
-    if (me.ki >= 2.1 && me.beamCooldownTicks === 0 && rng() < 0.032 * cfg.aggression) {
-      inp.beamPressed = true;
-    } else if (def.aiStyle === 'tactical_zoner' && me.ki >= 0.8 && rng() < 0.14) {
-      inp.kiBlastTap = true;
-      inp.moveX = orbitSign * 0.8;
-    } else {
-      inp.dash = me.ki > 0.65;
-      inp.moveZ = 1.0;
-      inp.moveX = orbitSign * 0.35;
+    if (isDecisionTick) {
+      if (me.ki >= 2.1 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance) {
+        inp.beamPressed = true;
+        return inp;
+      }
+      if (me.ki > 0.7 && rng() < cfg.dashPursuitChance) {
+        st.dashUntilTick = tick + Math.round(lerp(18, 42, cfg.skill01));
+      } else if (def.aiStyle === 'tactical_zoner' && me.ki >= 0.8 && rng() < cfg.kiPokeChance) {
+        inp.kiBlastTap = true;
+      }
     }
-  } else if (dist > 5.2) {
-    // Mid range: Close in with flight/Z-step, poke with Ki Blasts, or unleash Super Beam
-    if (me.ki >= 1.8 && me.beamCooldownTicks === 0 && rng() < 0.024 * cfg.aggression) {
-      inp.beamPressed = true;
-    } else if (rival.hitstunTicks > 10 && me.ki >= 0.9 && rng() < 0.25) {
-      inp.vanishPressed = true; // Offensive Z-Vanish follow-up!
-    } else if (rng() < 0.065 && me.ki >= 0.4) {
-      inp.kiBlastTap = true;
-      inp.moveX = orbitSign;
-    } else {
-      inp.moveZ = 1.0;
-      inp.moveX = orbitSign * 0.55;
-      if (rng() < 0.05 && me.ki > 0.5) inp.dashTap = true;
-      if (dist > 11.0 && me.ki > 0.8) inp.dash = true;
+    inp.dash = tick < st.dashUntilTick && me.ki > 0.55;
+    inp.moveZ = 1.0;
+    inp.moveX = orbitSign * 0.42;
+  } else if (dist > 5.0) {
+    if (isDecisionTick) {
+      if (me.ki >= 1.8 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.75) {
+        inp.beamPressed = true;
+        return inp;
+      }
+      if (rival.hitstunTicks > 10 && me.ki >= 0.9 && rng() < cfg.offensiveVanishChance) {
+        inp.vanishPressed = true;
+        return inp;
+      }
+      if (me.ki >= 0.4 && rng() < cfg.kiPokeChance) {
+        inp.kiBlastTap = true;
+      } else if (dist > 11.5 && me.ki > 0.8 && rng() < cfg.dashPursuitChance * 0.75) {
+        st.dashUntilTick = tick + Math.round(lerp(14, 32, cfg.skill01));
+      } else if (me.ki > 0.5 && rng() < 0.16 * cfg.skill01) {
+        inp.dashTap = true;
+      }
     }
+    inp.dash = tick < st.dashUntilTick && me.ki > 0.6;
+    inp.moveZ = 1.0;
+    inp.moveX = orbitSign * 0.55;
   } else {
-    // Close range: 5-hit Rush Combo, Charged Heavy Smash, or defensive Z-Step
-    inp.moveX = orbitSign * 0.4;
-    if (rng() < 0.28 * cfg.aggression) {
-      inp.attackPressed = true;
-    } else if (rng() < 0.06 * cfg.aggression) {
-      inp.heavyHold = true;
-      inp.heavyRelease = true;
-    } else if (rng() < 0.05 && me.ki >= 0.35) {
-      inp.dashTap = true;
+    // Close range: paced Rush Combo / Heavy Smash with fair pauses between volleys!
+    inp.moveX = orbitSign * 0.45;
+    if (isDecisionTick) {
+      const r = rng();
+      if (r < cfg.meleeAttackChance) {
+        inp.attackPressed = true;
+        if (me.comboStep >= 4 && cfg.breatherTicks > 18) {
+          st.breatherUntilTick = tick + Math.round(cfg.breatherTicks * 0.65);
+        }
+      } else if (r < cfg.meleeAttackChance + cfg.heavySmashChance) {
+        inp.heavyHold = true;
+        inp.heavyRelease = true;
+      } else if (me.ki >= 0.35 && rng() < 0.22) {
+        inp.dashTap = true;
+      }
     }
   }
 

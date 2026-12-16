@@ -26,6 +26,8 @@ import {
 import { DBZBattleSimulation, createEmptyInput } from './sim/battleSim.mjs';
 import { sampleFloorOrWaterY } from './sim/math3d.mjs';
 import { computeCpuBotInput } from './sim/cpuBot.mjs';
+import { DynamicDifficultyDirector } from './sim/dynamicDifficulty.mjs';
+import { FIGHTERS_DATA } from './sim/fightersData.mjs';
 import { createSeededRng } from './sim/prng.mjs';
 import { DBZWorldZones } from './rendering/worldZones.mjs';
 import { FighterView } from './rendering/fighterView.mjs';
@@ -104,15 +106,21 @@ async function boot() {
 
   const vfx = new DBZCombatVFX(scene);
   const cameraRig = new DBZBattleCameraRig(camera, { cyclorama });
+  // Pre-compile all WebGL2/D3D11 shaders once at boot so live combat has ZERO first-use 45ms shader hitches!
+  try {
+    renderer.compile(scene, camera);
+  } catch (_) {}
 
   // 5. Game Mode, Input State & Online Multiplayer Transport
   let isAttract = true;
   let mode = 'solo'; // 'solo' | 'online'
   let localSlot = 0;
-  let cpuDifficulty = 'super_warrior';
+  let cpuDifficulty = 'dynamic';
   let moodIdx = 0;
   let lockOn = true;
   let matchOutcomeSaved = false;
+  let koOverlayTimer = null;
+  let dda = null;
   let remoteLatestInput = createEmptyInput();
   let demoAutoScriptTicks = 0;
   let demoScriptMode = '';
@@ -139,17 +147,15 @@ async function boot() {
       mode = 'online';
       localSlot = msg.yourSlot ?? 0;
       isAttract = false;
-      matchOutcomeSaved = false;
       hud.hideLobby();
       audio.unlock();
-      sim.reset({
+      resetCombatRuntime({
         zoneId: msg.zoneId || 'wasteland',
         fighter0: msg.fighters?.[0] || 'goku',
         fighter1: msg.fighters?.[1] || 'vegeta',
         seed: msg.seed || 4201,
         perks0: hud.getActivePerks(),
       });
-      worldZones.buildZone(sim.zoneId, sim.destruction);
       await Promise.all([
         fighterViews[0].setFighter(sim.fighters[0].fighterId),
         fighterViews[1].setFighter(sim.fighters[1].fighterId),
@@ -173,11 +179,30 @@ async function boot() {
   });
   net.connect();
 
+  function clearKoOverlayTimer() {
+    if (koOverlayTimer) {
+      clearTimeout(koOverlayTimer);
+      koOverlayTimer = null;
+    }
+  }
+
+  function resetCombatRuntime({ zoneId, fighter0, fighter1, seed, perks0 }) {
+    clearKoOverlayTimer();
+    hud.hideMatchResult();
+    matchOutcomeSaved = false;
+    fixedEngine.hitStopRemaining = 0;
+    cameraRig.trauma = 0;
+    vfx.clearTransientVfx();
+    worldZones.clearDebris();
+    if (dda) dda.resetMatch();
+    sim.reset({ zoneId, fighter0, fighter1, seed, perks0 });
+    worldZones.buildZone(zoneId, sim.destruction);
+  }
+
   async function applyZoneSwitch(zoneId) {
     const prev0 = sim.fighters[0].fighterId;
     const prev1 = sim.fighters[1].fighterId;
-    sim.reset({ zoneId, fighter0: prev0, fighter1: prev1, seed: 4201, perks0: hud.getActivePerks() });
-    worldZones.buildZone(zoneId, sim.destruction);
+    resetCombatRuntime({ zoneId, fighter0: prev0, fighter1: prev1, seed: Date.now() & 0xffff, perks0: hud.getActivePerks() });
     moodIdx = zoneId === 'namek' ? 3 : 0;
     applyMood(MOOD_ORDER[moodIdx]);
     hud.showCallout(zoneId === 'namek' ? 'PLANET NAMEK' : 'GIZARD WASTELAND');
@@ -191,12 +216,10 @@ async function boot() {
     onStartSolo: async ({ fighter0, fighter1, zoneId, difficulty, perks }) => {
       mode = 'solo';
       localSlot = 0;
-      cpuDifficulty = difficulty;
+      cpuDifficulty = difficulty || 'dynamic';
       isAttract = false;
-      matchOutcomeSaved = false;
       audio.unlock();
-      sim.reset({ zoneId, fighter0, fighter1, seed: Date.now() & 0xffff, perks0: perks });
-      worldZones.buildZone(zoneId, sim.destruction);
+      resetCombatRuntime({ zoneId, fighter0, fighter1, seed: Date.now() & 0xffff, perks0: perks });
       await Promise.all([fighterViews[0].setFighter(fighter0), fighterViews[1].setFighter(fighter1)]);
       applyMood(zoneId === 'namek' ? 'high_fantasy_day' : 'photoreal_daylight');
       hud.showCallout('FIGHT!');
@@ -224,16 +247,35 @@ async function boot() {
       if (audio.buses?.music) audio.buses.music.gain.value = v * 0.4;
     },
     onRestart: () => {
-      matchOutcomeSaved = false;
-      sim.reset({
+      isAttract = false;
+      audio.unlock();
+      resetCombatRuntime({
         zoneId: sim.zoneId,
         fighter0: sim.fighters[0].fighterId,
         fighter1: sim.fighters[1].fighterId,
         seed: Date.now() & 0xffff,
         perks0: hud.getActivePerks(),
       });
-      worldZones.buildZone(sim.zoneId, sim.destruction);
       hud.showCallout('REMATCH!');
+    },
+    onReturnToTitle: () => {
+      clearKoOverlayTimer();
+      hud.hideMatchResult();
+      isAttract = true;
+      matchOutcomeSaved = false;
+      fixedEngine.hitStopRemaining = 0;
+      cameraRig.trauma = 0;
+      vfx.clearTransientVfx();
+      worldZones.clearDebris();
+      sim.reset({
+        zoneId: sim.zoneId,
+        fighter0: sim.fighters[0].fighterId,
+        fighter1: sim.fighters[1].fighterId,
+        seed: 4201,
+        perks0: hud.getActivePerks(),
+      });
+      worldZones.buildZone(sim.zoneId, sim.destruction);
+      hud.showLobby();
     },
     onTouchInput: (key, pressed) => {
       touchState[key] = pressed;
@@ -249,6 +291,13 @@ async function boot() {
     onUpgradePerk: (perks) => {
       sim.fighters[0].perks = perks;
     },
+  });
+
+  // Dynamic Difficulty Adjustment (DDA) Director initialized from saved player skill rating
+  dda = new DynamicDifficultyDirector({
+    baseSkill01: hud.progression.playerSkill01,
+    winStreak: hud.progression.winStreak,
+    lossStreak: hud.progression.lossStreak,
   });
 
   // 6. Pointer-Lock-Free Keyboard & Mouse Controls
@@ -451,8 +500,12 @@ async function boot() {
   let currentFps = 60;
   window.__GAME_DEBUG__ = {
     sim,
+    dda,
+    hud,
     worldZones,
     cameraRig,
+    composer,
+    finishPass,
     renderImmediate() {
       const nowMs = performance.now();
       // If browser MediaRecorder/toDataURL throttled rAF during live motion capture, advance exact real-time 60Hz ticks!
@@ -801,10 +854,21 @@ async function boot() {
         }
       } else {
         in0 = collectLocalInput();
-        in1 = computeCpuBotInput(sim, 1, cpuDifficulty, aiRng);
+        const botDiffArg = cpuDifficulty === 'dynamic' ? dda.getEffectiveSkill01() : cpuDifficulty;
+        in1 = computeCpuBotInput(sim, 1, botDiffArg, aiRng);
       }
 
       const evs = sim.step([in0, in1], dt);
+
+      // Update live Dynamic Difficulty Adjustment from player's combat performance in Solo mode
+      if (mode === 'solo' && !isAttract) {
+        if (!sim.matchOver || evs.length > 0) {
+          dda.observeEvents(sim, evs, localSlot);
+        }
+        if (!sim.matchOver && sim.tick % 60 === 0) {
+          dda.updateLive(sim, localSlot);
+        }
+      }
 
       // Process hit-stop, callouts, VFX & 3D spatial audio events!
       for (const ev of evs) {
@@ -818,9 +882,38 @@ async function boot() {
         else if (ev.type === 'formation_shattered') hud.showCallout('ROCK FORMATION SHATTERED!');
         else if (ev.type === 'match_over' && !isAttract && !matchOutcomeSaved) {
           matchOutcomeSaved = true;
+          // Keep KO hit-stop brief & punchy so KO tumble + camera orbit start smoothly (never freeze!)
+          fixedEngine.hitStopRemaining = Math.min(fixedEngine.hitStopRemaining, 0.085);
           const won = ev.winnerSlot === localSlot;
-          hud.recordMatchOutcome(won, sim.telemetry.rocksShattered, sim.telemetry.beamClashCount);
-          hud.showCallout(won ? 'VICTORY! +650 ZENI' : 'DEFEAT! PRESS ESC FOR REMATCH');
+          const p0 = sim.fighters[localSlot];
+          const p1 = sim.fighters[1 - localSlot];
+          const playerHpPct = p0 ? p0.hp / Math.max(1, p0.maxHp) : 0;
+          const cpuHpPct = p1 ? p1.hp / Math.max(1, p1.maxHp) : 0;
+          const ddaSummary =
+            mode === 'solo' && cpuDifficulty === 'dynamic'
+              ? dda.recordMatchResult({ won, playerHpPct, cpuHpPct })
+              : null;
+
+          hud.recordMatchOutcome(won, sim.telemetry.rocksShattered, sim.telemetry.beamClashCount, ddaSummary);
+          hud.showCallout(won ? 'K.O. — VICTORY!' : 'K.O.!');
+
+          const winnerFighter = sim.fighters[ev.winnerSlot];
+          const winnerDef = FIGHTERS_DATA[winnerFighter?.fighterId] || FIGHTERS_DATA.goku;
+          const hitsLanded = dda.matchStats.playerHitsLanded;
+          clearKoOverlayTimer();
+          koOverlayTimer = setTimeout(() => {
+            if (!isAttract && sim.matchOver) {
+              hud.showMatchResult({
+                won,
+                winnerName: winnerFighter?.isAwakened ? winnerDef.awakenedName : winnerDef.name,
+                zeniReward: won ? 650 : 250,
+                bpReward: won ? 900 : 250,
+                hitsLanded,
+                ddaSummary,
+                modeLabel: mode === 'online' ? 'ONLINE VS' : cpuDifficulty.replace('_', ' ').toUpperCase(),
+              });
+            }
+          }, 1050);
         }
       }
       vfx.handleSimEvents(evs, sim.fighters, fighterViews, audio, cameraRig, worldZones, camera);
@@ -845,7 +938,7 @@ async function boot() {
     });
 
     // Project rival 3D chest to screen space for minimalist SVG Lock-On Diamond Reticle
-    if (!isAttract && lockOn && !cameraRig.lookDevPreset) {
+    if (!isAttract && !sim.matchOver && lockOn && !cameraRig.lookDevPreset) {
       const rv = sim.fighters[1 - localSlot];
       const p3 = new THREE.Vector3(rv.pos.x, rv.pos.y + 1.15, rv.pos.z).project(camera);
       const inView = p3.z < 1.0 && Math.abs(p3.x) < 0.96 && Math.abs(p3.y) < 0.92;

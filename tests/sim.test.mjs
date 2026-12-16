@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { DBZBattleSimulation, createEmptyInput, PHYSICS } from '../src/sim/battleSim.mjs';
-import { computeCpuBotInput } from '../src/sim/cpuBot.mjs';
+import { computeCpuBotInput, resolveBotProfile } from '../src/sim/cpuBot.mjs';
+import { DynamicDifficultyDirector, DEFAULT_PLAYER_SKILL, MIN_SKILL, MAX_SKILL } from '../src/sim/dynamicDifficulty.mjs';
 import { createSeededRng } from '../src/sim/prng.mjs';
-import { vLen, vDist, sampleTerrainHeight, getWaterLevel } from '../src/sim/math3d.mjs';
+import { vLen, vDist, sampleTerrainHeight, sampleFloorOrWaterY, getWaterLevel } from '../src/sim/math3d.mjs';
 
 test('1. Deterministic seed replay produces bit-identical snapshots across 900 ticks', () => {
   const runSim = () => {
@@ -282,4 +283,168 @@ test('15. 25 seeded bot-vs-bot matches run with 0 NaNs, >= 6 distinct clips, and
   assert.ok(totalWhiff >= 20, `Expected >= 20 whiff VFX events, got ${totalWhiff}`);
   assert.ok(totalHit >= 20, `Expected >= 20 hit impact events, got ${totalHit}`);
   assert.ok(totalAudio >= 40, `Expected >= 40 audio events, got ${totalAudio}`);
+});
+
+test('16. Post-KO simulation settles knocked-out fighter to ground cleanly without freezing or leaking beams/Ki', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 4242 });
+  // Place player high in mid-air with low HP and spawn an active Ki projectile + active Super Beam
+  sim.fighters[0].pos = { x: 0, y: 24.0, z: 2.0 };
+  sim.fighters[0].prevPos = { ...sim.fighters[0].pos };
+  sim.fighters[0].hp = 15;
+  sim.fighters[1].pos = { x: 0, y: 24.0, z: 0.0 };
+  sim.fighters[1].prevPos = { ...sim.fighters[1].pos };
+  sim.fighters[1].ki = 4.0;
+  sim.kiProjectiles.push({
+    id: 'test_orb',
+    ownerSlot: 1,
+    pos: { x: 4, y: 24, z: 0 },
+    vel: { x: 10, y: 0, z: 0 },
+    lifeTicks: 80,
+    colorHex: '#38bdf8',
+  });
+  sim.beamClash.beams.push({
+    ownerSlot: 1,
+    origin: { x: 0, y: 25, z: 0 },
+    dir: { x: 0, y: 0, z: 1 },
+    length: 20,
+    maxLength: 55,
+    radius: 1.1,
+    beamHex: '#a855f7',
+    lifeTicks: 60,
+    hitApplied: true,
+    power: 1,
+  });
+
+  // Trigger KO via rival melee strike
+  let matchOverEvent = null;
+  for (let t = 0; t < 20 && !sim.matchOver; t++) {
+    const in1 = createEmptyInput();
+    if (t === 0) in1.attackPressed = true;
+    const evs = sim.step([createEmptyInput(), in1]);
+    const mo = evs.find((e) => e.type === 'match_over');
+    if (mo) matchOverEvent = mo;
+  }
+
+  assert.equal(sim.matchOver, true, 'Match must transition to matchOver when HP reaches 0');
+  assert.ok(matchOverEvent, 'Must emit match_over event');
+  assert.equal(sim.fighters[0].state, 'ko');
+  assert.equal(sim.fighters[1].state, 'victory');
+
+  const yAtKo = sim.fighters[0].pos.y;
+  let movedAfterKo = false;
+  for (let t = 0; t < 140; t++) {
+    sim.step([createEmptyInput(), createEmptyInput()]);
+    if (Math.abs(sim.fighters[0].pos.y - yAtKo) > 1.0) movedAfterKo = true;
+  }
+
+  const floorY = sampleFloorOrWaterY('wasteland', sim.fighters[0].pos.x, sim.fighters[0].pos.z);
+  assert.ok(sim.koTicks >= 140, `koTicks must advance cleanly after KO, got ${sim.koTicks}`);
+  assert.ok(movedAfterKo, 'Knocked-out fighter must tumble/fall rather than freezing mid-air');
+  assert.ok(
+    Math.abs(sim.fighters[0].pos.y - floorY) < 0.35,
+    `Knocked-out fighter must settle cleanly onto floorY (${floorY.toFixed(2)}), got ${sim.fighters[0].pos.y.toFixed(2)}`
+  );
+  assert.equal(sim.beamClash.beams.length, 0, 'Lingering beams must expire cleanly after KO');
+  assert.equal(sim.kiProjectiles.length, 0, 'Lingering Ki projectiles must expire cleanly after KO');
+  assert.equal(sim.beamClash.clash.active, false, 'Beam clash must not remain stuck active after KO');
+  assert.equal(sim.telemetry.nanDetected, false, 'Zero NaNs allowed during post-KO settle');
+});
+
+test('17. DynamicDifficultyDirector adapts live mid-match and across matches based on player performance', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1337 });
+  const dda = new DynamicDifficultyDirector({ baseSkill01: 0.45 });
+  const initialSkill = dda.getEffectiveSkill01();
+  assert.equal(initialSkill, 0.45);
+
+  // Scenario A: Player is getting beaten badly (low HP, taking combos, hit drought) -> skill must drop!
+  sim.fighters[0].hp = 350;
+  sim.fighters[1].hp = 980;
+  for (let sec = 0; sec < 8; sec++) {
+    for (let f = 0; f < 60; f++) {
+      sim.tick++;
+      const evs = f === 10 ? [{ type: 'melee_hit', attackerSlot: 1, victimSlot: 0, damage: 45, isHeavy: false, guarded: false }] : [];
+      dda.observeEvents(sim, evs, 0);
+    }
+    dda.updateLive(sim, 0);
+  }
+  const easedSkill = dda.getEffectiveSkill01();
+  assert.ok(easedSkill < initialSkill - 0.12, `Expected live DDA to ease difficulty when losing (${initialSkill} -> ${easedSkill})`);
+  assert.ok(easedSkill >= MIN_SKILL, 'Effective skill must stay >= MIN_SKILL');
+
+  // Scenario B: Reset match and simulate player dominating -> skill must climb!
+  dda.resetMatch();
+  sim.fighters[0].hp = 960;
+  sim.fighters[1].hp = 260;
+  for (let sec = 0; sec < 8; sec++) {
+    for (let f = 0; f < 60; f++) {
+      sim.tick++;
+      const evs =
+        f === 10
+          ? [
+              { type: 'melee_hit', attackerSlot: 0, victimSlot: 1, damage: 55, isHeavy: true, guarded: false },
+              { type: 'z_vanish', slot: 0 },
+            ]
+          : [];
+      dda.observeEvents(sim, evs, 0);
+    }
+    dda.updateLive(sim, 0);
+  }
+  const rampedSkill = dda.getEffectiveSkill01();
+  assert.ok(rampedSkill > initialSkill + 0.12, `Expected live DDA to ramp difficulty when dominating (${initialSkill} -> ${rampedSkill})`);
+  assert.ok(rampedSkill <= MAX_SKILL, 'Effective skill must stay <= MAX_SKILL');
+
+  // Scenario C: Cross-match adaptation on decisive win vs. decisive loss
+  const ddaCross = new DynamicDifficultyDirector({ baseSkill01: DEFAULT_PLAYER_SKILL });
+  const winRes = ddaCross.recordMatchResult({ won: true, playerHpPct: 0.72, cpuHpPct: 0 });
+  assert.ok(winRes.nextSkill01 > winRes.prevSkill01 + 0.08, `Expected decisive win to increase base skill: ${JSON.stringify(winRes)}`);
+  assert.equal(winRes.winStreak, 1);
+
+  const loss1 = ddaCross.recordMatchResult({ won: false, playerHpPct: 0, cpuHpPct: 0.65 });
+  const loss2 = ddaCross.recordMatchResult({ won: false, playerHpPct: 0, cpuHpPct: 0.60 });
+  assert.ok(loss2.nextSkill01 < loss1.nextSkill01, 'Back-to-back defeats must further ease CPU skill');
+  assert.equal(loss2.lossStreak, 2);
+});
+
+test('18. Human-fair CPU AI scales cleanly by skill01 and eliminates 60Hz beam-counter compounding', () => {
+  const novice = resolveBotProfile(0.10);
+  const master = resolveBotProfile(0.90);
+  assert.ok(novice.reactionDelayTicks > master.reactionDelayTicks, 'Novice must have slower human reaction delay than Master');
+  assert.ok(novice.breatherTicks > master.breatherTicks * 2, 'Novice must grant substantially longer breather windows');
+  assert.ok(novice.clashMashProb < master.clashMashProb * 0.6, 'Novice must mash slower in Beam Clashes');
+
+  // Measure actual beam counter rate over 80 independent beam charges (14 ticks each!)
+  // Old buggy 60Hz polling gave ~99.9% counter rate even at low difficulty!
+  const measureBeamCounterRate = (skill01) => {
+    let countered = 0;
+    const trials = 80;
+    for (let i = 0; i < trials; i++) {
+      const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 500 + i });
+      sim.fighters[0].pos = { x: -16, y: 20, z: 0 };
+      sim.fighters[1].pos = { x: 16, y: 20, z: 0 };
+      sim.fighters[0].ki = 4.0;
+      sim.fighters[1].ki = 4.0;
+      const rng = createSeededRng(9000 + i * 37);
+      let cpuFiredCounter = false;
+      for (let t = 0; t < 16; t++) {
+        const in0 = createEmptyInput();
+        if (t === 0) in0.beamPressed = true;
+        const in1 = computeCpuBotInput(sim, 1, skill01, rng);
+        if (in1.beamPressed) cpuFiredCounter = true;
+        sim.step([in0, in1]);
+      }
+      if (cpuFiredCounter) countered++;
+    }
+    return countered / trials;
+  };
+
+  const noviceRate = measureBeamCounterRate(0.10);
+  const masterRate = measureBeamCounterRate(0.90);
+  assert.ok(
+    noviceRate < 0.35,
+    `Novice CPU beam-counter rate must stay fair (<35%), got ${(noviceRate * 100).toFixed(1)}%`
+  );
+  assert.ok(
+    masterRate > noviceRate + 0.25,
+    `Master CPU (${(masterRate * 100).toFixed(1)}%) must counter beams noticeably more often than Novice (${(noviceRate * 100).toFixed(1)}%)`
+  );
 });

@@ -103,6 +103,31 @@ export class DBZBattleCameraRig {
       return;
     }
 
+    // 2b. Dramatic Post-KO / Victory Cinematic Orbit Camera (keeps 3D world alive and fluid on KO!)
+    if (sim.matchOver) {
+      const winner = sim.fighters[sim.winnerSlot] || player;
+      const loser = sim.fighters[1 - (sim.winnerSlot >= 0 ? sim.winnerSlot : 0)] || rival;
+      const focus = new THREE.Vector3(
+        winner.pos.x * 0.72 + loser.pos.x * 0.28,
+        winner.pos.y + 1.15,
+        winner.pos.z * 0.72 + loser.pos.z * 0.28
+      );
+      const orbitAng = this.time * 0.42;
+      const orbitRadius = 6.8;
+      const desired = this._tmpA.set(
+        focus.x + Math.sin(orbitAng) * orbitRadius,
+        focus.y + 1.55,
+        focus.z + Math.cos(orbitAng) * orbitRadius
+      );
+      const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 1.5;
+      if (desired.y < minY) desired.y = minY;
+      this.pos.lerp(desired, Math.min(1, dt * 3.8));
+      this.lookTarget.lerp(focus, Math.min(1, dt * 5.2));
+      this._setFov(52, dt);
+      this._applyCameraWithShake();
+      return;
+    }
+
     // 3. Dramatic Mid-Air / Grounded BEAM CLASH Side-Horizon Cinematic Camera!
     if (sim.beamClash.clash.active) {
       const c = sim.beamClash.clash;

@@ -862,14 +862,16 @@ export class DBZCombatVFX {
       const fx = this.fighterFx[i];
       const def = getFighterDef(f.fighterId);
 
+      const isKo = f.state === 'ko' || f.hp <= 0;
       const auraActive =
-        f.state === 'ki_charge' ||
-        f.state === 'transform' ||
-        f.state === 'dragon_dash' ||
-        f.state === 'beam_charge' ||
-        f.state === 'beam_clash' ||
-        f.isAwakened ||
-        f.sparkingMode;
+        !isKo &&
+        (f.state === 'ki_charge' ||
+          f.state === 'transform' ||
+          f.state === 'dragon_dash' ||
+          f.state === 'beam_charge' ||
+          f.state === 'beam_clash' ||
+          f.isAwakened ||
+          f.sparkingMode);
 
       const intense = f.state === 'ki_charge' || f.state === 'transform' || f.state === 'beam_clash' || f.sparkingMode;
       const outerHex = f.isAwakened
@@ -902,7 +904,7 @@ export class DBZCombatVFX {
       }
 
       // Thick Volumetric Jagged Anime Lightning Ribbons
-      const lightningOn = f.isAwakened || f.state === 'ki_charge' || f.state === 'transform' || f.sparkingMode;
+      const lightningOn = !isKo && (f.isAwakened || f.state === 'ki_charge' || f.state === 'transform' || f.sparkingMode);
       fx.lightning.update(dt, f.pos, f.isAwakened ? '#fef08a' : (f.fighterId === 'vegeta' ? '#38bdf8' : '#7dd3fc'), lightningOn, camera);
 
       // 64-Segment Dragon Dash Flight Ribbon Contrail

@@ -136,6 +136,8 @@ export class DBZBattleSimulation {
     this.tick = 0;
     this.matchOver = false;
     this.winnerSlot = -1;
+    this.koTicks = 0;
+    this._cpuState = [{}, {}];
     this.events = [];
     this.kiProjectiles = [];
     this.destruction = new DestructibleFormationSystem(zoneId, seed);
@@ -173,6 +175,8 @@ export class DBZBattleSimulation {
     this.tick = 0;
     this.matchOver = false;
     this.winnerSlot = -1;
+    this.koTicks = 0;
+    this._cpuState = [{}, {}];
     this.events = [];
     this.kiProjectiles = [];
     this.destruction.reset(zoneId, seed);
@@ -243,11 +247,67 @@ export class DBZBattleSimulation {
     const in1 = inputsBySlot[1] || createEmptyInput();
     const inputs = [in0, in1];
 
-    // Check KO / match end
+    // Post-KO settling physics & projectile/beam cleanup (NEVER freeze mid-air or leave frozen beams!)
     if (this.matchOver) {
+      this.koTicks++;
       for (const f of this.fighters) {
-        f.animClip = f.slot === this.winnerSlot ? 'Victory' : 'Hitstun';
+        f.prevPos = { ...f.pos };
+        const groundY = sampleTerrainHeight(this.zoneId, f.pos.x, f.pos.z);
+        const waterY = getWaterLevel(this.zoneId);
+        const floorY = Math.max(groundY, waterY);
+
+        if (f.slot === this.winnerSlot) {
+          f.state = 'victory';
+          f.animClip = 'Victory';
+          f.vel = vScale(f.vel, 0.86);
+          f.pos = vAdd(f.pos, vScale(f.vel, dt));
+          f.pitchTilt *= 0.88;
+          f.bankRoll *= 0.88;
+        } else {
+          f.state = 'ko';
+          f.animClip = 'Hitstun';
+          if (f.pos.y > floorY + 0.05) {
+            f.vel.y += PHYSICS.gravityGrounded * 0.85 * dt;
+            f.vel.x *= 0.96;
+            f.vel.z *= 0.96;
+          } else {
+            f.pos.y = floorY;
+            f.vel.y = 0;
+            f.vel.x *= 0.82;
+            f.vel.z *= 0.82;
+            f.isGrounded = true;
+            f.isFlying = false;
+          }
+          f.pos = vAdd(f.pos, vScale(f.vel, dt));
+          if (f.pos.y <= floorY) {
+            f.pos.y = floorY;
+            f.vel.y = 0;
+            f.isGrounded = groundY >= waterY - 0.1;
+          }
+          f.pitchTilt *= 0.90;
+          f.bankRoll *= 0.90;
+        }
+
+        f.pos.x = clamp(f.pos.x, -ARENA_HALF_SPAN, ARENA_HALF_SPAN);
+        f.pos.z = clamp(f.pos.z, -ARENA_HALF_SPAN, ARENA_HALF_SPAN);
+        f.pos.y = clamp(f.pos.y, floorY, SKY_CEILING_Y);
+        if (!isFiniteVec3(f.pos) || !isFiniteVec3(f.vel)) {
+          this.telemetry.nanDetected = true;
+          f.pos = v3(0, floorY + 1.0, 0);
+          f.vel = v3(0, 0, 0);
+        }
         this.telemetry.clipsPlayed.add(f.animClip);
+      }
+
+      // Clear lingering beams & Ki orbs cleanly after brief dramatic KO finish
+      if (this.koTicks >= 18) {
+        this.beamClash.beams = [];
+        this.beamClash.clash.active = false;
+      }
+      if (this.kiProjectiles.length > 0) {
+        this.kiProjectiles = this.koTicks >= 24
+          ? []
+          : this.kiProjectiles.map((p) => ({ ...p, pos: vAdd(p.pos, vScale(p.vel, dt)) }));
       }
       return this.events;
     }
@@ -949,13 +1009,20 @@ export class DBZBattleSimulation {
   _checkWinCondition() {
     if (this.fighters[0].hp <= 0 || this.fighters[1].hp <= 0) {
       this.matchOver = true;
+      this.koTicks = 0;
       this.winnerSlot = this.fighters[0].hp > this.fighters[1].hp ? 0 : 1;
       const loser = this.fighters[1 - this.winnerSlot];
       const winner = this.fighters[this.winnerSlot];
       loser.state = 'ko';
       loser.animClip = 'Hitstun';
+      // Ensure a dramatic KO knockback tumble even if finishing blow was a jab or Ki orb
+      if (vLen(loser.vel) < 8.0) {
+        const away = vNorm(vSub(loser.pos, winner.pos), { x: 0, y: 0, z: 1 });
+        loser.vel = vAdd(vScale(away, 14.0), v3(0, 4.5, 0));
+      }
       winner.state = 'victory';
       winner.animClip = 'Victory';
+      this.beamClash.clash.active = false;
       this.telemetry.clipsPlayed.add('Victory');
       this._emit({ type: 'match_over', winnerSlot: this.winnerSlot });
     }

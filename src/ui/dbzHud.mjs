@@ -13,27 +13,39 @@
  */
 
 import { FIGHTERS_DATA, FIGHTER_IDS, ZONES_DATA } from '../sim/fightersData.mjs';
+import { DEFAULT_PLAYER_SKILL, getSkillTierLabel } from '../sim/dynamicDifficulty.mjs';
 import { AAA_SVG_ICONS } from './aaa_ui_ux_studio_kit.mjs';
 
 const SAVE_KEY = 'dbz_sparking_horizon_save_v1';
 
 export function loadProgression() {
-  try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) return JSON.parse(raw);
-  } catch (_) {}
-  return {
+  const defaults = {
     zeni: 1500,
     battlePower: 9001,
     wins: 0,
     beamClashesWon: 0,
     rocksShattered: 0,
+    playerSkill01: DEFAULT_PLAYER_SKILL,
+    winStreak: 0,
+    lossStreak: 0,
     perks: {
       kiOverdriveLvl: 0,
       saiyanZenkaiLvl: 0,
       vanishMasteryLvl: 0,
     },
   };
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        ...defaults,
+        ...parsed,
+        perks: { ...defaults.perks, ...(parsed.perks || {}) },
+      };
+    }
+  } catch (_) {}
+  return defaults;
 }
 
 export function saveProgression(prog) {
@@ -81,6 +93,7 @@ export class DBZBattleHud {
     onQualityChange = () => {},
     onVolumeChange = () => {},
     onRestart = () => {},
+    onReturnToTitle = () => {},
     onTouchInput = () => {},
     onUpgradePerk = () => {},
   } = {}) {
@@ -95,6 +108,7 @@ export class DBZBattleHud {
       onQualityChange,
       onVolumeChange,
       onRestart,
+      onReturnToTitle,
       onTouchInput,
       onUpgradePerk,
     };
@@ -103,7 +117,7 @@ export class DBZBattleHud {
     this.selectedFighter0 = 'goku';
     this.selectedFighter1 = 'vegeta';
     this.selectedZone = 'wasteland';
-    this.selectedDiff = 'super_warrior';
+    this.selectedDiff = 'dynamic';
     this.progression = loadProgression();
     this.synth = createUiSynth();
     this.showFpsOverlay = new URLSearchParams(window.location.search).get('agent') === '1';
@@ -340,9 +354,51 @@ export class DBZBattleHud {
       .dbz-tbtn { height:44px; clip-path:var(--dbz-plate-sm); border:1px solid rgba(255,255,255,0.24); background:rgba(6,10,20,0.8); color:#f8fafc; font-family:var(--dbz-ui); font-size:10px; font-weight:800; cursor:pointer; }
       .dbz-tbtn.gold { border-color:var(--dbz-gold); color:var(--dbz-gold-hi); }
 
-      /* === PAUSE / CONTROLS BLADE === */
+      /* === PAUSE / CONTROLS BLADE & POST-MATCH KO OVERLAY === */
+      #dbz-settings-blade {
+        z-index:55;
+        background:linear-gradient(90deg, rgba(5,9,18,0.96) 0%, rgba(5,9,18,0.88) 48%, rgba(5,9,18,0.52) 100%);
+        backdrop-filter:blur(6px);
+      }
       .dbz-ctrl-table { display:grid; grid-template-columns:1fr 1fr; gap:5px 12px; font-size:11px; color:#cbd5e1; margin:6px 0 12px; }
       .dbz-ctrl-key { color:var(--dbz-gold-hi); font-weight:800; margin-right:5px; }
+
+      .dbz-ko-overlay {
+        position:fixed; inset:0; z-index:42; display:none; align-items:flex-end; justify-content:center;
+        padding:0 18px 34px; pointer-events:none;
+        background:linear-gradient(180deg, rgba(5,9,18,0.0) 35%, rgba(5,9,18,0.78) 100%);
+      }
+      .dbz-ko-card {
+        pointer-events:auto; width:560px; max-width:94vw; padding:20px 26px 18px;
+        background:linear-gradient(135deg, rgba(7,12,24,0.94), rgba(15,23,42,0.88));
+        border-top:3px solid var(--dbz-gold-hi); border-left:4px solid var(--dbz-gold);
+        clip-path:var(--dbz-plate); box-shadow:0 16px 42px rgba(0,0,0,0.72);
+        backdrop-filter:blur(10px); display:flex; flex-direction:column; gap:12px;
+      }
+      .dbz-ko-card.defeat { border-top-color:#f97316; border-left-color:#ef4444; }
+      .dbz-ko-header { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+      .dbz-ko-title {
+        font-family:var(--dbz-display); font-size:30px; letter-spacing:0.08em; text-transform:uppercase;
+        color:var(--dbz-gold-hi); transform:skewX(-7deg); text-shadow:0 3px 16px rgba(245,158,11,0.5);
+      }
+      .dbz-ko-card.defeat .dbz-ko-title { color:#fca5a5; text-shadow:0 3px 16px rgba(239,68,68,0.55); }
+      .dbz-ko-sub { font-size:12px; font-weight:700; letter-spacing:0.14em; color:#cbd5e1; text-transform:uppercase; }
+      .dbz-ko-stats { display:flex; flex-wrap:wrap; gap:8px; }
+      .dbz-ko-pill {
+        padding:5px 11px; clip-path:var(--dbz-plate-sm);
+        background:rgba(30,41,59,0.78); border-left:2px solid var(--dbz-cyan);
+        font-size:11px; font-weight:700; letter-spacing:0.08em; color:#e2e8f0; text-transform:uppercase;
+      }
+      .dbz-ko-pill.gold { border-left-color:var(--dbz-gold-hi); color:var(--dbz-gold-hi); }
+      .dbz-ko-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:2px; }
+      .dbz-ko-actions .dbz-btn { flex:1; min-width:130px; padding:11px 16px; font-size:13px; }
+
+      .dbz-mobile-menu-btn {
+        display:none; position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:34;
+        pointer-events:auto; cursor:pointer; padding:4px 12px; border:1px solid rgba(251,191,36,0.55);
+        clip-path:var(--dbz-plate-sm); background:rgba(6,10,20,0.84); color:var(--dbz-gold-hi);
+        font-family:var(--dbz-display); font-size:10px; letter-spacing:0.12em; text-transform:uppercase;
+      }
 
       @media (max-width: 760px) {
         .dbz-top-hud { top:10px; left:10px; right:10px; gap:6px; }
@@ -351,9 +407,14 @@ export class DBZBattleHud {
         .dbz-fname { font-size:11px; }
         .dbz-skill-dock { display:none; }
         .dbz-touch-pad { display:block; }
+        .dbz-mobile-menu-btn { display:block; }
         .dbz-callout { top:14%; font-size:20px; line-height:1.15; letter-spacing:0.06em; }
         .dbz-context-prompt { bottom:126px; font-size:11px; padding:5px 14px; }
         .dbz-grid-4 { grid-template-columns:repeat(2,1fr); }
+        .dbz-ko-overlay { padding:0 10px 24px; }
+        .dbz-ko-card { padding:16px 16px 14px; }
+        .dbz-ko-title { font-size:22px; }
+        #dbz-settings-blade .dbz-blade { padding-top:78px; }
       }
     `;
     document.head.appendChild(style);
@@ -385,6 +446,7 @@ export class DBZBattleHud {
         </div>
 
         <div class="dbz-fps-badge" id="dbz-fps-badge" title="Pause / Settings (Esc)">60 FPS</div>
+        <button class="dbz-mobile-menu-btn" id="dbz-mobile-menu-btn" type="button">MENU</button>
 
         <div class="dbz-fighter-card right" id="dbz-p1-card">
           <div class="dbz-portrait-frame">
@@ -456,6 +518,21 @@ export class DBZBattleHud {
           <button class="dbz-tbtn gold" data-t="transform">SSJ</button>
         </div>
       </div>
+
+      <div class="dbz-ko-overlay" id="dbz-ko-overlay">
+        <div class="dbz-ko-card" id="dbz-ko-card">
+          <div class="dbz-ko-header">
+            <div class="dbz-ko-title" id="dbz-ko-title">VICTORY</div>
+            <div class="dbz-ko-sub" id="dbz-ko-sub">GOKU WINS</div>
+          </div>
+          <div class="dbz-ko-stats" id="dbz-ko-stats"></div>
+          <div class="dbz-ko-actions">
+            <button class="dbz-btn" id="btn-ko-rematch" type="button">REMATCH [ENTER]</button>
+            <button class="dbz-btn sec" id="btn-ko-arena" type="button">SWITCH ARENA</button>
+            <button class="dbz-btn sec" id="btn-ko-title" type="button">TITLE SCREEN</button>
+          </div>
+        </div>
+      </div>
     `;
     document.body.appendChild(this.root);
 
@@ -496,9 +573,10 @@ export class DBZBattleHud {
               <option value="piccolo">VS PICCOLO</option>
               <option value="goku">VS GOKU</option>
             </select>
-            <select class="dbz-select" id="dbz-diff-sel" title="CPU Tier">
-              <option value="z_fighter">Z-FIGHTER</option>
-              <option value="super_warrior" selected>SUPER WARRIOR</option>
+            <select class="dbz-select" id="dbz-diff-sel" title="CPU Difficulty">
+              <option value="dynamic" selected>ADAPTIVE (DYNAMIC)</option>
+              <option value="z_fighter">Z-FIGHTER (CASUAL)</option>
+              <option value="super_warrior">SUPER WARRIOR</option>
               <option value="sparking_master">SPARKING MASTER</option>
             </select>
           </div>
@@ -527,6 +605,7 @@ export class DBZBattleHud {
 
     // Esc Pause & Full Controls Blade
     this.settings = document.createElement('div');
+    this.settings.id = 'dbz-settings-blade';
     this.settings.className = 'dbz-blade-backdrop';
     this.settings.style.display = 'none';
     this.settings.innerHTML = `
@@ -617,7 +696,8 @@ export class DBZBattleHud {
 
   _renderCapsules() {
     const p = this.progression;
-    this.lobby.querySelector('#dbz-bp-readout').textContent = `BP ${p.battlePower.toLocaleString()} · ZENI ${p.zeni.toLocaleString()} · WINS ${p.wins}`;
+    const cpuRank = getSkillTierLabel(p.playerSkill01);
+    this.lobby.querySelector('#dbz-bp-readout').textContent = `BP ${p.battlePower.toLocaleString()} · ZENI ${p.zeni.toLocaleString()} · WINS ${p.wins} · CPU ${cpuRank}`;
     const list = this.lobby.querySelector('#dbz-capsules-list');
     const items = [
       { key: 'kiOverdriveLvl', title: 'KI OVERDRIVE', desc: '+15% Ki Charge', cost: 400 },
@@ -745,6 +825,30 @@ export class DBZBattleHud {
     this.root.querySelector('#dbz-clash-mash-btn').addEventListener('click', () => this.callbacks.onTouchInput('clashMash', true));
     this.root.querySelector('#dbz-clash-surge-btn').addEventListener('click', () => this.callbacks.onTouchInput('clashSurge', true));
     this.root.querySelector('#dbz-fps-badge').addEventListener('click', () => this.toggleSettings());
+    this.root.querySelector('#dbz-mobile-menu-btn')?.addEventListener('click', () => {
+      this.synth.hover();
+      this.toggleSettings();
+    });
+
+    // Post-Match KO / Victory Overlay buttons
+    this.root.querySelector('#btn-ko-rematch')?.addEventListener('click', () => {
+      this.synth.confirm();
+      this.hideMatchResult();
+      this.callbacks.onRestart();
+    });
+    this.root.querySelector('#btn-ko-arena')?.addEventListener('click', () => {
+      this.synth.confirm();
+      this.hideMatchResult();
+      const nextZone = this.selectedZone === 'wasteland' ? 'namek' : 'wasteland';
+      this.selectedZone = nextZone;
+      this.lobby.querySelectorAll('[data-zone]').forEach((x) => x.classList.toggle('active', x.dataset.zone === nextZone));
+      this.callbacks.onSwitchZone(nextZone);
+    });
+    this.root.querySelector('#btn-ko-title')?.addEventListener('click', () => {
+      this.synth.back();
+      this.hideMatchResult();
+      this.callbacks.onReturnToTitle();
+    });
 
     // Touch controls for 390x844 mobile portrait
     this.root.querySelectorAll('[data-t]').forEach((btn) => {
@@ -766,7 +870,8 @@ export class DBZBattleHud {
     this.settings.querySelector('#btn-settings-lobby').addEventListener('click', () => {
       this.synth.back();
       this.toggleSettings(false);
-      this.showLobby();
+      this.hideMatchResult();
+      this.callbacks.onReturnToTitle();
     });
     this.settings.querySelector('#dbz-qual-sel').addEventListener('change', (e) => this.callbacks.onQualityChange(e.target.value));
     this.settings.querySelector('#dbz-vol-rng').addEventListener('input', (e) => this.callbacks.onVolumeChange(Number(e.target.value) / 100));
@@ -774,6 +879,15 @@ export class DBZBattleHud {
       this.showFpsOverlay = Boolean(e.target.checked);
     });
     window.addEventListener('keydown', (e) => {
+      const koOverlay = this.root.querySelector('#dbz-ko-overlay');
+      const koVisible = koOverlay && koOverlay.style.display === 'flex';
+      if (e.key === 'Enter' && koVisible && this.lobby.style.display === 'none' && this.settings.style.display === 'none') {
+        e.preventDefault();
+        this.synth.confirm();
+        this.hideMatchResult();
+        this.callbacks.onRestart();
+        return;
+      }
       if (e.key === 'Escape' && this.lobby.style.display === 'none') {
         this.synth.back();
         this.toggleSettings();
@@ -781,12 +895,54 @@ export class DBZBattleHud {
     });
   }
 
+  showMatchResult({
+    won = false,
+    winnerName = 'GOKU',
+    zeniReward = 250,
+    bpReward = 250,
+    hitsLanded = 0,
+    ddaSummary = null,
+    modeLabel = 'SOLO',
+  } = {}) {
+    if (this.lobby.style.display !== 'none' || this.root.style.display === 'none') return;
+    const overlay = this.root.querySelector('#dbz-ko-overlay');
+    const card = this.root.querySelector('#dbz-ko-card');
+    const title = this.root.querySelector('#dbz-ko-title');
+    const sub = this.root.querySelector('#dbz-ko-sub');
+    const stats = this.root.querySelector('#dbz-ko-stats');
+    if (!overlay || !card) return;
+
+    card.classList.toggle('defeat', !won);
+    title.textContent = won ? 'VICTORY' : 'K.O. — DEFEAT';
+    sub.textContent = `${String(winnerName).toUpperCase()} WINS`;
+
+    const pills = [
+      `<span class="dbz-ko-pill gold">+${zeniReward} ZENI · +${bpReward} BP</span>`,
+      `<span class="dbz-ko-pill">HITS LANDED: ${hitsLanded}</span>`,
+    ];
+    if (ddaSummary && ddaSummary.tierLabel) {
+      const arrow = ddaSummary.delta > 0.01 ? 'UP' : ddaSummary.delta < -0.01 ? 'EASED' : 'STEADY';
+      pills.push(`<span class="dbz-ko-pill">ADAPTIVE CPU (${arrow}): ${ddaSummary.tierLabel}</span>`);
+    } else if (modeLabel) {
+      pills.push(`<span class="dbz-ko-pill">${modeLabel}</span>`);
+    }
+    stats.innerHTML = pills.join('');
+    overlay.style.display = 'flex';
+  }
+
+  hideMatchResult() {
+    const overlay = this.root.querySelector('#dbz-ko-overlay');
+    if (overlay) overlay.style.display = 'none';
+  }
+
   hideLobby() {
     this.lobby.style.display = 'none';
+    this.hideMatchResult();
     this._syncHudVisibility(true);
   }
 
   showLobby() {
+    this.hideMatchResult();
     this._renderCapsules();
     this.lobby.style.display = 'flex';
     this._syncHudVisibility(false);
@@ -799,7 +955,10 @@ export class DBZBattleHud {
 
   setLookDevCleanMode(hidden) {
     this.root.style.display = hidden ? 'none' : 'block';
-    if (hidden) this.lobby.style.display = 'none';
+    if (hidden) {
+      this.lobby.style.display = 'none';
+      this.hideMatchResult();
+    }
   }
 
   setOnlineStatus({ transport, rttMs, roomCode, waiting, error } = {}) {
@@ -826,13 +985,18 @@ export class DBZBattleHud {
     }, 1150);
   }
 
-  recordMatchOutcome(won, rocksShattered = 0, beamClashes = 0) {
+  recordMatchOutcome(won, rocksShattered = 0, beamClashes = 0, ddaSummary = null) {
     const p = this.progression;
     p.zeni += won ? 650 : 250;
     p.battlePower += won ? 900 : 250;
     if (won) p.wins++;
     p.rocksShattered += rocksShattered;
     p.beamClashesWon += beamClashes;
+    if (ddaSummary && Number.isFinite(ddaSummary.nextSkill01)) {
+      p.playerSkill01 = ddaSummary.nextSkill01;
+      p.winStreak = ddaSummary.winStreak ?? p.winStreak;
+      p.lossStreak = ddaSummary.lossStreak ?? p.lossStreak;
+    }
     saveProgression(p);
     this._renderCapsules();
   }
