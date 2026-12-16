@@ -52,48 +52,54 @@ def enhance_anime_texture_clean(im: Image.Image, fighter_id: str) -> Image.Image
     sat = (mx - mn) / np.maximum(mx, 1e-4)
 
     is_warm_skin = (r > g * 1.06) & (g > b * 1.04) & (r > 0.30) & (sat < 0.56) & ((r / np.maximum(b, 0.02)) < 2.85)
-    is_skin_or_white = is_warm_skin | (mn > 0.66)
+    is_frieza_carapace = (fighter_id == "frieza") & (rsat < 0.24) & (gray > 0.34)
+    is_piccolo_green = (fighter_id == "piccolo") & (rg > rr * 1.06) & (rg > rb * 1.15)
+    is_skin_or_white = is_warm_skin | (mn > 0.66) | is_frieza_carapace | is_piccolo_green
     is_orange_gi = (rr > 0.56) & (rb < 0.32) & (rsat > 0.56) & ((rr / np.maximum(rb, 0.02)) > 2.35)
     is_navy_cloth = (rb > rr * 1.10) & (rsat > 0.22)
 
-    # Completely eliminate chalk-white baked glare blotches (back-of-neck, rear right bicep) AND muddy AO smudges on Goku/Vegeta skin islands!
-    # (Strictly preserves black hair/linework via gray > 0.22 and preserves orange gi, navy undershirt/wristbands, Kame badge & white armor!)
+    # Clean ONLY isolated chalk-white glare patches & muddy gray-brown rear-arm AO smudges while keeping natural face/muscle shading crisp!
     if fighter_id == "goku":
-        # Expand from raw_warm_skin across adjacent neutral chalk-white specular patches (RGB ~245,245,245) on neck/arms!
         non_cloth_non_ink = (~is_orange_gi) & (~is_navy_cloth) & (gray > 0.22)
-        goku_skin = raw_warm_skin.copy()
-        for _ in range(3):
-            dil = np.asarray(Image.fromarray((goku_skin * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(55))) > 128
-            goku_skin = goku_skin | (dil & non_cloth_non_ink & (rsat < 0.56))
-        # Low-frequency smooth shading preserves natural deltoid/bicep volume with ZERO white-vs-tan blotches!
-        im_soft = im.filter(ImageFilter.GaussianBlur(radius=14.0))
-        arr_soft = np.asarray(im_soft, dtype=np.float32) / 255.0
-        luma_soft = 0.2126 * arr_soft[:, :, 0] + 0.7152 * arr_soft[:, :, 1] + 0.0722 * arr_soft[:, :, 2]
-        shade = np.clip(0.86 + (luma_soft - 0.64) * 0.32, 0.80, 1.02)
-        # Authentic Plate 04 warm sunlit anime Saiyan peach skin (zero chalk-white, zero gray-brown!)
-        base_peach = np.array([0.92, 0.72, 0.56], dtype=np.float32)
-        unified_skin = np.clip(base_peach[None, None, :] * shade[:, :, None], 0.0, 1.0)
-        # Keep crisp dark anatomical creases (gray <= 0.22) untouched; unify all lit/chalk/muddy skin smoothly!
-        is_goku_skin_px = goku_skin & non_cloth_non_ink
-        arr = np.where(is_goku_skin_px[:, :, None], arr_raw * 0.10 + unified_skin * 0.90, arr)
-        skin_island = skin_island | goku_skin
+        base_peach = clean_skin_median * 0.55 + np.array([0.92, 0.73, 0.58], dtype=np.float32) * 0.45
+        shaded_peach = np.clip(base_peach * np.array([0.88, 0.82, 0.78], dtype=np.float32), 0.0, 1.0)
+        # 1. Neutral chalk-white specular patches strictly inside dilated skin islands (never eyes or gi!)
+        is_chalk_glare = skin_island & non_cloth_non_ink & (rsat < 0.08) & (gray > 0.88)
+        # 2. Muddy gray-brown AO blotches on rear arms/neck
+        is_muddy_ao = (
+            skin_island & non_cloth_non_ink & (gray > 0.16) & (gray < 0.58) & (rsat < 0.36)
+            & ((~raw_warm_skin) | (rr < clean_skin_median[0] * 0.72))
+        )
+        arr = np.where(is_chalk_glare[:, :, None], arr_raw * 0.22 + base_peach[None, None, :] * 0.78, arr)
+        arr = np.where(is_muddy_ao[:, :, None], arr_raw * 0.28 + shaded_peach[None, None, :] * 0.72, arr)
+        # Keep healthy warm skin smooth without flattening natural anatomical shadow planes!
+        is_healthy_skin = raw_warm_skin & (~is_chalk_glare) & (~is_muddy_ao)
+        arr = np.where(is_healthy_skin[:, :, None], arr_raw * 0.72 + arr_smooth * 0.28, arr)
     elif fighter_id == "vegeta":
         warm_peach_ref = np.array([0.94, 0.75, 0.60], dtype=np.float32)
-        target_skin = clean_skin_median * 0.35 + warm_peach_ref * 0.65
+        target_skin = clean_skin_median * 0.45 + warm_peach_ref * 0.55
         warm_shaded_skin = np.clip(target_skin * np.array([0.89, 0.82, 0.77], dtype=np.float32), 0.0, 1.0)
         is_white_armor = (rmn > 0.76) & (rsat < 0.14)
         is_muddy_skin_smudge = (
             skin_island & (~is_orange_gi) & (~is_navy_cloth) & (~is_white_armor) &
-            (gray > 0.13) & (gray < 0.66) & (sat < 0.54) &
-            ((~is_warm_skin) | (rr < clean_skin_median[0] * 0.78))
+            (gray > 0.13) & (gray < 0.62) & (sat < 0.46) &
+            ((~is_warm_skin) | (rr < clean_skin_median[0] * 0.74))
         )
-        arr = np.where(is_muddy_skin_smudge[:, :, None], arr_raw * 0.14 + warm_shaded_skin[None, None, :] * 0.86, arr)
-        is_lit_skin = is_warm_skin & (~is_white_armor) & (rr >= clean_skin_median[0] * 0.78)
-        warmed_lit = np.clip((arr_raw * 0.65 + arr_smooth * 0.35) * np.array([1.03, 0.94, 0.86], dtype=np.float32), 0.0, 1.0)
+        arr = np.where(is_muddy_skin_smudge[:, :, None], arr_raw * 0.20 + warm_shaded_skin[None, None, :] * 0.80, arr)
+        is_lit_skin = is_warm_skin & (~is_white_armor) & (rr >= clean_skin_median[0] * 0.74)
+        warmed_lit = np.clip((arr_raw * 0.72 + arr_smooth * 0.28) * np.array([1.02, 0.95, 0.88], dtype=np.float32), 0.0, 1.0)
         arr = np.where(is_lit_skin[:, :, None], warmed_lit, arr)
+    elif fighter_id == "frieza":
+        # Clean dark blue-gray Hunyuan3D speckle artifacts on Frieza's white porcelain bio-armor & face while preserving purple dome/gems!
+        local_bright = np.asarray(im.convert("L").filter(ImageFilter.MaxFilter(9)), dtype=np.float32) / 255.0
+        med_arr = np.asarray(im.filter(ImageFilter.MedianFilter(size=5)), dtype=np.float32) / 255.0
+        is_purple_gem = (rr > rg * 1.10) & (rb > rg * 1.15) & (rsat > 0.24)
+        is_frieza_speck = (~is_purple_gem) & (local_bright > 0.72) & (gray > 0.14) & (gray < 0.62) & (rsat < 0.30) & (rb >= rr * 0.92)
+        arr = np.where(is_frieza_speck[:, :, None], med_arr * 0.35 + np.array([0.84, 0.87, 0.90], dtype=np.float32)[None, None, :] * 0.65, arr)
+        arr = np.where((is_frieza_carapace & (~is_purple_gem))[:, :, None], arr_raw * 0.70 + arr_smooth * 0.30, arr)
     else:
-        # Piccolo / Frieza: keep original silky-clean skin/carapace
-        arr = np.where(is_warm_skin[:, :, None], arr_raw * 0.65 + arr_smooth * 0.35, arr)
+        # Piccolo: keep crisp green Namekian skin and clean pink muscle pads without heavy blur
+        arr = np.where(is_piccolo_green[:, :, None], arr_raw * 0.75 + arr_smooth * 0.25, arr)
 
     # Crisp anime ink crease & organic woven canvas/gi cloth micro-texture ONLY on costume fabric (ZERO periodic moire, 0.0 on skin!)
     gx = np.abs(np.roll(gray, -1, axis=1) - np.roll(gray, 1, axis=1))

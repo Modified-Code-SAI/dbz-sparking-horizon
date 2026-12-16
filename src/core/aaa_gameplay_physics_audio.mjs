@@ -496,9 +496,724 @@ export class AAAProceduralAudioStudio {
     const nd = this._noiseBuf.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2.0 - 1.0;
 
+    // Warm 1/f Pink-Noise buffer (Paul Kellet filter) for organic air whooshes, plasma wind roars & thunder rumbles!
+    this._pinkNoiseBuf = this.ctx.createBuffer(1, rate * 2, rate);
+    const pd = this._pinkNoiseBuf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < pd.length; i++) {
+      const white = Math.random() * 2.0 - 1.0;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      pd[i] = Math.max(-1.0, Math.min(1.0, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.14));
+      b6 = white * 0.115926;
+    }
+
+    // Soft-clipping analog saturator curve for punchy sub-bass impacts & roaring plasma beams
+    this._satCurve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const x = (i * 2) / 255 - 1;
+      this._satCurve[i] = Math.tanh(x * 2.8);
+    }
+
+    this._auraLoop = null;
+    this._clashLoop = null;
+    this._sparkCooldown = 0;
+
     this.unlocked = true;
     this._startAdaptiveMusicLoop();
     return true;
+  }
+
+  _makeSaturator() {
+    const ws = this.ctx.createWaveShaper();
+    ws.curve = this._satCurve;
+    ws.oversample = '2x';
+    return ws;
+  }
+
+  _playNoiseBurst({ out, start, dur, pink = true, filterType = 'bandpass', f0 = 1200, f1 = 400, q = 1.6, gain = 0.4, attack = 0.008 }) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = pink ? this._pinkNoiseBuf : this._noiseBuf;
+    src.loop = true;
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = filterType;
+    filt.frequency.setValueAtTime(Math.max(30, f0), start);
+    filt.frequency.exponentialRampToValueAtTime(Math.max(30, f1), start + Math.max(0.02, dur));
+    filt.Q.value = q;
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0008, start);
+    env.gain.linearRampToValueAtTime(Math.max(0.002, gain), start + attack);
+    env.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+    src.connect(filt);
+    filt.connect(env);
+    env.connect(out);
+    src.start(start, Math.random() * 0.9);
+    src.stop(start + dur + 0.03);
+  }
+
+  /**
+   * Hidenori Arai / Fizz Sound Creation Inspired Multi-Layer DBZ Procedural Sound Synthesizer!
+   * 14 acoustically distinct patches correlated 1:1 with martial-arts punches/kicks, Ki volleys,
+   * Frieza Death Beams, Kamehameha/Makankosappo charges & discharges, Shunkan-Ido teleports,
+   * Dragon Dash sonic booms, Super Saiyan lightning awakenings, ground-bounces, and rock shatters.
+   */
+  playDBZEvent(kind, worldPos = null, opts = {}) {
+    if (!this.unlocked || !this.ctx) return;
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    const now = this.ctx.currentTime;
+    const intensity = Math.max(0.15, Math.min(1.3, opts.intensity ?? 1.0));
+    const jitter = 0.93 + Math.random() * 0.14;
+    const out = this._spatialTarget(worldPos, this.buses.sfx);
+
+    if (kind === 'melee_whiff') {
+      const stepPitch = 1.0 + ((opts.comboStep || 1) - 1) * 0.08;
+      const isKick = (opts.comboStep || 1) >= 3 || opts.isHeavy;
+      this._playNoiseBurst({
+        out,
+        start: now,
+        dur: isKick ? 0.16 : 0.11,
+        pink: true,
+        filterType: 'bandpass',
+        f0: (isKick ? 340 : 520) * stepPitch * jitter,
+        f1: (isKick ? 1380 : 1650) * stepPitch * jitter,
+        q: 2.4,
+        gain: (isKick ? 0.36 : 0.26) * intensity,
+        attack: 0.014,
+      });
+      // Low air displacement puff
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime((isKick ? 135 : 170) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.09);
+      g.gain.setValueAtTime(0.16 * intensity, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
+      osc.connect(g).connect(out);
+      osc.start(now);
+      osc.stop(now + 0.11);
+      return;
+    }
+
+    if (kind === 'melee_hit_light') {
+      // 1. High-speed martial-arts transient snap (Arai signature pitch-drop crack!)
+      const snapOsc = this.ctx.createOscillator();
+      const snapG = this.ctx.createGain();
+      snapOsc.type = 'triangle';
+      snapOsc.frequency.setValueAtTime(1920 * jitter, now);
+      snapOsc.frequency.exponentialRampToValueAtTime(185 * jitter, now + 0.022);
+      snapG.gain.setValueAtTime(0.55 * intensity, now);
+      snapG.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+      snapOsc.connect(snapG).connect(out);
+      snapOsc.start(now);
+      snapOsc.stop(now + 0.038);
+
+      // 2. Crisp gi/flesh slap crack noise
+      this._playNoiseBurst({
+        out, start: now, dur: 0.045, pink: false, filterType: 'bandpass',
+        f0: 2500 * jitter, f1: 880, q: 1.4, gain: 0.44 * intensity, attack: 0.002,
+      });
+
+      // 3. Punchy saturated sub-bass body thud
+      const bodyOsc = this.ctx.createOscillator();
+      const sat = this._makeSaturator();
+      const bodyG = this.ctx.createGain();
+      bodyOsc.type = 'sine';
+      bodyOsc.frequency.setValueAtTime(175 * jitter, now);
+      bodyOsc.frequency.exponentialRampToValueAtTime(46, now + 0.11);
+      bodyG.gain.setValueAtTime(0.68 * intensity, now);
+      bodyG.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+      bodyOsc.connect(sat).connect(bodyG).connect(out);
+      bodyOsc.start(now);
+      bodyOsc.stop(now + 0.14);
+
+      // 4. Short superhuman speed ring tail
+      const ring = this.ctx.createOscillator();
+      const rg = this.ctx.createGain();
+      ring.type = 'sine';
+      ring.frequency.setValueAtTime(690 * jitter, now);
+      ring.frequency.exponentialRampToValueAtTime(410, now + 0.075);
+      rg.gain.setValueAtTime(0.11 * intensity, now);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      ring.connect(rg).connect(out);
+      ring.start(now);
+      ring.stop(now + 0.085);
+      return;
+    }
+
+    if (kind === 'melee_hit_heavy' || kind === 'ground_bounce') {
+      this._duckBackground(0.32);
+      const sat = this._makeSaturator();
+      // 1. Supersonic whip-crack transient
+      const crack = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      crack.type = 'sawtooth';
+      crack.frequency.setValueAtTime(3250 * jitter, now);
+      crack.frequency.exponentialRampToValueAtTime(280, now + 0.036);
+      cg.gain.setValueAtTime(0.58 * intensity, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+      crack.connect(sat).connect(cg).connect(out);
+      crack.start(now);
+      crack.stop(now + 0.055);
+
+      // 2. Chest-rattling waveshaped sub-bass drop
+      const sub = this.ctx.createOscillator();
+      const subSat = this._makeSaturator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime((kind === 'ground_bounce' ? 120 : 148) * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 0.34);
+      sg.gain.setValueAtTime(0.88 * intensity, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      sub.connect(subSat).connect(sg).connect(out);
+      sub.start(now);
+      sub.stop(now + 0.40);
+
+      // 3. Sonic-boom air tear & debris crunch
+      this._playNoiseBurst({
+        out, start: now, dur: 0.36, pink: true, filterType: 'lowpass',
+        f0: 2400, f1: 185, q: 1.2, gain: 0.62 * intensity, attack: 0.004,
+      });
+      if (kind === 'ground_bounce') {
+        for (let k = 0; k < 3; k++) {
+          this._playNoiseBurst({
+            out, start: now + 0.03 + k * 0.055, dur: 0.09, pink: false, filterType: 'bandpass',
+            f0: 950 + k * 280, f1: 420, q: 2.2, gain: 0.24 * intensity, attack: 0.003,
+          });
+        }
+      }
+      return;
+    }
+
+    if (kind === 'guard_block' || kind === 'ki_deflected') {
+      const freqs = kind === 'ki_deflected' ? [1540 * jitter, 2420 * jitter] : [1180 * jitter, 1790 * jitter];
+      for (const f of freqs) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now);
+        osc.frequency.exponentialRampToValueAtTime(f * 0.52, now + 0.095);
+        g.gain.setValueAtTime(0.28 * intensity, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.connect(g).connect(out);
+        osc.start(now);
+        osc.stop(now + 0.12);
+      }
+      const th = this.ctx.createOscillator();
+      const tg = this.ctx.createGain();
+      th.type = 'sine';
+      th.frequency.setValueAtTime(240 * jitter, now);
+      th.frequency.exponentialRampToValueAtTime(88, now + 0.07);
+      tg.gain.setValueAtTime(0.36 * intensity, now);
+      tg.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+      th.connect(tg).connect(out);
+      th.start(now);
+      th.stop(now + 0.085);
+      return;
+    }
+
+    if (kind === 'z_vanish') {
+      // Iconic Hidenori Arai Shunkan-Ido / Instant Transmission bi-directional FM spatial snap!
+      const osc1 = this.ctx.createOscillator();
+      const g1 = this.ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(2950 * jitter, now);
+      osc1.frequency.exponentialRampToValueAtTime(410 * jitter, now + 0.036);
+      osc1.frequency.exponentialRampToValueAtTime(3480 * jitter, now + 0.072);
+      osc1.frequency.exponentialRampToValueAtTime(760 * jitter, now + 0.115);
+      g1.gain.setValueAtTime(0.46 * intensity, now);
+      g1.gain.exponentialRampToValueAtTime(0.001, now + 0.125);
+      osc1.connect(g1).connect(out);
+      osc1.start(now);
+      osc1.stop(now + 0.13);
+
+      // FM harmonic carrier giving that crisp space-time tear metallic edge
+      const mod = this.ctx.createOscillator();
+      const modG = this.ctx.createGain();
+      mod.frequency.setValueAtTime(640, now);
+      modG.gain.setValueAtTime(980, now);
+      modG.gain.exponentialRampToValueAtTime(40, now + 0.11);
+      mod.connect(modG).connect(osc1.frequency);
+      mod.start(now);
+      mod.stop(now + 0.12);
+
+      this._playNoiseBurst({
+        out, start: now, dur: 0.085, pink: false, filterType: 'bandpass',
+        f0: 2100, f1: 780, q: 5.5, gain: 0.34 * intensity, attack: 0.003,
+      });
+      return;
+    }
+
+    if (kind === 'ki_blast_orb') {
+      // Punchy DBZ palm plasma discharge
+      const osc = this.ctx.createOscillator();
+      const filt = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(960 * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(205 * jitter, now + 0.14);
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(1650 * jitter, now);
+      filt.frequency.exponentialRampToValueAtTime(440, now + 0.14);
+      filt.Q.value = 2.0;
+      g.gain.setValueAtTime(0.42 * intensity, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(filt).connect(g).connect(out);
+      osc.start(now);
+      osc.stop(now + 0.17);
+
+      const punch = this.ctx.createOscillator();
+      const pg = this.ctx.createGain();
+      punch.type = 'sine';
+      punch.frequency.setValueAtTime(185 * jitter, now);
+      punch.frequency.exponentialRampToValueAtTime(66, now + 0.085);
+      pg.gain.setValueAtTime(0.38 * intensity, now);
+      pg.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+      punch.connect(pg).connect(out);
+      punch.start(now);
+      punch.stop(now + 0.10);
+
+      this._playNoiseBurst({
+        out, start: now, dur: 0.12, pink: false, filterType: 'bandpass',
+        f0: 2600, f1: 820, q: 1.8, gain: 0.25 * intensity, attack: 0.003,
+      });
+      return;
+    }
+
+    if (kind === 'death_beam') {
+      // Frieza razor-sharp high-voltage ring-modulated fingertip laser whip!
+      const c1 = this.ctx.createOscillator();
+      const c2 = this.ctx.createOscillator();
+      const rm = this.ctx.createOscillator();
+      const rmG = this.ctx.createGain();
+      const g = this.ctx.createGain();
+      c1.type = 'sawtooth';
+      c2.type = 'square';
+      c1.frequency.setValueAtTime(2480 * jitter, now);
+      c1.frequency.exponentialRampToValueAtTime(520 * jitter, now + 0.16);
+      c2.frequency.setValueAtTime(3620 * jitter, now);
+      c2.frequency.exponentialRampToValueAtTime(780 * jitter, now + 0.16);
+      rm.frequency.setValueAtTime(48, now);
+      rmG.gain.setValueAtTime(340, now);
+      rm.connect(rmG).connect(c1.frequency);
+
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2200, now);
+      hp.frequency.exponentialRampToValueAtTime(750, now + 0.16);
+      hp.Q.value = 2.4;
+
+      g.gain.setValueAtTime(0.46 * intensity, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      c1.connect(hp);
+      c2.connect(hp);
+      hp.connect(g).connect(out);
+      c1.start(now); c2.start(now); rm.start(now);
+      c1.stop(now + 0.19); c2.stop(now + 0.19); rm.stop(now + 0.19);
+      this._playNoiseBurst({
+        out, start: now, dur: 0.06, pink: false, filterType: 'highpass',
+        f0: 3200, f1: 1800, q: 1.0, gain: 0.28 * intensity, attack: 0.002,
+      });
+      return;
+    }
+
+    if (kind === 'beam_charge') {
+      // Hidenori Arai 3-layer Kamehameha / Galick Gun / Makankosappo charge build!
+      const dur = 0.42;
+      // Layer 1: Rising cyclical FM turbine/capacitor whine
+      const car = this.ctx.createOscillator();
+      const lfo = this.ctx.createOscillator();
+      const lfoG = this.ctx.createGain();
+      const cg = this.ctx.createGain();
+      car.type = 'sawtooth';
+      car.frequency.setValueAtTime(185 * jitter, now);
+      car.frequency.exponentialRampToValueAtTime(940 * jitter, now + dur);
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(14, now);
+      lfo.frequency.linearRampToValueAtTime(28, now + dur);
+      lfoG.gain.setValueAtTime(42, now);
+      lfoG.gain.linearRampToValueAtTime(135, now + dur);
+      lfo.connect(lfoG).connect(car.frequency);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.exponentialRampToValueAtTime(2200, now + dur);
+      bp.Q.value = 3.2;
+
+      cg.gain.setValueAtTime(0.02, now);
+      cg.gain.linearRampToValueAtTime(0.42 * intensity, now + dur * 0.88);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.04);
+      car.connect(bp).connect(cg).connect(out);
+      car.start(now); lfo.start(now);
+      car.stop(now + dur + 0.05); lfo.stop(now + dur + 0.05);
+
+      // Layer 2: Inverted-envelope rushing air suction into hands
+      this._playNoiseBurst({
+        out, start: now, dur, pink: true, filterType: 'bandpass',
+        f0: 260, f1: 2800, q: 1.5, gain: 0.36 * intensity, attack: dur * 0.78,
+      });
+
+      // Layer 3: Sub-bass gravity drone
+      const dr = this.ctx.createOscillator();
+      const dg = this.ctx.createGain();
+      dr.type = 'sine';
+      dr.frequency.setValueAtTime(56, now);
+      dr.frequency.linearRampToValueAtTime(84, now + dur);
+      dg.gain.setValueAtTime(0.08, now);
+      dg.gain.linearRampToValueAtTime(0.45 * intensity, now + dur * 0.85);
+      dg.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.05);
+      dr.connect(dg).connect(out);
+      dr.start(now);
+      dr.stop(now + dur + 0.06);
+      return;
+    }
+
+    if (kind === 'beam_fire') {
+      // Colossal Kamehameha / Galick Gun / Special Beam Cannon discharge roar!
+      this._duckBackground(0.55);
+      const dur = 0.86;
+      const isPiccolo = opts.fighterId === 'piccolo';
+      // 1. Compressed ignition shockwave boom
+      const boom = this.ctx.createOscillator();
+      const bSat = this._makeSaturator();
+      const bg = this.ctx.createGain();
+      boom.type = 'sine';
+      boom.frequency.setValueAtTime(160 * jitter, now);
+      boom.frequency.exponentialRampToValueAtTime(30, now + 0.42);
+      bg.gain.setValueAtTime(0.92 * intensity, now);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      boom.connect(bSat).connect(bg).connect(out);
+      boom.start(now);
+      boom.stop(now + 0.50);
+
+      // 2. Dual detuned plasma torrent roar (with 26Hz helical corkscrew modulation for Piccolo!)
+      const p1 = this.ctx.createOscillator();
+      const p2 = this.ctx.createOscillator();
+      p1.type = 'sawtooth';
+      p2.type = 'sawtooth';
+      p1.frequency.setValueAtTime((isPiccolo ? 410 : 230) * jitter, now);
+      p1.frequency.exponentialRampToValueAtTime(isPiccolo ? 280 : 125, now + dur);
+      p2.frequency.setValueAtTime((isPiccolo ? 620 : 345) * jitter, now);
+      p2.frequency.exponentialRampToValueAtTime(isPiccolo ? 420 : 186, now + dur);
+
+      if (isPiccolo) {
+        const helixLfo = this.ctx.createOscillator();
+        const hG = this.ctx.createGain();
+        helixLfo.frequency.value = 26.0;
+        hG.gain.value = 95.0;
+        helixLfo.connect(hG).connect(p1.frequency);
+        helixLfo.start(now);
+        helixLfo.stop(now + dur + 0.05);
+      }
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2800, now);
+      lp.frequency.exponentialRampToValueAtTime(640, now + dur);
+      lp.Q.value = 2.6;
+
+      const pSat = this._makeSaturator();
+      const pg = this.ctx.createGain();
+      pg.gain.setValueAtTime(0.01, now);
+      pg.gain.linearRampToValueAtTime(0.46 * intensity, now + 0.025);
+      pg.gain.setValueAtTime(0.42 * intensity, now + dur * 0.58);
+      pg.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      p1.connect(lp); p2.connect(lp);
+      lp.connect(pSat).connect(pg).connect(out);
+      p1.start(now); p2.start(now);
+      p1.stop(now + dur + 0.04); p2.stop(now + dur + 0.04);
+
+      // 3. Roaring jet-plasma wind noise tail
+      this._playNoiseBurst({
+        out, start: now, dur: dur + 0.08, pink: true, filterType: 'bandpass',
+        f0: 2100, f1: 360, q: 0.9, gain: 0.65 * intensity, attack: 0.012,
+      });
+      return;
+    }
+
+    if (kind === 'special_fired') {
+      // Signature Special plasma surge (Spirit Sphere / Big Bang / Hellzone / Death Ball)
+      const baseF = opts.fighterId === 'frieza' ? 115 : opts.fighterId === 'piccolo' ? 240 : 165;
+      for (const ratio of [1.0, 1.5, 2.02]) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = ratio > 1.8 ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(baseF * ratio * jitter, now);
+        osc.frequency.exponentialRampToValueAtTime(baseF * ratio * 2.6 * jitter, now + 0.14);
+        osc.frequency.exponentialRampToValueAtTime(baseF * ratio * 0.72, now + 0.38);
+        g.gain.setValueAtTime(0.24 * intensity, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
+        osc.connect(g).connect(out);
+        osc.start(now);
+        osc.stop(now + 0.42);
+      }
+      this._playNoiseBurst({
+        out, start: now, dur: 0.34, pink: true, filterType: 'bandpass',
+        f0: 1900, f1: 420, q: 1.6, gain: 0.42 * intensity, attack: 0.01,
+      });
+      return;
+    }
+
+    if (kind === 'dragon_dash' || kind === 'z_step' || kind === 'jump_launch') {
+      const dur = kind === 'dragon_dash' ? 0.34 : 0.18;
+      // Mach-cone ignition boom
+      const sub = this.ctx.createOscillator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime((kind === 'dragon_dash' ? 132 : 175) * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(44, now + dur * 0.65);
+      sg.gain.setValueAtTime((kind === 'dragon_dash' ? 0.56 : 0.34) * intensity, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.75);
+      sub.connect(sg).connect(out);
+      sub.start(now);
+      sub.stop(now + dur);
+
+      this._playNoiseBurst({
+        out, start: now, dur, pink: true, filterType: 'bandpass',
+        f0: 260, f1: kind === 'dragon_dash' ? 2350 : 1450, q: 1.4,
+        gain: (kind === 'dragon_dash' ? 0.52 : 0.32) * intensity, attack: 0.015,
+      });
+      return;
+    }
+
+    if (kind === 'super_saiyan_transform' || kind === 'sparking_overdrive') {
+      this._duckBackground(0.65);
+      // 1. Thunderous lightning crack + earth-shaking 30Hz shockwave
+      const sub = this.ctx.createOscillator();
+      const sat = this._makeSaturator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(110, now);
+      sub.frequency.exponentialRampToValueAtTime(28, now + 0.75);
+      sg.gain.setValueAtTime(0.95 * intensity, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+      sub.connect(sat).connect(sg).connect(out);
+      sub.start(now);
+      sub.stop(now + 0.88);
+
+      // 2. Shimmering golden awakening harmonic chord
+      for (const hz of [220, 329.63, 440, 659.25]) {
+        const o = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        o.type = 'sawtooth';
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(600, now);
+        lp.frequency.exponentialRampToValueAtTime(3400, now + 0.45);
+        o.frequency.setValueAtTime(hz, now);
+        o.frequency.exponentialRampToValueAtTime(hz * 1.12, now + 0.72);
+        g.gain.setValueAtTime(0.01, now);
+        g.gain.linearRampToValueAtTime(0.14 * intensity, now + 0.08);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+        o.connect(lp).connect(g).connect(out);
+        o.start(now);
+        o.stop(now + 0.85);
+      }
+
+      // 3. Roaring aura burst + 3 crackling bio-lightning snaps
+      this._playNoiseBurst({
+        out, start: now, dur: 0.85, pink: true, filterType: 'bandpass',
+        f0: 1800, f1: 320, q: 0.8, gain: 0.66 * intensity, attack: 0.01,
+      });
+      for (let k = 0; k < 3; k++) {
+        this._playNoiseBurst({
+          out, start: now + 0.08 + k * 0.14, dur: 0.045, pink: false, filterType: 'highpass',
+          f0: 3600, f1: 2400, q: 1.5, gain: 0.34 * intensity, attack: 0.002,
+        });
+      }
+      return;
+    }
+
+    if (kind === 'explosion' || kind === 'rock_shatter') {
+      this._duckBackground(0.48);
+      // 1. Massive waveshaped sub-bass shockwave
+      const sub = this.ctx.createOscillator();
+      const sat = this._makeSaturator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(122 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(24, now + 0.72);
+      sg.gain.setValueAtTime(0.92 * intensity, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+      sub.connect(sat).connect(sg).connect(out);
+      sub.start(now);
+      sub.stop(now + 0.80);
+
+      // 2. Roaring fire & shockwave rumble
+      this._playNoiseBurst({
+        out, start: now, dur: 0.88, pink: true, filterType: 'lowpass',
+        f0: 1950, f1: 145, q: 0.9, gain: 0.74 * intensity, attack: 0.006,
+      });
+
+      // 3. Cascading granular stone debris impacts for rock formations!
+      if (kind === 'rock_shatter') {
+        for (let k = 0; k < 5; k++) {
+          const delay = 0.03 + k * 0.075 + Math.random() * 0.03;
+          this._playNoiseBurst({
+            out, start: now + delay, dur: 0.085, pink: false, filterType: 'bandpass',
+            f0: 750 + k * 210, f1: 360, q: 2.8, gain: (0.34 - k * 0.04) * intensity, attack: 0.003,
+          });
+        }
+      }
+      return;
+    }
+
+    // Fallback to legacy playImpact for any unknown tag
+    this.playImpact('melee_hit', worldPos, intensity);
+  }
+
+  _ensureContinuousLoops() {
+    if (!this.ctx || !this.unlocked) return;
+    const now = this.ctx.currentTime;
+    if (!this._auraLoop) {
+      // Hidenori Arai's famous pulsing womb-heartbeat + flame-roar Ki Aura continuous synth!
+      const throbOsc = this.ctx.createOscillator();
+      throbOsc.type = 'triangle';
+      throbOsc.frequency.value = 74;
+      const throbFilt = this.ctx.createBiquadFilter();
+      throbFilt.type = 'lowpass';
+      throbFilt.frequency.value = 210;
+
+      const pulseLfo = this.ctx.createOscillator();
+      pulseLfo.type = 'sine';
+      pulseLfo.frequency.value = 8.4; // Classic pulsing DBZ Super Saiyan aura cadence!
+      const pulseDepth = this.ctx.createGain();
+      pulseDepth.gain.value = 0.35;
+
+      const pulseModGain = this.ctx.createGain();
+      pulseModGain.gain.value = 0.65;
+      pulseLfo.connect(pulseDepth).connect(pulseModGain.gain);
+
+      const windSrc = this.ctx.createBufferSource();
+      windSrc.buffer = this._pinkNoiseBuf;
+      windSrc.loop = true;
+      const windFilt = this.ctx.createBiquadFilter();
+      windFilt.type = 'bandpass';
+      windFilt.frequency.value = 520;
+      windFilt.Q.value = 1.2;
+
+      const masterGain = this.ctx.createGain();
+      masterGain.gain.setValueAtTime(0.0001, now);
+
+      throbOsc.connect(throbFilt).connect(pulseModGain);
+      windSrc.connect(windFilt).connect(pulseModGain);
+      pulseModGain.connect(masterGain).connect(this.buses.sfx);
+
+      throbOsc.start(now);
+      pulseLfo.start(now);
+      windSrc.start(now);
+      this._auraLoop = { throbOsc, pulseLfo, windFilt, masterGain };
+    }
+    if (!this._clashLoop) {
+      // Oscillating dual-beam Beam Clash struggle roar!
+      const b1 = this.ctx.createOscillator();
+      const b2 = this.ctx.createOscillator();
+      b1.type = 'sawtooth';
+      b2.type = 'sawtooth';
+      b1.frequency.value = 108;
+      b2.frequency.value = 115;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 580;
+      bp.Q.value = 2.0;
+
+      const nSrc = this.ctx.createBufferSource();
+      nSrc.buffer = this._pinkNoiseBuf;
+      nSrc.loop = true;
+      const nLp = this.ctx.createBiquadFilter();
+      nLp.type = 'lowpass';
+      nLp.frequency.value = 1400;
+
+      const sat = this._makeSaturator();
+      const masterGain = this.ctx.createGain();
+      masterGain.gain.setValueAtTime(0.0001, now);
+
+      b1.connect(bp); b2.connect(bp);
+      bp.connect(sat);
+      nSrc.connect(nLp).connect(sat);
+      sat.connect(masterGain).connect(this.buses.sfx);
+
+      b1.start(now); b2.start(now); nSrc.start(now);
+      this._clashLoop = { b1, b2, bp, masterGain };
+    }
+  }
+
+  /**
+   * Drives continuous state-reactive DBZ Ki Charge / Super Saiyan Aura & Beam Clash loops cleanly!
+   */
+  updateContinuousCombatLoops(sim, dt = 0.016, isAttract = false) {
+    if (!this.unlocked || !this.ctx || this.ctx.state !== 'running') return;
+    this._ensureContinuousLoops();
+    const now = this.ctx.currentTime;
+    const silent = isAttract || sim.matchOver;
+
+    // 1. Continuous Ki Charge / Dragon Dash / Awakened Aura Loop
+    let auraTarget = 0.0001;
+    let auraFreq = 520;
+    let pulseHz = 8.2;
+    let crackleChance = 0.0;
+    if (!silent) {
+      const f0 = sim.fighters[0];
+      const f1 = sim.fighters[1];
+      const charging = f0.state === 'ki_charge' || f1.state === 'ki_charge' || f0.state === 'transform' || f1.state === 'transform';
+      const dashing = f0.state === 'dragon_dash';
+      const awakened = f0.isAwakened || f0.sparkingMode;
+      if (charging) {
+        auraTarget = 0.34;
+        auraFreq = 860 + (f0.ki / 5.0) * 540;
+        pulseHz = 9.8;
+        crackleChance = 0.22;
+      } else if (dashing) {
+        auraTarget = 0.24;
+        auraFreq = 1150;
+        pulseHz = 11.5;
+        crackleChance = 0.08;
+      } else if (awakened) {
+        auraTarget = 0.095;
+        auraFreq = 460;
+        pulseHz = 7.6;
+        crackleChance = 0.06;
+      }
+    }
+    this._auraLoop.masterGain.gain.setTargetAtTime(auraTarget, now, 0.055);
+    this._auraLoop.windFilt.frequency.setTargetAtTime(auraFreq, now, 0.06);
+    this._auraLoop.pulseLfo.frequency.setTargetAtTime(pulseHz, now, 0.06);
+
+    // 2. Continuous Mid-Air Beam Clash Tug-of-War Struggle Loop
+    const clashOn = !silent && Boolean(sim.beamClash?.clash?.active);
+    const clashTarget = clashOn ? 0.38 : 0.0001;
+    this._clashLoop.masterGain.gain.setTargetAtTime(clashTarget, now, 0.045);
+    if (clashOn) {
+      const bal = sim.beamClash.clash.balance01 ?? 0.5;
+      const tension = Math.abs(bal - 0.5) * 2.0;
+      this._clashLoop.b1.frequency.setTargetAtTime(104 + bal * 32, now, 0.05);
+      this._clashLoop.b2.frequency.setTargetAtTime(118 + (1.0 - bal) * 28, now, 0.05);
+      this._clashLoop.bp.frequency.setTargetAtTime(580 + tension * 720, now, 0.05);
+      crackleChance = Math.max(crackleChance, 0.35);
+    }
+
+    // Periodic crisp high-voltage anime bio-lightning snaps (`Zappu!`) during Ki Charge / Clash!
+    this._sparkCooldown = Math.max(0, (this._sparkCooldown || 0) - dt);
+    if (crackleChance > 0 && this._sparkCooldown <= 0 && Math.random() < crackleChance) {
+      this._sparkCooldown = 0.16 + Math.random() * 0.22;
+      this._playNoiseBurst({
+        out: this.buses.sfx,
+        start: now,
+        dur: 0.032,
+        pink: false,
+        filterType: 'highpass',
+        f0: 3400 + Math.random() * 1400,
+        f1: 2200,
+        q: 1.8,
+        gain: 0.16,
+        attack: 0.002,
+      });
+    }
   }
 
   updateListener(pos, forward = { x: 0, y: 0, z: -1 }, up = { x: 0, y: 1, z: 0 }) {
@@ -728,7 +1443,8 @@ export class AAAAnimationController {
       this.actions.set(clip.name, act);
     }
 
-    this.mixer.addEventListener('finished', () => {
+    this.mixer.addEventListener('finished', (e) => {
+      if (e?.action?.clampWhenFinished) return;
       if (this.fallbackLocomotion && this.actions.has(this.fallbackLocomotion)) {
         this.play(this.fallbackLocomotion, { fadeSec: 0.12 });
       }

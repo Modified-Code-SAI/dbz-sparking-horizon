@@ -172,6 +172,7 @@ export class BeamClashSystem {
         const launchDir = vNorm(vSub(loser.pos, winner.pos), { x: 0, y: 0.25, z: 1 });
         loser.vel = vAdd(vScale(launchDir, 38.0), v3(0, 7.5, 0));
         loser.hitstunTicks = 42;
+        loser.bouncedThisHitstun = false;
         loser.state = 'hitstun';
         loser.animClip = 'Hitstun';
 
@@ -233,10 +234,10 @@ export class BeamClashSystem {
           this.clash.beamHexB = b1.beamHex;
           this.clash.winnerSlot = -1;
 
-          // Lock both fighters in Beam_Cast clash stance
+          // Lock both fighters in braced Beam_Fire clash stance (zero re-cupping loop!)
           for (const f of fighters) {
             f.state = 'beam_clash';
-            f.animClip = 'Beam_Cast';
+            f.animClip = 'Beam_Fire';
             f.vel = v3(0, 0, 0);
           }
 
@@ -291,6 +292,7 @@ export class BeamClashSystem {
             if (!guarded) {
               victim.vel = vAdd(vScale(b.dir, 34.0), v3(0, 5.5, 0));
               victim.hitstunTicks = 32;
+              victim.bouncedThisHitstun = false;
               victim.state = 'hitstun';
               victim.animClip = 'Hitstun';
             }

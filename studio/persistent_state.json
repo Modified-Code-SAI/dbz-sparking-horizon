@@ -1,6 +1,6 @@
 {
   "schema_version": "9.0",
-  "updated_at_utc": "2026-12-16T17:04:27Z",
+  "updated_at_utc": "2026-12-16T18:01:23Z",
   "title": "Dragon Ball Z: Sparking Horizon",
   "creative_vision": "Third-person 3D semi-open-world online multiplayer and solo VS CPU Dragon Ball Z aerial battleground across destructible Gizard Wasteland and Planet Namek zones with 6-DOF Ki flight, Dragon Dash, Z-Vanish counter chains, Super Saiyan transformations, and mid-air Beam Clashes.",
   "engine": "threejs",
@@ -15,6 +15,10 @@
     {
       "timestamp_utc": "2026-12-16T06:15:39Z",
       "instruction": "/goal Improve all graphics to be AAA rated quality and match initial references, characters, ability effects, environment."
+    },
+    {
+      "timestamp_utc": "2026-12-16T17:40:29Z",
+      "instruction": "Fix twisted/inaccurate character faces, map PC controls to LMB=all melee, RMB=shooting, WASD+surrounding ring, overhaul DBZ procedural SFX (Hidenori Arai multi-layer synthesis), upgrade canonical DBZ ability skeletal & VFX animations, and upgrade DBZ gravity/melee/ground-bounce combat physics."
     }
   ],
   "milestones": {
@@ -96,6 +100,14 @@
       "triangles": 431970,
       "avg_ms": 4.99,
       "p95_ms": 5.4
+    },
+    {
+      "timestamp_utc": "2026-12-16T18:01:23Z",
+      "label": "r10_gold_master_90f",
+      "draw_calls": 119,
+      "triangles": 478810,
+      "avg_ms": 1.23,
+      "p95_ms": 1.6
     }
   ],
   "reusable_lessons": [
@@ -104,6 +116,8 @@
     "Clench open Hunyuan3D A-pose hands into compact martial-arts fists BEFORE arm-folding while hands are isolated in open space at outer arm tips, and normalize neutral chalk-white baked specular patches inside dilated skin islands while clamping non-awakened skin Fresnel rim.",
     "Defer WebSocket net.connect() until the user initiates Online VS so static/local playtest servers emit 0 boot console errors and 0 WS 404 handshakes, and always recapture all QA views synchronously after final source/GLB edits.",
     "Dual-Quaternion rest-pose baking (use_deform_preserve_volume=True) on unwarped 1:1:1 A-pose meshes with geodesic-Dijkstra skin weights preserves cylindrical arms and full-size hands at Z/X=0.70-0.97; compute tail cutoffs relative to true torso body_cy.",
-    "Offset fighter aura PointLights behind torso (never at y+1.25 inside a 1.66m skull), clamp awakened skin/white-armor <=0.90 below HDR bloom threshold, and set uHairMinY above browline (0.838-0.848)."
+    "Offset fighter aura PointLights behind torso (never at y+1.25 inside a 1.66m skull), clamp awakened skin/white-armor <=0.90 below HDR bloom threshold, and set uHairMinY above browline (0.838-0.848).",
+    "Dynamic neck/skull profiling (probe_head_and_neck_profile) plus pre-smoothing UV-seam welding and 100% rigid Head skinning above sub-chin pivot prevents facial twisting across different character silhouettes (e.g., Frieza tail-shifted spine centroid and varied neck heights).",
+    "Seamless Hold-LMB Rush-to-Heavy cancel in battleSim (checking inp.heavyHold after activeEnd) lets single LMB control both instant Rush combos and Charged Heavy Smash without dead inputs, while dedicated RMB fire+hold volley never cancels on mouse movement."
   ]
 }

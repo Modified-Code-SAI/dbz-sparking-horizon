@@ -69,8 +69,12 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
       const uAwakened = { value: 0.0 };
       const uRimColor = { value: new THREE.Color(rimHex) };
       const uAwakenedRim = { value: new THREE.Color(awakenedRimHex) };
-      // Strictly above eye/browline so Super Saiyan golden transform NEVER paints over dark anime eyes or brows!
-      const uHairMinY = { value: modelHeight * (fighterId === 'vegeta' ? 0.838 : 0.848) };
+      // Strictly above eye/browline (matched to exact probed forehead height per warrior!) so SSJ Gold NEVER paints over brows or eyes!
+      const hairMinRatio =
+        fighterId === 'vegeta' ? 0.808 :
+        fighterId === 'piccolo' ? 0.935 :
+        fighterId === 'frieza' ? 0.900 : 0.872;
+      const uHairMinY = { value: modelHeight * hairMinRatio };
       const uIsSaiyan = { value: isSaiyan ? 1.0 : 0.0 };
       const uIsFrieza = { value: isFrieza ? 1.0 : 0.0 };
       uniformsList.push({ uAwakened, uRimColor, uAwakenedRim });
@@ -156,16 +160,17 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                float ndv = clamp(dot(Nv, Vv), 0.0, 1.0);
                float rim = pow(1.0 - ndv, 2.85);
 
-               // Quantize lighting gently toward crisp anime cel-shaded tonal bands
+               // Quantize lighting gently toward crisp anime cel-shaded tonal bands + ArcSys soft convex face shadow floor!
+               float faceZone = smoothstep(uHairMinY - 0.12, uHairMinY - 0.03, vLocalPosY);
                float lumOut = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
                float celBand = mix(0.72, 1.0, smoothstep(0.09, 0.22, lumOut)) * mix(0.94, 1.09, smoothstep(0.36, 0.52, lumOut));
+               celBand = mix(celBand, max(celBand, 0.88), faceZone * 0.85);
                // Warm anime shadow tint (terracotta/peach warmth instead of muddy gray shadows)
                vec3 shadowWarm = mix(vec3(1.08, 0.95, 0.87), vec3(1.0), smoothstep(0.08, 0.34, lumOut));
                gl_FragColor.rgb *= celBand * shadowWarm;
 
                // Screen-Space Inner Anime Ink Creases — 100% DISABLED on ALL lit & shaded skin and face regions!
                float curv = length(fwidth(Nv));
-               float faceZone = smoothstep(uHairMinY - 0.14, uHairMinY - 0.04, vLocalPosY);
                float skinSafe = clamp(max(vUnlitSkinMask, faceZone), 0.0, 1.0);
                float clothOnly = 1.0 - skinSafe;
                float innerInk = smoothstep(0.24, 0.52, curv) * (1.0 - uAwakened * 0.35) * clothOnly;
@@ -363,15 +368,46 @@ export class FighterView {
           targetClip === 'Rush_2_Cross' ||
           targetClip === 'Rush_3_Kick' ||
           targetClip === 'Rush_4_KneeBarrage' ||
+          targetClip === 'Rush_5_SpinKick' ||
           targetClip === 'Attack_Heavy' ||
           targetClip === 'Heavy_Up_Kick' ||
           targetClip === 'ZVanish_Strike' ||
           targetClip === 'Ki_Blast_L' ||
           targetClip === 'Ki_Blast_R' ||
           targetClip === 'DeathBeam_Pose' ||
+          targetClip === 'Beam_Charge' ||
+          targetClip === 'Beam_Fire' ||
+          targetClip === 'Transform_Awaken' ||
           targetClip === 'Special_Cast';
+        const isClampedAbility =
+          targetClip === 'Beam_Charge' ||
+          targetClip === 'Beam_Fire' ||
+          targetClip === 'Transform_Awaken' ||
+          targetClip === 'Special_Cast' ||
+          targetClip === 'Rush_5_SpinKick';
+        const CLIP_TIME_SCALES = {
+          Beam_Charge: 3.30,
+          Beam_Fire: 1.85,
+          Special_Cast: 2.55,
+          Transform_Awaken: 1.72,
+          Rush_5_SpinKick: 1.85,
+          Attack_Jab: 2.10,
+          Rush_2_Cross: 2.10,
+          Rush_3_Kick: 2.10,
+          Rush_4_KneeBarrage: 2.10,
+          Attack_Heavy: 1.75,
+          Heavy_Up_Kick: 1.75,
+          ZVanish_Strike: 1.75,
+          Ki_Blast_L: 2.35,
+          Ki_Blast_R: 2.35,
+          DeathBeam_Pose: 2.35,
+        };
+        const clipTimeScale = CLIP_TIME_SCALES[targetClip] || 1.0;
         const played = this.animCtrl.play(targetClip, {
-          fadeSec: isStrike ? 0.055 : 0.11,
+          fadeSec: isStrike ? 0.045 : 0.11,
+          timeScale: clipTimeScale,
+          once: isClampedAbility,
+          clampWhenFinished: isClampedAbility,
           forceRestart: isStrike && seqChanged,
         });
         if (!played && targetClip !== 'Idle') {
