@@ -4,6 +4,8 @@
  * Zero hard dependency on global DOM at import time so pure math/physics/IK classes run natively in `node --test`!
  */
 
+import { DBZAudioDirector } from '../audio/dbzAudioDirector.mjs';
+
 // ---------------------------------------------------------------------------
 // 1. Lightweight Vector3 Math Helpers (works identically with THREE.Vector3 or plain {x,y,z})
 // ---------------------------------------------------------------------------
@@ -436,83 +438,63 @@ export class AAAProceduralAudioStudio {
     this.ctx = null;
     this.unlocked = false;
     this.buses = {};
-    this.musicIntensity = 0.15; // 0 = Exploration, 0.4 = Alert, 0.75 = Combat, 1.0 = Climax
-    this._musicTimer = null;
-    this._stepIdx = 0;
+    this.musicIntensity = 0.15;
+    this.director = new DBZAudioDirector();
+    this._pendingMusic = null;
   }
 
-  unlock() {
-    if (this.unlocked && this.ctx) return true;
-    const AudioCtx = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
-    if (!AudioCtx) return false;
+  unlock(injectedCtx = null) {
+    if (this.unlocked && this.ctx) {
+      if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+        this.ctx.resume();
+      }
+      return true;
+    }
+    const AudioCtx = injectedCtx
+      ? null
+      : (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+    if (!injectedCtx && !AudioCtx) return false;
 
-    this.ctx = new AudioCtx();
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    this.ctx = injectedCtx || new AudioCtx();
+    if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+      this.ctx.resume();
+    }
 
-    // Master Limiter/Compressor -> Destination
-    const masterComp = this.ctx.createDynamicsCompressor();
-    masterComp.threshold.value = -10;
-    masterComp.knee.value = 12;
-    masterComp.ratio.value = 8;
-    masterComp.attack.value = 0.003;
-    masterComp.release.value = 0.18;
-    masterComp.connect(this.ctx.destination);
+    this.director.attachContext(this.ctx);
 
-    // Procedural stereo hall/outdoor convolution reverb impulse response (1.65s exponential decay)
-    const reverb = this.ctx.createConvolver();
-    const rate = this.ctx.sampleRate;
-    const len = Math.floor(rate * 1.65);
-    const ir = this.ctx.createBuffer(2, len, rate);
-    for (let ch = 0; ch < 2; ch++) {
-      const data = ir.getChannelData(ch);
-      for (let i = 0; i < len; i++) {
-        const t = i / len;
-        data[i] = (Math.random() * 2.0 - 1.0) * Math.pow(1.0 - t, 2.8) * 0.45;
+    // Expose backward-compatible bus aliases pointing at the 5-bus userGain / input nodes
+    this.buses = {
+      master: this.director.masterComp,
+      sfx: this.director.buses.sfx.input,
+      voices: this.director.buses.voices.input,
+      ambience: this.director.buses.ambience.input,
+      music: this.director.buses.music.input,
+      ui: this.director.buses.ui.input,
+    };
+
+    const rate = this.ctx.sampleRate || 44100;
+    if (typeof this.ctx.createBuffer === 'function') {
+      this._noiseBuf = this.ctx.createBuffer(1, rate * 2, rate);
+      const nd = this._noiseBuf.getChannelData(0);
+      for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2.0 - 1.0;
+
+      // Warm 1/f Pink-Noise buffer for zero-latency procedural fallback while .ogg bank decodes
+      this._pinkNoiseBuf = this.ctx.createBuffer(1, rate * 2, rate);
+      const pd = this._pinkNoiseBuf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < pd.length; i++) {
+        const white = Math.random() * 2.0 - 1.0;
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        pd[i] = Math.max(-1.0, Math.min(1.0, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.14));
+        b6 = white * 0.115926;
       }
     }
-    reverb.buffer = ir;
-    const reverbSend = this.ctx.createGain();
-    reverbSend.gain.value = 0.28;
-    reverbSend.connect(reverb);
-    reverb.connect(masterComp);
 
-    const makeBus = (gainVal, sendReverb = true) => {
-      const g = this.ctx.createGain();
-      g.gain.value = gainVal;
-      g.connect(masterComp);
-      if (sendReverb) g.connect(reverbSend);
-      return g;
-    };
-
-    this.buses = {
-      master: masterComp,
-      sfx: makeBus(0.88, true),
-      ambience: makeBus(0.45, true),
-      music: makeBus(0.38, true),
-      ui: makeBus(0.55, false),
-    };
-
-    this._noiseBuf = this.ctx.createBuffer(1, rate * 2, rate);
-    const nd = this._noiseBuf.getChannelData(0);
-    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2.0 - 1.0;
-
-    // Warm 1/f Pink-Noise buffer (Paul Kellet filter) for organic air whooshes, plasma wind roars & thunder rumbles!
-    this._pinkNoiseBuf = this.ctx.createBuffer(1, rate * 2, rate);
-    const pd = this._pinkNoiseBuf.getChannelData(0);
-    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-    for (let i = 0; i < pd.length; i++) {
-      const white = Math.random() * 2.0 - 1.0;
-      b0 = 0.99886 * b0 + white * 0.0555179;
-      b1 = 0.99332 * b1 + white * 0.0750759;
-      b2 = 0.96900 * b2 + white * 0.1538520;
-      b3 = 0.86650 * b3 + white * 0.3104856;
-      b4 = 0.55000 * b4 + white * 0.5329522;
-      b5 = -0.7616 * b5 - white * 0.0168980;
-      pd[i] = Math.max(-1.0, Math.min(1.0, (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.14));
-      b6 = white * 0.115926;
-    }
-
-    // Soft-clipping analog saturator curve for punchy sub-bass impacts & roaring plasma beams
     this._satCurve = new Float32Array(256);
     for (let i = 0; i < 256; i++) {
       const x = (i * 2) / 255 - 1;
@@ -524,8 +506,99 @@ export class AAAProceduralAudioStudio {
     this._sparkCooldown = 0;
 
     this.unlocked = true;
-    this._startAdaptiveMusicLoop();
+    if (!injectedCtx) {
+      this.director.loadManifest();
+    }
+    if (this._pendingMusic) {
+      this.director.setMusicState(this._pendingMusic.mode, this._pendingMusic.opts);
+    } else {
+      this.director.setMusicState('lobby', { zoneId: 'wasteland' });
+    }
     return true;
+  }
+
+  setVolumes(vols) {
+    this.director.setVolumes(vols);
+  }
+
+  setMusicState(mode, opts = {}) {
+    this._pendingMusic = { mode, opts };
+    if (this.unlocked) {
+      this.director.setMusicState(mode, opts);
+    }
+  }
+
+  playMusicStinger(key) {
+    if (!this.unlocked) return false;
+    return this.director.playMusicStinger(key);
+  }
+
+  playVoice(channel, speakerId, cue, opts = {}) {
+    if (!this.unlocked) return false;
+    return this.director.playVoice(channel, speakerId, cue, opts);
+  }
+
+  playUiSound(kind, meta = {}) {
+    if (!this.unlocked) this.unlock();
+    if (!this.unlocked) return;
+    const map = {
+      hover: 'ui_hover',
+      confirm: 'ui_confirm',
+      back: 'ui_back',
+      select_fighter: 'ui_confirm',
+      zone_switch: 'ui_scouter_lock',
+      scouter_lock: 'ui_scouter_lock',
+      free_fly: 'ui_back',
+      capsule_upgrade: 'ui_capsule_upgrade',
+      awaken_ready: 'ui_awaken_ready',
+    };
+    const key = map[kind] || 'ui_confirm';
+    const played = this.director.playSfxBuffer(key, null, { intensity: kind === 'hover' ? 0.55 : 0.85, playbackRate: 1.0 });
+    if (!played && this.ctx && this.buses.ui) {
+      // Crisp micro-fallback if UI .ogg is still decoding
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = kind === 'hover' ? 'sine' : 'triangle';
+      const f0 = kind === 'back' ? 520 : kind === 'hover' ? 1180 : 720;
+      const f1 = kind === 'back' ? 280 : kind === 'hover' ? 1480 : 1240;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + 0.065);
+      g.gain.setValueAtTime(kind === 'hover' ? 0.06 : 0.12, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      osc.connect(g);
+      g.connect(this.buses.ui);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+    if (kind === 'select_fighter' && meta?.fighterId) {
+      this.playVoice('slot0', meta.fighterId, 'select', { gain: 0.98 });
+    }
+  }
+
+  triggerNegativeSpaceDuck(dropMs = 50, recoverSec = 0.40) {
+    if (!this.unlocked) return;
+    this.director.triggerNegativeSpaceDuck(dropMs, recoverSec);
+  }
+
+  triggerMatchOver({ winnerSlot = 0, loserSlot = 1, loserFighterId = 'vegeta', localWon = true } = {}) {
+    if (!this.unlocked) return;
+    this.director.triggerNegativeSpaceDuck(60, 0.55);
+    this.playDBZEvent('ko_finish_impact', null, { intensity: 1.12 });
+    this.director.setMusicState('silent');
+    this.playVoice(loserSlot === 0 ? 'slot0' : 'slot1', loserFighterId, 'ko', { gain: 1.05 });
+    this.playVoice('announcer', 'announcer', 'ko', { gain: 1.08 });
+  }
+
+  triggerMatchResultFanfare({ winnerSlot = 0, winnerFighterId = 'goku', localWon = true } = {}) {
+    if (!this.unlocked) return;
+    this.director.setMusicState(localWon ? 'victory' : 'defeat');
+    this.playVoice(winnerSlot === 0 ? 'slot0' : 'slot1', winnerFighterId, 'victory', { gain: 1.0 });
+    this.playVoice('announcer', 'announcer', localWon ? 'victory' : 'defeat', { gain: 1.0 });
+  }
+
+  getAudioTelemetry() {
+    return this.director.getAudioTelemetry();
   }
 
   _makeSaturator() {
@@ -563,7 +636,25 @@ export class AAAProceduralAudioStudio {
    */
   playDBZEvent(kind, worldPos = null, opts = {}) {
     if (!this.unlocked || !this.ctx) return;
-    if (this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') this.ctx.resume();
+
+    // Water skim throttle so rapid 10Hz water_wake events never machine-gun click!
+    if (kind === 'water_skim' && !this.director.canPlayWaterSkim()) return;
+
+    // Dramatic negative-space micro-duck on anime climax impacts
+    if (kind === 'guard_crush' || kind === 'beam_fire' || kind === 'super_saiyan_transform' || kind === 'beam_clash_cataclysm') {
+      this.director.triggerNegativeSpaceDuck(kind === 'beam_clash_cataclysm' ? 58 : 45, 0.40);
+    } else if (kind === 'melee_hit_heavy' || kind === 'ground_bounce' || kind === 'explosion' || kind === 'rock_shatter') {
+      this._duckBackground(0.32);
+    }
+
+    // Primary path: play mastered 44.1 kHz .ogg SFX buffer via 16-slot pooled 3D panner!
+    if (this.director.playSfxBuffer(kind, worldPos, opts)) {
+      return;
+    }
+
+    // Zero-latency procedural fallback ONLY if .ogg bank is still decoding on first frame
+    if (!this._noiseBuf || !this._pinkNoiseBuf) return;
     const now = this.ctx.currentTime;
     const intensity = Math.max(0.15, Math.min(1.3, opts.intensity ?? 1.0));
     const jitter = 0.93 + Math.random() * 0.14;
@@ -1144,80 +1235,20 @@ export class AAAProceduralAudioStudio {
   }
 
   /**
-   * Drives continuous state-reactive DBZ Ki Charge / Super Saiyan Aura & Beam Clash loops cleanly!
+   * Drives continuous state-reactive DBZ Ki Charge / Super Saiyan Aura, 6-DOF Flight Wind,
+   * Zone Ambience, Charged Heavy Smash windup & Beam Clash struggle loops cleanly!
    */
-  updateContinuousCombatLoops(sim, dt = 0.016, isAttract = false) {
-    if (!this.unlocked || !this.ctx || this.ctx.state !== 'running') return;
-    this._ensureContinuousLoops();
-    const now = this.ctx.currentTime;
-    const silent = isAttract || sim.matchOver;
-
-    // 1. Continuous Ki Charge / Dragon Dash / Awakened Aura Loop
-    let auraTarget = 0.0001;
-    let auraFreq = 520;
-    let pulseHz = 8.2;
-    let crackleChance = 0.0;
-    if (!silent) {
-      const f0 = sim.fighters[0];
-      const f1 = sim.fighters[1];
-      const charging = f0.state === 'ki_charge' || f1.state === 'ki_charge' || f0.state === 'transform' || f1.state === 'transform';
-      const dashing = f0.state === 'dragon_dash';
-      const awakened = f0.isAwakened || f0.sparkingMode;
-      if (charging) {
-        auraTarget = 0.34;
-        auraFreq = 860 + (f0.ki / 5.0) * 540;
-        pulseHz = 9.8;
-        crackleChance = 0.22;
-      } else if (dashing) {
-        auraTarget = 0.24;
-        auraFreq = 1150;
-        pulseHz = 11.5;
-        crackleChance = 0.08;
-      } else if (awakened) {
-        auraTarget = 0.095;
-        auraFreq = 460;
-        pulseHz = 7.6;
-        crackleChance = 0.06;
-      }
-    }
-    this._auraLoop.masterGain.gain.setTargetAtTime(auraTarget, now, 0.055);
-    this._auraLoop.windFilt.frequency.setTargetAtTime(auraFreq, now, 0.06);
-    this._auraLoop.pulseLfo.frequency.setTargetAtTime(pulseHz, now, 0.06);
-
-    // 2. Continuous Mid-Air Beam Clash Tug-of-War Struggle Loop
-    const clashOn = !silent && Boolean(sim.beamClash?.clash?.active);
-    const clashTarget = clashOn ? 0.38 : 0.0001;
-    this._clashLoop.masterGain.gain.setTargetAtTime(clashTarget, now, 0.045);
-    if (clashOn) {
-      const bal = sim.beamClash.clash.balance01 ?? 0.5;
-      const tension = Math.abs(bal - 0.5) * 2.0;
-      this._clashLoop.b1.frequency.setTargetAtTime(104 + bal * 32, now, 0.05);
-      this._clashLoop.b2.frequency.setTargetAtTime(118 + (1.0 - bal) * 28, now, 0.05);
-      this._clashLoop.bp.frequency.setTargetAtTime(580 + tension * 720, now, 0.05);
-      crackleChance = Math.max(crackleChance, 0.35);
-    }
-
-    // Periodic crisp high-voltage anime bio-lightning snaps (`Zappu!`) during Ki Charge / Clash!
-    this._sparkCooldown = Math.max(0, (this._sparkCooldown || 0) - dt);
-    if (crackleChance > 0 && this._sparkCooldown <= 0 && Math.random() < crackleChance) {
-      this._sparkCooldown = 0.16 + Math.random() * 0.22;
-      this._playNoiseBurst({
-        out: this.buses.sfx,
-        start: now,
-        dur: 0.032,
-        pink: false,
-        filterType: 'highpass',
-        f0: 3400 + Math.random() * 1400,
-        f1: 2200,
-        q: 1.8,
-        gain: 0.16,
-        attack: 0.002,
-      });
-    }
+  updateContinuousCombatLoops(sim, dt = 0.016, optsOrAttract = false) {
+    if (!this.unlocked || !this.ctx) return;
+    const opts =
+      typeof optsOrAttract === 'boolean'
+        ? { isAttract: optsOrAttract, localSlot: 0, freeRoam: false }
+        : (optsOrAttract || { isAttract: false, localSlot: 0, freeRoam: false });
+    this.director.observeSimFrame(sim, dt, opts);
   }
 
   updateListener(pos, forward = { x: 0, y: 0, z: -1 }, up = { x: 0, y: 1, z: 0 }) {
-    if (!this.ctx) return;
+    if (!this.ctx || !this.ctx.listener) return;
     const L = this.ctx.listener;
     if (L.positionX) {
       L.positionX.value = pos.x;
@@ -1232,30 +1263,18 @@ export class AAAProceduralAudioStudio {
     }
   }
 
-  _duckBackground(durationSec = 0.26) {
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    for (const bus of [this.buses.music, this.buses.ambience]) {
-      const base = bus === this.buses.music ? 0.38 : 0.45;
-      bus.gain.cancelScheduledValues(now);
-      bus.gain.setValueAtTime(base * 0.48, now);
-      bus.gain.exponentialRampToValueAtTime(base, now + durationSec);
-    }
+  _duckBackground(durationSec = 0.28) {
+    this.director.duckBackground({ musicScale: 0.48, ambienceScale: 0.55, holdSec: 0.03, recoverSec: durationSec });
   }
 
   _spatialTarget(worldPos, bus) {
     if (!worldPos || !this.ctx) return bus;
-    const p = this.ctx.createPanner();
-    p.panningModel = 'HRTF';
-    p.distanceModel = 'inverse';
-    p.refDistance = 2.5;
-    p.maxDistance = 120;
-    p.rolloffFactor = 1.15;
-    p.positionX.value = worldPos.x;
-    p.positionY.value = worldPos.y;
-    p.positionZ.value = worldPos.z;
-    p.connect(bus);
-    return p;
+    const acq = this.director.acquirePanner(worldPos);
+    if (acq.slot) {
+      // Auto-release pooled panner for short procedural fallback bursts
+      setTimeout(() => this.director.releasePanner(acq.slot), 900);
+    }
+    return acq.target || bus;
   }
 
   /**
@@ -1361,66 +1380,10 @@ export class AAAProceduralAudioStudio {
 
   setMusicIntensity(level01) {
     this.musicIntensity = Math.max(0.0, Math.min(1.0, level01));
-  }
-
-  _startAdaptiveMusicLoop() {
-    if (this._musicTimer || !this.ctx) return;
-    // Minor pentatonic / Dorian modal frequencies (D2..A4)
-    const bassNotes = [73.42, 73.42, 87.31, 65.41, 73.42, 98.0, 82.41, 65.41];
-    const motifNotes = [293.66, 349.23, 440.0, 392.0, 329.63, 440.0, 523.25, 440.0];
-
-    this._musicTimer = setInterval(() => {
-      if (!this.ctx || this.ctx.state !== 'running') return;
-      const now = this.ctx.currentTime;
-      const step = this._stepIdx++ % 8;
-
-      // Stem 1: Exploration Warm Ambient Pad
-      if (step % 4 === 0) {
-        const pad = this.ctx.createOscillator();
-        const lp = this.ctx.createBiquadFilter();
-        const g = this.ctx.createGain();
-        pad.type = 'sawtooth';
-        pad.frequency.value = bassNotes[step] * 2.0;
-        lp.type = 'lowpass';
-        lp.frequency.value = 340 + this.musicIntensity * 520;
-        g.gain.setValueAtTime(0.001, now);
-        g.gain.linearRampToValueAtTime(0.11, now + 0.35);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
-        pad.connect(lp);
-        lp.connect(g);
-        g.connect(this.buses.music);
-        pad.start(now);
-        pad.stop(now + 1.5);
-      }
-
-      // Stem 2: Alert Sub-Bass Pulse (fades in above intensity 0.3)
-      if (this.musicIntensity >= 0.3) {
-        const sub = this.ctx.createOscillator();
-        const sg = this.ctx.createGain();
-        sub.type = 'sine';
-        sub.frequency.value = bassNotes[step];
-        sg.gain.setValueAtTime(0.16 * this.musicIntensity, now);
-        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-        sub.connect(sg);
-        sg.connect(this.buses.music);
-        sub.start(now);
-        sub.stop(now + 0.3);
-      }
-
-      // Stem 3 & 4: Combat Percussion + Climax Lead Motif (above intensity 0.6)
-      if (this.musicIntensity >= 0.6 && step % 2 === 0) {
-        const lead = this.ctx.createOscillator();
-        const lg = this.ctx.createGain();
-        lead.type = 'triangle';
-        lead.frequency.value = motifNotes[step];
-        lg.gain.setValueAtTime(0.09 * this.musicIntensity, now);
-        lg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-        lead.connect(lg);
-        lg.connect(this.buses.music);
-        lead.start(now);
-        lead.stop(now + 0.34);
-      }
-    }, 340);
+    if (this.director) {
+      this.director.musicState.intensity = this.musicIntensity;
+      this.director._updateBattleStemMix();
+    }
   }
 }
 

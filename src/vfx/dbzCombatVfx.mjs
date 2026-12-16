@@ -1019,53 +1019,92 @@ export class DBZCombatVFX {
   }
 
   handleSimEvents(events, fighters, fighterViews, audio, cameraRig, worldZones, camera = null) {
+    const slotCh = (slot) => (slot === 0 ? 'slot0' : 'slot1');
+    const fighterAt = (slot) => fighters?.[slot] || fighters?.[0];
+
     for (const ev of events) {
       if (ev.type === 'attack_whiff_vfx') {
         const fx = this.fighterFx[ev.slot];
+        const f = fighterAt(ev.slot);
+        const fid = ev.fighterId || f?.fighterId || 'goku';
         if (ev.kind === 'beam_charge') {
           this.pool.spawnShockwaveRing(ev.pos, { hex: ev.colorHex || '#38bdf8', maxRadius: 4.2, durationSec: 0.28 });
           this.pool.spawnBurst(ev.pos, { hex: ev.colorHex || '#38bdf8', count: 24, speed: -9.0, lifeSec: 0.30, gravity: 0 });
-          if (audio) audio.playDBZEvent('beam_charge', ev.pos, { fighterId: ev.fighterId, intensity: 0.95 });
+          if (audio) {
+            audio.playDBZEvent('beam_charge', ev.pos, { fighterId: fid, intensity: 0.96 });
+            audio.playVoice?.(slotCh(ev.slot), fid, 'beam_charge', { isAwakened: Boolean(f?.isAwakened) });
+          }
         } else if (ev.kind === 'z_step' || ev.kind === 'jump_launch') {
           this.pool.spawnShockwaveRing(ev.pos, { hex: ev.colorHex || '#bae6fd', maxRadius: 3.4, durationSec: 0.22 });
           this.dustPool.spawn(ev.pos, { count: 4, scale: 1.6, speed: 4.5, life: 0.45 });
-          if (audio) audio.playDBZEvent(ev.kind, ev.pos, { intensity: 0.78 });
+          if (audio) audio.playDBZEvent(ev.kind, ev.pos, { intensity: 0.80 });
         } else {
           if (fx) fx.slashTimer = 0.22;
           this.pool.spawnSlashCrescent(ev.pos, { hex: ev.colorHex || '#ff9e00', radius: ev.isHeavy ? 2.6 : 2.0, durationSec: 0.22 });
           this.pool.spawnBurst(ev.pos, { hex: ev.colorHex || '#fbbf24', count: 18, speed: 11.0, lifeSec: 0.28, gravity: -4.0 });
-          if (audio) audio.playDBZEvent('melee_whiff', ev.pos, { comboStep: ev.comboStep, isHeavy: ev.isHeavy, intensity: ev.isHeavy ? 0.95 : 0.72 });
+          if (audio) {
+            audio.playDBZEvent('melee_whiff', ev.pos, { comboStep: ev.comboStep, isHeavy: ev.isHeavy, intensity: ev.isHeavy ? 0.96 : 0.76 });
+            if (ev.isHeavy) {
+              audio.playVoice?.(slotCh(ev.slot), fid, 'heavy_smash');
+            } else if ((ev.comboStep || 1) === 1 || (ev.comboStep || 1) === 3) {
+              audio.playVoice?.(slotCh(ev.slot), fid, 'kiai');
+            }
+          }
         }
       } else if (ev.type === 'melee_hit') {
-        this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.guarded ? '#bae6fd' : ev.isHeavy ? '#ff9e00' : '#fde047', scale: ev.isHeavy ? 5.2 : 3.0, durationSec: 0.22 });
+        const victim = fighterAt(ev.victimSlot);
+        this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.guarded ? '#bae6fd' : ev.guardCrush ? '#fef08a' : ev.isHeavy ? '#ff9e00' : '#fde047', scale: ev.guardCrush ? 6.4 : ev.isHeavy ? 5.2 : 3.0, durationSec: 0.22 });
         this.pool.spawnBurst(ev.pos, { hex: ev.guarded ? '#e0f2fe' : '#ff9e00', count: ev.isHeavy ? 56 : 26, speed: ev.isHeavy ? 24 : 14, lifeSec: 0.42, gravity: -6.0 });
-        if (ev.isHeavy) {
-          this.pool.spawnShockwaveRing(ev.pos, { hex: '#fbbf24', maxRadius: 8.6, durationSec: 0.36 });
+        if (ev.isHeavy || ev.guardCrush) {
+          this.pool.spawnShockwaveRing(ev.pos, { hex: ev.guardCrush ? '#38bdf8' : '#fbbf24', maxRadius: ev.guardCrush ? 10.2 : 8.6, durationSec: 0.36 });
           this.dustPool.spawn(ev.pos, { count: 7, scale: 2.6, speed: 6.2, life: 0.65 });
         }
         if (fighterViews[ev.victimSlot] && !ev.guarded) fighterViews[ev.victimSlot].triggerHitFlash();
-        if (cameraRig) cameraRig.addTrauma(ev.guarded ? 0.14 : ev.isHeavy ? 0.60 : 0.26);
+        if (cameraRig) cameraRig.addTrauma(ev.guarded ? 0.14 : ev.guardCrush ? 0.78 : ev.isHeavy ? 0.60 : 0.26);
         if (audio) {
-          const sfxKind = ev.guarded ? 'guard_block' : ev.isHeavy ? 'melee_hit_heavy' : 'melee_hit_light';
-          audio.playDBZEvent(sfxKind, ev.pos, { comboStep: ev.comboStep, intensity: ev.isHeavy ? 1.05 : 0.82 });
+          if (ev.guardCrush) {
+            audio.playDBZEvent('guard_crush', ev.pos, { intensity: 1.12 });
+            audio.playVoice?.('announcer', 'announcer', 'guard_crush');
+            if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.12 });
+          } else if (ev.guarded) {
+            audio.playDBZEvent('guard_block', ev.pos, { intensity: 0.88 });
+          } else if (ev.isHeavy) {
+            audio.playDBZEvent('melee_hit_heavy', ev.pos, { comboStep: ev.comboStep, intensity: 1.08 });
+            if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.18 });
+          } else {
+            audio.playDBZEvent('melee_hit_light', ev.pos, { comboStep: ev.comboStep, intensity: 0.88 });
+            if (victim && ((ev.comboStep || 1) === 2 || (ev.comboStep || 1) === 4)) {
+              audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit');
+            }
+          }
         }
       } else if (ev.type === 'ki_blast_fired') {
+        const f = fighterAt(ev.slot);
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.colorHex || '#38bdf8', scale: ev.kind === 'death_beam' ? 2.4 : 1.9, durationSec: 0.12 });
-        if (audio) audio.playDBZEvent(ev.kind === 'death_beam' ? 'death_beam' : 'ki_blast_orb', ev.pos, { intensity: 0.84 });
+        if (audio) {
+          audio.playDBZEvent(ev.kind === 'death_beam' ? 'death_beam_fire' : 'ki_blast_fire', ev.pos, { intensity: 0.86 });
+          if (f && Math.random() < 0.22) audio.playVoice?.(slotCh(ev.slot), f.fighterId, 'kiai', { minInterval: 0.65 });
+        }
       } else if (ev.type === 'beam_fired') {
+        const f = fighterAt(ev.slot);
+        const fid = ev.fighterId || f?.fighterId || 'goku';
         this.pool.spawnShockwaveRing(ev.pos, { hex: ev.beamHex || '#38bdf8', maxRadius: 7.2, durationSec: 0.36 });
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#ffffff', scale: 5.4, durationSec: 0.26 });
         if (cameraRig) cameraRig.addTrauma(0.42);
-        if (audio) audio.playDBZEvent('beam_fire', ev.pos, { fighterId: ev.fighterId, intensity: 1.05 });
+        if (audio) {
+          audio.playDBZEvent('beam_fire', ev.pos, { fighterId: fid, intensity: 1.08 });
+          audio.playVoice?.(slotCh(ev.slot), fid, 'beam_fire', { isAwakened: Boolean(f?.isAwakened) });
+        }
       } else if (ev.type === 'dragon_dash_start') {
         this.pool.spawnShockwaveRing(ev.pos, { hex: ev.colorHex || '#38bdf8', maxRadius: 5.5, durationSec: 0.30 });
         if (cameraRig) cameraRig.addTrauma(0.18);
-        if (audio) audio.playDBZEvent('dragon_dash', ev.pos, { intensity: 0.92 });
+        if (audio) audio.playDBZEvent('dragon_dash_start', ev.pos, { intensity: 0.94 });
       } else if (ev.type === 'sparking_overdrive') {
         this.pool.spawnShockwaveRing(ev.pos, { hex: '#fde047', maxRadius: 9.0, durationSec: 0.42 });
         if (cameraRig) cameraRig.addTrauma(0.45);
-        if (audio) audio.playDBZEvent('sparking_overdrive', ev.pos, { intensity: 0.95 });
+        if (audio) audio.playDBZEvent('sparking_overdrive', ev.pos, { intensity: 1.0 });
       } else if (ev.type === 'z_vanish') {
+        const f = fighterAt(ev.slot);
         if (ev.departPos) {
           this.shunkanPool.spawn(ev.departPos, camera);
           this.pool.spawnImpactFlare(ev.departPos, camera, { hex: '#e0f2fe', scale: 3.6, durationSec: 0.18 });
@@ -1075,21 +1114,31 @@ export class DBZCombatVFX {
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#38bdf8', scale: 4.0, durationSec: 0.20 });
         this.pool.spawnShockwaveRing(ev.pos, { hex: '#e0f2fe', maxRadius: 5.6, durationSec: 0.26 });
         if (cameraRig) cameraRig.addTrauma(0.32);
-        if (audio) audio.playDBZEvent('z_vanish', ev.pos, { intensity: 0.98 });
+        if (audio) {
+          audio.playDBZEvent('z_vanish', ev.pos, { chain: ev.chain || 1, intensity: 1.0 });
+          if (f) {
+            audio.playVoice?.(slotCh(ev.slot), f.fighterId, (ev.chain || 1) <= 1 ? 'vanish' : 'kiai');
+          }
+        }
       } else if (ev.type === 'super_saiyan_transform') {
+        const f = fighterAt(ev.slot);
+        const fid = ev.fighterId || f?.fighterId || 'goku';
         this.explosionDomes.spawn(ev.pos, { hex: ev.auraHex || '#fbbf24', radius: 6.2, durationSec: 0.48 });
         this.pool.spawnShockwaveRing(ev.pos, { hex: ev.auraHex || '#fbbf24', maxRadius: 8.5, durationSec: 0.46 });
         this.pool.spawnImpactFlare({ x: ev.pos.x, y: ev.pos.y + 1.2, z: ev.pos.z }, camera, { hex: '#fef08a', scale: 5.2, durationSec: 0.36 });
         this.pool.spawnBurst(ev.pos, { hex: ev.auraHex || '#fbbf24', count: 90, speed: 26, lifeSec: 0.7, gravity: 5.0 });
         this.dustPool.spawn(ev.pos, { count: 12, scale: 3.6, speed: 8.5, life: 0.95 });
         if (cameraRig) cameraRig.addTrauma(0.8);
-        if (audio) audio.playDBZEvent('super_saiyan_transform', ev.pos, { intensity: 1.08 });
+        if (audio) {
+          audio.playDBZEvent('super_saiyan_transform', ev.pos, { intensity: 1.12 });
+          audio.playVoice?.(slotCh(ev.slot), fid, 'awaken');
+        }
       } else if (ev.type === 'formation_damaged') {
         if (worldZones) worldZones.onFormationDamaged(ev);
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#fbbf24', scale: 2.6, durationSec: 0.16 });
         this.pool.spawnBurst(ev.pos, { hex: '#c2814c', count: 18, speed: 13, lifeSec: 0.36, gravity: -16.0 });
         this.dustPool.spawn(ev.pos, { count: 4, colorHex: '#c98e62', spread: 1.4, scale: 2.1, speed: 4.5, life: 0.55 });
-        if (audio) audio.playDBZEvent('melee_hit_light', ev.pos, { intensity: 0.65 });
+        if (audio) audio.playDBZEvent('rock_chip', ev.pos, { intensity: 0.78 });
       } else if (ev.type === 'formation_shattered') {
         if (worldZones) worldZones.onFormationShattered(ev);
         this.explosionDomes.spawn(ev.pos, { hex: '#f59e0b', radius: Math.max(5.0, (ev.radius || 3.5) * 1.65), durationSec: 0.48 });
@@ -1097,12 +1146,17 @@ export class DBZCombatVFX {
         this.pool.spawnBurst(ev.pos, { hex: '#c2814c', count: 80, speed: 24, lifeSec: 0.75, gravity: -18.0 });
         this.dustPool.spawn(ev.pos, { count: 16, colorHex: '#c98e62', spread: 4.2, scale: 4.8, speed: 7.5, life: 1.25 });
         if (cameraRig) cameraRig.addTrauma(0.72);
-        if (audio) audio.playDBZEvent('rock_shatter', ev.pos, { intensity: 1.05 });
+        if (audio) audio.playDBZEvent('rock_shatter', ev.pos, { intensity: 1.08 });
       } else if (ev.type === 'special_fired') {
+        const f = fighterAt(ev.slot);
+        const fid = ev.fighterId || f?.fighterId || 'goku';
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.colorHex || '#38bdf8', scale: 4.2, durationSec: 0.24 });
         this.pool.spawnShockwaveRing(ev.pos, { hex: ev.colorHex || '#38bdf8', maxRadius: 4.8, durationSec: 0.28 });
         if (cameraRig) cameraRig.addTrauma(0.28);
-        if (audio) audio.playDBZEvent('special_fired', ev.pos, { fighterId: ev.fighterId, intensity: 0.96 });
+        if (audio) {
+          audio.playDBZEvent('special_fired', ev.pos, { fighterId: fid, intensity: 0.98 });
+          audio.playVoice?.(slotCh(ev.slot), fid, 'special');
+        }
       } else if (ev.type === 'special_exploded') {
         this.explosionDomes.spawn(ev.pos, { hex: ev.colorHex || '#ff9e00', radius: Math.max(5.5, (ev.radius || 7.0) * 1.15), durationSec: 0.56 });
         this.pool.spawnShockwaveRing(ev.pos, { hex: ev.colorHex || '#ff9e00', maxRadius: (ev.radius || 7.0) * 1.8, durationSec: 0.52 });
@@ -1111,25 +1165,29 @@ export class DBZCombatVFX {
         this.dustPool.spawn(ev.pos, { count: 12, scale: 4.2, speed: 8.5, life: 1.0 });
         if (worldZones) worldZones.spawnImpactCrater(ev.pos, ev.radius || 5.5);
         if (cameraRig) cameraRig.addTrauma(0.78);
-        if (audio) audio.playDBZEvent('explosion', ev.pos, { intensity: 1.08 });
+        if (audio) audio.playDBZEvent('explosion_large', ev.pos, { intensity: Math.min(1.2, 0.9 + (ev.radius || 6) * 0.03) });
       } else if (ev.type === 'terrain_impact') {
         if (ev.isWater) {
           if (worldZones) worldZones.disturbWater(ev.pos.x, ev.pos.z, 1.35);
           this.pool.spawnShockwaveRing(ev.pos, { hex: '#bae6fd', maxRadius: Math.max(5.0, ev.radius * 1.6), durationSec: 0.42 });
           this.pool.spawnBurst(ev.pos, { hex: '#e0f2fe', count: 32, speed: 14.0, lifeSec: 0.52, gravity: -16.0 });
-          if (audio) audio.playFootstep('water', ev.pos, 0.85);
+          if (audio) audio.playDBZEvent('water_splash_heavy', ev.pos, { intensity: 0.92 });
         } else if (ev.kind === 'ground_bounce') {
+          const victim = fighterAt(ev.slot);
           if (worldZones) worldZones.spawnImpactCrater(ev.pos, ev.radius || 4.2);
           this.pool.spawnShockwaveRing(ev.pos, { hex: '#fbbf24', maxRadius: 10.5, durationSec: 0.42 });
           this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#fde047', scale: 5.2, durationSec: 0.24 });
           this.dustPool.spawn(ev.pos, { count: 12, colorHex: '#c98e62', spread: 3.2, scale: 3.8, speed: 8.0, life: 0.95 });
           if (cameraRig) cameraRig.addTrauma(0.62);
-          if (audio) audio.playDBZEvent('ground_bounce', ev.pos, { intensity: 1.02 });
+          if (audio) {
+            audio.playDBZEvent('ground_bounce', ev.pos, { intensity: 1.05 });
+            if (victim) audio.playVoice?.(slotCh(ev.slot), victim.fighterId, 'hit', { minInterval: 0.18 });
+          }
         } else {
           if (worldZones) worldZones.spawnImpactCrater(ev.pos, ev.radius || 2.4);
           this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.colorHex || '#ff9e00', scale: 3.2, durationSec: 0.22 });
           this.dustPool.spawn(ev.pos, { count: 6, colorHex: '#c98e62', spread: 2.0, scale: 2.8, speed: 5.5, life: 0.75 });
-          if (audio) audio.playDBZEvent('explosion', ev.pos, { intensity: 0.62 });
+          if (audio) audio.playDBZEvent('ki_hit_explode', ev.pos, { intensity: 0.72 });
         }
       } else if (ev.type === 'footstep') {
         if (ev.speed && ev.speed > 8.5) {
@@ -1140,34 +1198,54 @@ export class DBZCombatVFX {
         this.pool.spawnShockwaveRing(ev.pos, { hex: '#fbbf24', maxRadius: 18.0, durationSec: 0.55 });
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#ffffff', scale: 8.8, durationSec: 0.35 });
         if (cameraRig) cameraRig.addTrauma(0.84);
-        if (audio) audio.playDBZEvent('explosion', ev.pos, { intensity: 1.0 });
+        if (audio) {
+          audio.playDBZEvent('beam_clash_lock', ev.pos, { intensity: 1.08 });
+          audio.playVoice?.('announcer', 'announcer', 'beam_clash');
+        }
       } else if (ev.type === 'beam_clash_surge') {
+        const f = fighterAt(ev.slot);
         this.pool.spawnShockwaveRing(ev.pos, { hex: '#38bdf8', maxRadius: 10.0, durationSec: 0.32 });
         if (cameraRig) cameraRig.addTrauma(0.36);
-        if (audio) audio.playDBZEvent('special_fired', ev.pos, { intensity: 0.85 });
+        if (audio) {
+          audio.playDBZEvent('beam_clash_surge', ev.pos, { intensity: 0.96 });
+          if (f) audio.playVoice?.(slotCh(ev.slot), f.fighterId, 'kiai', { minInterval: 0.15 });
+        }
       } else if (ev.type === 'beam_clash_resolved' || ev.type === 'beam_hit') {
-        this.explosionDomes.spawn(ev.pos, { hex: ev.beamHex || '#ff9e00', radius: ev.type === 'beam_clash_resolved' ? 11.5 : 7.8, durationSec: 0.58 });
+        const isClash = ev.type === 'beam_clash_resolved';
+        const vSlot = ev.loserSlot ?? ev.victimSlot;
+        const victim = fighterAt(vSlot);
+        this.explosionDomes.spawn(ev.pos, { hex: ev.beamHex || '#ff9e00', radius: isClash ? 11.5 : 7.8, durationSec: 0.58 });
         this.pool.spawnShockwaveRing(ev.pos, { hex: ev.beamHex || '#ff9e00', maxRadius: 20.0, durationSec: 0.6 });
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#fef08a', scale: 10.2, durationSec: 0.44 });
         this.pool.spawnBurst(ev.pos, { hex: ev.beamHex || '#38bdf8', count: 96, speed: 28, lifeSec: 0.72, gravity: -3.0 });
         this.dustPool.spawn(ev.pos, { count: 14, scale: 4.4, speed: 9.0, life: 1.1 });
         if (worldZones) worldZones.spawnImpactCrater(ev.pos, 6.2);
-        if (fighterViews[ev.loserSlot ?? ev.victimSlot]) fighterViews[ev.loserSlot ?? ev.victimSlot].triggerHitFlash();
+        if (fighterViews[vSlot]) fighterViews[vSlot].triggerHitFlash();
         if (cameraRig) cameraRig.addTrauma(0.95);
-        if (audio) audio.playDBZEvent('explosion', ev.pos, { intensity: 1.12 });
+        if (audio) {
+          audio.playDBZEvent(isClash ? 'beam_clash_cataclysm' : 'explosion_large', ev.pos, { intensity: 1.16 });
+          if (ev.guardPierced) audio.playDBZEvent('guard_crush', ev.pos, { intensity: 0.88 });
+          if (victim) audio.playVoice?.(slotCh(vSlot), victim.fighterId, 'hit', { minInterval: 0.1 });
+        }
       } else if (ev.type === 'water_wake') {
         if (worldZones) worldZones.disturbWater(ev.pos.x, ev.pos.z, 0.75);
         this.pool.spawnShockwaveRing(ev.pos, { hex: '#bae6fd', maxRadius: 5.4, durationSec: 0.34 });
         this.pool.spawnBurst(ev.pos, { hex: '#e0f2fe', count: 18, speed: 9.5, lifeSec: 0.38, gravity: -14.0 });
-        if (audio) audio.playFootstep('water', ev.pos, 0.65);
+        if (audio) audio.playDBZEvent('water_skim', ev.pos, { intensity: 0.74 });
       } else if (ev.type === 'ki_deflected') {
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#e0f2fe', scale: 2.8, durationSec: 0.16 });
         this.pool.spawnBurst(ev.pos, { hex: '#bae6fd', count: 18, speed: 15, lifeSec: 0.25, gravity: -2.0 });
-        if (audio) audio.playDBZEvent('ki_deflected', ev.pos, { intensity: 0.82 });
+        if (audio) audio.playDBZEvent('ki_deflect', ev.pos, { intensity: 0.88 });
       } else if (ev.type === 'ki_hit') {
+        const victim = fighterAt(ev.victimSlot);
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.colorHex || '#38bdf8', scale: 3.0, durationSec: 0.18 });
         this.pool.spawnBurst(ev.pos, { hex: ev.colorHex || '#38bdf8', count: 22, speed: 15, lifeSec: 0.3, gravity: -4.0 });
-        if (audio) audio.playDBZEvent(ev.kind === 'death_beam' ? 'death_beam' : 'melee_hit_light', ev.pos, { intensity: 0.78 });
+        if (audio) {
+          audio.playDBZEvent(ev.kind === 'death_beam' ? 'death_beam_fire' : 'ki_hit_explode', ev.pos, { intensity: 0.86 });
+          if (victim && (ev.damage || 0) >= 60) {
+            audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit');
+          }
+        }
       }
     }
   }
