@@ -642,15 +642,30 @@ export class AAAProceduralAudioStudio {
     if (kind === 'water_skim' && !this.director.canPlayWaterSkim()) return;
 
     // Dramatic negative-space micro-duck on anime climax impacts
-    if (kind === 'guard_crush' || kind === 'beam_fire' || kind === 'super_saiyan_transform' || kind === 'beam_clash_cataclysm') {
-      this.director.triggerNegativeSpaceDuck(kind === 'beam_clash_cataclysm' ? 58 : 45, 0.40);
-    } else if (kind === 'melee_hit_heavy' || kind === 'ground_bounce' || kind === 'explosion' || kind === 'rock_shatter') {
+    const resolvedBase = this.director.resolveSfxKey(kind, opts);
+    const reqIntensity = Math.max(0.15, Math.min(1.4, opts.intensity ?? 1.0));
+    const isCataclysmDuck =
+      resolvedBase === 'guard_crush' ||
+      resolvedBase === 'beam_clash_cataclysm' ||
+      resolvedBase === 'melee_clash_cataclysm' ||
+      resolvedBase === 'ko_finish_impact' ||
+      (resolvedBase === 'explosion_large' && reqIntensity >= 1.05);
+
+    if (kind === 'beam_fire' || kind === 'super_saiyan_transform' || kind === 'revenge_counter_burst' || kind === 'revenge_counter') {
+      this.director.triggerNegativeSpaceDuck(45, 0.40);
+    } else if (!isCataclysmDuck && (kind === 'melee_hit_heavy' || kind === 'ground_bounce' || kind === 'wall_slam' || kind === 'wall_slam_crater' || kind === 'explosion' || kind === 'rock_shatter')) {
       this._duckBackground(0.32);
     }
 
     // Primary path: play mastered 44.1 kHz .ogg SFX buffer via 16-slot pooled 3D panner!
+    // (playSfxBuffer automatically triggers negative-space duck + vacuum for cataclysm keys!)
     if (this.director.playSfxBuffer(kind, worldPos, opts)) {
       return;
+    }
+
+    // If bank buffer wasn't loaded yet, still ensure cataclysm negative-space duck fires!
+    if (isCataclysmDuck) {
+      this.director.triggerNegativeSpaceDuck(55, 0.44);
     }
 
     // Zero-latency procedural fallback ONLY if .ogg bank is still decoding on first frame
@@ -1119,7 +1134,7 @@ export class AAAProceduralAudioStudio {
       return;
     }
 
-    if (kind === 'explosion' || kind === 'rock_shatter') {
+    if (kind === 'explosion' || kind === 'rock_shatter' || kind === 'wall_slam' || kind === 'wall_slam_crater' || kind === 'melee_clash_cataclysm' || kind === 'beam_clash_cataclysm') {
       this._duckBackground(0.48);
       // 1. Massive waveshaped sub-bass shockwave
       const sub = this.ctx.createOscillator();
@@ -1140,8 +1155,8 @@ export class AAAProceduralAudioStudio {
         f0: 1950, f1: 145, q: 0.9, gain: 0.74 * intensity, attack: 0.006,
       });
 
-      // 3. Cascading granular stone debris impacts for rock formations!
-      if (kind === 'rock_shatter') {
+      // 3. Cascading granular stone debris impacts for rock formations / wall slams!
+      if (kind === 'rock_shatter' || kind === 'wall_slam' || kind === 'wall_slam_crater') {
         for (let k = 0; k < 5; k++) {
           const delay = 0.03 + k * 0.075 + Math.random() * 0.03;
           this._playNoiseBurst({
@@ -1150,6 +1165,125 @@ export class AAAProceduralAudioStudio {
           });
         }
       }
+      return;
+    }
+
+    if (kind === 'dragon_pursuit_launch' || kind === 'dragon_pursuit_start' || kind === 'throw_launch' || kind === 'throw_launched') {
+      const sub = this.ctx.createOscillator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(170 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+      sg.gain.setValueAtTime(0.65 * intensity, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      sub.connect(sg).connect(out);
+      sub.start(now);
+      sub.stop(now + 0.30);
+      this._playNoiseBurst({
+        out, start: now, dur: 0.32, pink: true, filterType: 'bandpass',
+        f0: 380, f1: 3200, q: 1.8, gain: 0.56 * intensity, attack: 0.01,
+      });
+      return;
+    }
+
+    if (kind === 'melee_clash_lock' || kind === 'melee_clash_started' || kind === 'melee_clash_hit' || kind === 'melee_clash_exchange') {
+      const isLock = kind === 'melee_clash_lock' || kind === 'melee_clash_started';
+      const sat = this._makeSaturator();
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime((isLock ? 1420 : 1850) * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(120, now + (isLock ? 0.14 : 0.06));
+      g.gain.setValueAtTime((isLock ? 0.68 : 0.52) * intensity, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (isLock ? 0.22 : 0.09));
+      osc.connect(sat).connect(g).connect(out);
+      osc.start(now);
+      osc.stop(now + (isLock ? 0.24 : 0.10));
+      this._playNoiseBurst({
+        out, start: now, dur: isLock ? 0.28 : 0.08, pink: false, filterType: 'bandpass',
+        f0: 2800 * jitter, f1: 920, q: 1.8, gain: 0.48 * intensity, attack: 0.002,
+      });
+      return;
+    }
+
+    if (kind === 'sonic_sway_whoosh' || kind === 'sonic_sway' || kind === 'sonic_sway_evade' || kind === 'ukemi_snap' || kind === 'ukemi_recovery') {
+      this._playNoiseBurst({
+        out, start: now, dur: 0.18, pink: true, filterType: 'bandpass',
+        f0: 460 * jitter, f1: 2650 * jitter, q: 2.8, gain: 0.42 * intensity, attack: 0.012,
+      });
+      const ch = this.ctx.createOscillator();
+      const cg = this.ctx.createGain();
+      ch.type = 'sine';
+      ch.frequency.setValueAtTime(1320 * jitter, now);
+      ch.frequency.exponentialRampToValueAtTime(2200 * jitter, now + 0.12);
+      cg.gain.setValueAtTime(0.18 * intensity, now);
+      cg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      ch.connect(cg).connect(out);
+      ch.start(now);
+      ch.stop(now + 0.15);
+      return;
+    }
+
+    if (kind === 'ki_reflect_ping' || kind === 'ki_reflected') {
+      for (const hz of [2420 * jitter, 3640 * jitter]) {
+        const o = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(hz, now);
+        o.frequency.exponentialRampToValueAtTime(hz * 1.18, now + 0.14);
+        g.gain.setValueAtTime(0.30 * intensity, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        o.connect(g).connect(out);
+        o.start(now);
+        o.stop(now + 0.19);
+      }
+      return;
+    }
+
+    if (kind === 'grab_lock' || kind === 'grab_connected' || kind === 'piccolo_arm_stretch') {
+      const isStretch = kind === 'piccolo_arm_stretch';
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = isStretch ? 'sawtooth' : 'sine';
+      o.frequency.setValueAtTime((isStretch ? 185 : 230) * jitter, now);
+      o.frequency.exponentialRampToValueAtTime(isStretch ? 620 : 68, now + (isStretch ? 0.20 : 0.08));
+      g.gain.setValueAtTime(0.40 * intensity, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (isStretch ? 0.24 : 0.10));
+      o.connect(g).connect(out);
+      o.start(now);
+      o.stop(now + (isStretch ? 0.25 : 0.11));
+      return;
+    }
+
+    if (kind === 'revenge_counter_burst' || kind === 'revenge_counter') {
+      const sub = this.ctx.createOscillator();
+      const sat = this._makeSaturator();
+      const sg = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(155 * jitter, now);
+      sub.frequency.exponentialRampToValueAtTime(30, now + 0.36);
+      sg.gain.setValueAtTime(0.92 * intensity, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+      sub.connect(sat).connect(sg).connect(out);
+      sub.start(now);
+      sub.stop(now + 0.44);
+      this._playNoiseBurst({
+        out, start: now, dur: 0.38, pink: true, filterType: 'bandpass',
+        f0: 2600, f1: 240, q: 1.2, gain: 0.68 * intensity, attack: 0.006,
+      });
+      return;
+    }
+
+    if (kind === 'terrain_skid' || kind === 'projectile_whizby_ki' || kind === 'projectile_whizby_beam' || kind === 'negative_space_vacuum') {
+      const isVacuum = kind === 'negative_space_vacuum';
+      this._playNoiseBurst({
+        out, start: now, dur: isVacuum ? 0.20 : 0.32, pink: true, filterType: 'bandpass',
+        f0: isVacuum ? 2200 : kind === 'terrain_skid' ? 1600 : 1850,
+        f1: isVacuum ? 160 : 360,
+        q: isVacuum ? 2.4 : 1.6,
+        gain: 0.50 * intensity,
+        attack: isVacuum ? 0.12 : 0.02,
+      });
       return;
     }
 

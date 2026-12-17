@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 
 MANIFEST_PATH = os.path.join("assets", "audio", "manifest.json")
-MAX_TOTAL_MB = 8.5
+MAX_TOTAL_MB = 12.0
 
 
 def resolve_rel(rel_path):

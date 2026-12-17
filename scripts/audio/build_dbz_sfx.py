@@ -2,7 +2,7 @@
 """
 Dragon Ball Z: Sparking Horizon — Offline High-Definition DBZ SFX Forge.
 
-Synthesizes 58 multi-layered 44.1 kHz mastered .ogg sound effects & seamless loops
+Synthesizes 93 multi-layered 44.1 kHz mastered .ogg sound effects & seamless loops
 modeled on Hidenori Arai (Fizz Sound Creation), Budokai Tenkaichi 3 Type-B Classic,
 Dragon Ball: Sparking! ZERO, and Dragon Ball FighterZ impact/negative-space sound design.
 """
@@ -207,24 +207,31 @@ def master_and_save_ogg(name, sig, target_peak_db=-1.4, target_rms_db=None, qual
         gain = min(8.0, desired_rms / cur_rms)
         sig = np.tanh(sig * gain * 1.1) / np.tanh(1.1)
     peak = np.max(np.abs(sig)) + 1e-12
-    # Leave >= 3.2 dB true-peak headroom so Vorbis MDCT reconstruction never clips > 0 dBFS!
-    safe_peak_db = min(target_peak_db - 2.0, -3.4)
+    # Leave >= 3.8 dB true-peak headroom so Vorbis MDCT reconstruction never clips > 0 dBFS!
+    safe_peak_db = min(target_peak_db - 2.4, -3.8)
     target_peak = 10.0 ** (safe_peak_db / 20.0)
     sig = sig * (target_peak / peak)
-    sig = np.clip(sig, -0.72, 0.72).astype(np.float32)
+    sig = np.clip(sig, -0.68, 0.68).astype(np.float32)
 
     out_path = os.path.join(OUT_DIR, f"{name}.ogg")
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
         tmp_wav = tf.name
     try:
-        sf.write(tmp_wav, sig, SR, subtype="PCM_16")
-        cmd = [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-i", tmp_wav,
-            "-c:a", "libvorbis", "-q:a", str(quality),
-            out_path,
-        ]
-        subprocess.run(cmd, check=True)
+        cur_sig = sig
+        for _ in range(3):
+            sf.write(tmp_wav, cur_sig, SR, subtype="PCM_16")
+            cmd = [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", tmp_wav,
+                "-c:a", "libvorbis", "-q:a", str(quality),
+                out_path,
+            ]
+            subprocess.run(cmd, check=True)
+            dec, _ = sf.read(out_path, dtype="float64")
+            dec_peak = float(np.max(np.abs(dec)))
+            if dec_peak <= 0.96:
+                break
+            cur_sig = (cur_sig * (0.90 / dec_peak)).astype(np.float32)
     finally:
         if os.path.exists(tmp_wav):
             os.remove(tmp_wav)
@@ -1156,18 +1163,451 @@ def synth_ko_finish_impact(seed=91):
     return canyon_slapback(tape_sat(st, 1.85), (75, 175, 310), (0.32, 0.19, 0.10))
 
 
+# ---------------------------------------------------------------------------
+# 6. Round-Robin Multi-Layer Variants & BT3 / Sparking! ZERO New Mechanics
+# ---------------------------------------------------------------------------
+def synth_melee_jab_rr(variant=1, seed=101):
+    """3-layer round-robin jab: sharp whip-crack + mid martial punch + 48Hz waveshaped sub-drop."""
+    rng = np.random.default_rng(seed + variant * 13)
+    dur = 0.16 + variant * 0.012
+    t = t_vec(dur)
+    n = len(t)
+    pitch_top = 460.0 + variant * 32.0
+    crack_hi = 6400.0 + variant * 550.0
+    crack = butter_filt(white_noise(n, rng), [2000.0 + variant * 180.0, crack_hi], "band", 3) * env_ad(n, 0.001, 6.8)
+    bone = (
+        0.55 * np.sin(2 * np.pi * (650 + variant * 48) * t) * np.exp(-t * 145)
+        + 0.42 * np.sin(2 * np.pi * (1340 + variant * 95) * t) * np.exp(-t * 200)
+        + 0.30 * np.sin(2 * np.pi * (2480 + variant * 140) * t) * np.exp(-t * 265)
+    )
+    mid_punch = tape_sat(pitch_sweep_osc(t, pitch_top, 78.0 - variant * 4.0, "sine"), 2.9, 0.10) * env_ad(n, 0.0014, 3.3)
+    sub48 = tape_sat(pitch_sweep_osc(t, 92.0 + variant * 5.0, 48.0, "sine"), 2.6, 0.08) * env_ad(n, 0.002, 2.7)
+    air = butter_filt(pink_noise(n, rng), [320, 1550], "band", 2) * env_ad(n, 0.0025, 3.6)
+    mix = crack * 1.0 + bone * 0.52 + mid_punch * 1.2 + sub48 * 0.92 + air * 0.48
+    return canyon_slapback(tape_sat(mix, 1.95, 0.06), (24 + variant * 2, 58 + variant * 4), (0.14, 0.06))
+
+
+def synth_melee_heavy_rr(variant=1, seed=111):
+    """3-layer round-robin heavy smash: double transient crack + chest punch + 48->28Hz waveshaped sub-drop."""
+    rng = np.random.default_rng(seed + variant * 19)
+    dur = 0.50 + variant * 0.03
+    t = t_vec(dur)
+    n = len(t)
+    crack = butter_filt(white_noise(n, rng), [1900 + variant * 180, 7400 + variant * 320], "band", 3) * env_ad(n, 0.0012, 6.2)
+    crack2 = np.roll(crack, int((0.012 + variant * 0.002) * SR)) * 0.74
+    mid_punch = tape_sat(pitch_sweep_osc(t, 580.0 + variant * 42.0, 62.0, "sine"), 3.0, 0.14) * env_ad(n, 0.0015, 2.9)
+    sub48 = tape_sat(pitch_sweep_osc(t, 114.0 + variant * 6.0, 48.0 * (0.62 + 0.03 * variant), "sine"), 2.8, 0.10) * env_ad(n, 0.0025, 1.85)
+    f_tear = np.geomspace(3000.0 + variant * 220.0, 175.0, n)
+    tear_l = time_varying_svf(pink_noise(n, rng), f_tear, q=1.55, mode="lp") * env_ad(n, 0.004, 1.85)
+    tear_r = time_varying_svf(pink_noise(n, rng), f_tear * 1.045, q=1.55, mode="lp") * env_ad(n, 0.004, 1.85)
+    core = tape_sat(crack * 0.95 + crack2 + mid_punch * 1.25 + sub48 * 1.20, 2.1, 0.08)
+    st = np.stack([core + tear_l * 0.68, core + tear_r * 0.68], axis=1)
+    return canyon_slapback(st, (40 + variant * 3, 94 + variant * 5, 165), (0.26, 0.14, 0.07))
+
+
+def synth_ki_blast_fire_rr(variant=1, seed=121):
+    """3-layer round-robin Ki blast mortar pop + plasma whistle + 48Hz sub-thump."""
+    rng = np.random.default_rng(seed + variant * 17)
+    dur = 0.20 + variant * 0.012
+    t = t_vec(dur)
+    n = len(t)
+    crack = butter_filt(white_noise(n, rng), [2200 + variant * 200, 6800], "band", 3) * env_ad(n, 0.0015, 4.2)
+    pop_mid = tape_sat(pitch_sweep_osc(t, 235.0 + variant * 22.0, 62.0, "sine"), 2.5) * env_ad(n, 0.002, 3.1)
+    sub48 = tape_sat(pitch_sweep_osc(t, 96.0, 48.0, "sine"), 2.3) * env_ad(n, 0.002, 2.8)
+    whistle = time_varying_svf(
+        pitch_sweep_osc(t, 1080.0 + variant * 110.0, 230.0 + variant * 18.0, "saw"),
+        np.geomspace(2150.0 + variant * 180.0, 480.0, n),
+        q=2.45,
+        mode="bp",
+    ) * env_ad(n, 0.003, 2.2)
+    return tape_sat(crack * 0.62 + pop_mid * 0.95 + sub48 * 0.72 + whistle * 1.08, 1.8)
+
+
+def synth_explosion_large_rr(variant=1, seed=131):
+    """3-layer round-robin anime Ki explosion: crack + concussion punch + waveshaped 48->22Hz sub-drop."""
+    rng = np.random.default_rng(seed + variant * 23)
+    dur = 1.04 + variant * 0.06
+    t = t_vec(dur)
+    n = len(t)
+    crack = butter_filt(white_noise(n, rng), [1350 + variant * 160, 7800], "band", 2) * env_ad(n, 0.0015, 4.8)
+    mid_punch = tape_sat(pitch_sweep_osc(t, 260.0 + variant * 24.0, 54.0, "sine"), 2.7) * env_ad(n, 0.002, 2.5)
+    sub48 = tape_sat(pitch_sweep_osc(t, 118.0 + variant * 5.0, 23.0, "sine"), 3.0, 0.08) * env_ad(n, 0.0035, 1.72)
+    f_l = np.geomspace(2150.0 + variant * 180.0, 118.0, n)
+    f_r = np.geomspace(2050.0 + variant * 180.0, 112.0, n)
+    roar_l = time_varying_svf(pink_noise(n, rng), f_l, q=1.05, mode="lp") * env_ad(n, 0.007, 1.65)
+    roar_r = time_varying_svf(pink_noise(n, rng), f_r, q=1.05, mode="lp") * env_ad(n, 0.007, 1.65)
+    st = np.stack(
+        [crack * 0.92 + mid_punch * 0.78 + sub48 * 1.25 + roar_l * 1.08, crack * 0.92 + mid_punch * 0.78 + sub48 * 1.25 + roar_r * 1.08],
+        axis=1,
+    )
+    return canyon_slapback(tape_sat(st, 1.85), (60 + variant * 6, 148 + variant * 8, 268), (0.28, 0.16, 0.08))
+
+
+def synth_melee_clash_hit(variant=1, seed=141):
+    """High-speed Dragon Rush fist-clash shock-crack + metallic forearm parry + 48Hz sub-drop."""
+    rng = np.random.default_rng(seed + variant * 11)
+    dur = 0.175 + variant * 0.01
+    t = t_vec(dur)
+    n = len(t)
+    crack = butter_filt(white_noise(n, rng), [2400 + variant * 220, 8600], "band", 3) * env_ad(n, 0.001, 5.8)
+    parry = (
+        0.52 * np.sin(2 * np.pi * (1420 + variant * 130) * t) * np.exp(-t * 36)
+        + 0.44 * np.sin(2 * np.pi * (2240 + variant * 180) * t) * np.exp(-t * 44)
+        + 0.26 * np.sin(2 * np.pi * (3680 + variant * 240) * t) * np.exp(-t * 58)
+    )
+    mid_punch = tape_sat(pitch_sweep_osc(t, 520.0 + variant * 38.0, 68.0, "sine"), 2.9, 0.12) * env_ad(n, 0.0012, 3.0)
+    sub48 = tape_sat(pitch_sweep_osc(t, 108.0, 48.0, "sine"), 2.8) * env_ad(n, 0.002, 2.5)
+    mix = crack * 1.05 + parry * 0.72 + mid_punch * 1.15 + sub48 * 0.95
+    return stereo_widen(tape_sat(mix, 1.95, 0.08), delay_ms=4.5)
+
+
+def synth_dragon_pursuit_launch(seed=150):
+    """High-speed Dragon Homing Pursuit torpedo burst + lock-on chirp + Mach air-rip."""
+    rng = np.random.default_rng(seed)
+    dur = 0.36
+    t = t_vec(dur)
+    n = len(t)
+    chirp = pitch_sweep_osc(t, 920.0, 2950.0, "tri") * np.exp(-t * 32) * 0.58
+    boom = tape_sat(pitch_sweep_osc(t, 168.0, 38.0, "sine"), 2.7) * env_ad(n, 0.002, 2.4)
+    crack = butter_filt(white_noise(n, rng), [1900, 7400], "band", 3) * env_ad(n, 0.0015, 5.2)
+    f_jet = np.geomspace(380.0, 3600.0, n)
+    jet_l = time_varying_svf(pink_noise(n, rng), f_jet, q=2.0, mode="bp") * env_ad(n, 0.01, 1.8)
+    jet_r = time_varying_svf(pink_noise(n, rng), f_jet * 1.08, q=2.0, mode="bp") * env_ad(n, 0.01, 1.8)
+    core = chirp + boom * 1.12 + crack * 0.76
+    return canyon_slapback(tape_sat(np.stack([core + jet_l * 0.95, core + jet_r * 0.95], axis=1), 1.8), (38, 88), (0.20, 0.09))
+
+
+def synth_melee_clash_lock(seed=151):
+    """Colossal twin-fist Dragon Rush Clash shockwave dome lock-in."""
+    rng = np.random.default_rng(seed)
+    dur = 0.58
+    t = t_vec(dur)
+    n = len(t)
+    boom = tape_sat(pitch_sweep_osc(t, 152.0, 28.0, "sine"), 3.0) * env_ad(n, 0.0025, 1.9)
+    crack = butter_filt(white_noise(n, rng), [1800, 8200], "band", 3) * env_ad(n, 0.0012, 5.0)
+    ring = (
+        0.52 * np.sin(2 * np.pi * 1240.0 * t) * np.exp(-t * 14)
+        + 0.44 * np.sin(2 * np.pi * 1980.0 * t) * np.exp(-t * 18)
+        + 0.34 * np.sin(2 * np.pi * 3160.0 * t) * np.exp(-t * 24)
+    )
+    grind = time_varying_svf(
+        pitch_sweep_osc(t, 1280.0, 420.0, "saw") + pink_noise(n, rng) * 0.7,
+        np.geomspace(3100.0, 760.0, n),
+        q=2.4,
+        mode="bp",
+    ) * env_ad(n, 0.006, 1.75)
+    st = stereo_widen(boom * 1.22 + crack * 0.92 + ring * 0.72 + grind * 0.88, delay_ms=6.0)
+    return canyon_slapback(tape_sat(st, 1.9), (42, 98), (0.24, 0.11))
+
+
+def synth_melee_clash_loop(seed=152):
+    """Seamless cyclic stereo Dragon Rush flurry loop (rapid 14Hz shock-punches + pressure gale)."""
+    rng = np.random.default_rng(seed)
+    dur = 2.26
+    t = t_vec(dur)
+    n = len(t)
+    # 30 exact flurry pulses in 2.20s (~13.6 Hz alternating left/right fist shock-cracks)
+    rate = 13.63636
+    ph = (t * rate) % 1.0
+    pulse_l = np.exp(-((ph - 0.12) / 0.08) ** 2)
+    pulse_r = np.exp(-((ph - 0.62) / 0.08) ** 2)
+    crack_l = butter_filt(white_noise(n, rng), [1600, 6800], "band", 2) * pulse_l * 0.75
+    crack_r = butter_filt(white_noise(n, rng), [1600, 6800], "band", 2) * pulse_r * 0.75
+    thump = np.sin(2 * np.pi * 64.0 * t) * (0.45 + 0.55 * (pulse_l + pulse_r))
+    gale_l = time_varying_svf(pink_noise(n, rng), 780.0 + 320.0 * np.sin(2 * np.pi * 2.2727 * t), q=1.7, mode="bp")
+    gale_r = time_varying_svf(pink_noise(n, rng), 820.0 + 320.0 * np.cos(2 * np.pi * 2.2727 * t), q=1.7, mode="bp")
+    st = np.stack([crack_l + thump * 0.72 + gale_l * 0.88, crack_r + thump * 0.72 + gale_r * 0.88], axis=1)
+    return seamless_loop_wrap(tape_sat(st, 1.75), 0.06)
+
+
+def synth_melee_clash_cataclysm(seed=153):
+    """Victorious Melee Clash shock-break detonation + double whip-crack + 48->22Hz sub-drop."""
+    rng = np.random.default_rng(seed)
+    dur = 1.38
+    t = t_vec(dur)
+    n = len(t)
+    crack = butter_filt(white_noise(n, rng), [1500, 8200], "band", 2) * env_ad(n, 0.0012, 4.8)
+    crack2 = np.roll(crack, int(0.024 * SR)) * 0.78
+    sub = tape_sat(pitch_sweep_osc(t, 142.0, 22.0, "sine"), 3.1) * env_ad(n, 0.003, 1.5)
+    gong = (
+        0.48 * np.sin(2 * np.pi * 245.0 * t) * np.exp(-t * 5.2)
+        + 0.36 * np.sin(2 * np.pi * 490.0 * t) * np.exp(-t * 7.4)
+        + 0.28 * np.sin(2 * np.pi * 1120.0 * t) * np.exp(-t * 11.5)
+    )
+    roar_l = time_varying_svf(pink_noise(n, rng), np.geomspace(3200.0, 140.0, n), q=1.1, mode="lp") * env_ad(n, 0.006, 1.55)
+    roar_r = time_varying_svf(pink_noise(n, rng), np.geomspace(3000.0, 130.0, n), q=1.1, mode="lp") * env_ad(n, 0.006, 1.55)
+    core = crack * 0.95 + crack2 + sub * 1.25 + gong * 0.62
+    st = np.stack([core + roar_l * 1.05, core + roar_r * 1.05], axis=1)
+    return canyon_slapback(tape_sat(st, 1.9), (58, 138, 245), (0.30, 0.17, 0.09))
+
+
+def synth_sonic_sway_whoosh(seed=154):
+    """Crisp Ultra-Instinct / BT3 Sonic Sway slip-weave whoosh + phase shimmer."""
+    rng = np.random.default_rng(seed)
+    dur = 0.24
+    t = t_vec(dur)
+    n = len(t)
+    # Inverted crest air-slip + silky resonant shimmer
+    f_arr = np.concatenate([np.geomspace(420.0, 2650.0, n // 2), np.geomspace(2650.0, 580.0, n - n // 2)])
+    slip = time_varying_svf(pink_noise(n, rng), f_arr, q=3.4, mode="bp") * env_adsr(n, 0.025, 0.035, dur - 0.06, 1.9)
+    shimmer = (
+        0.42 * np.sin(2 * np.pi * np.cumsum(np.geomspace(1100.0, 2450.0, n)) / SR)
+        + 0.26 * np.sin(2 * np.pi * np.cumsum(np.geomspace(1650.0, 3675.0, n)) / SR)
+    ) * env_ad(n, 0.012, 2.4)
+    snap = butter_filt(white_noise(n, rng), [2200, 6400], "band", 3) * env_ad(n, 0.002, 5.0) * 0.45
+    return stereo_widen(tape_sat(slip * 1.2 + shimmer * 0.58 + snap, 1.5), delay_ms=5.5)
+
+
+def synth_ki_reflect_ping(seed=155):
+    """Iconic anime backhand Ki deflection: bright steel-crystal ping + upward Doppler ricochet."""
+    rng = np.random.default_rng(seed)
+    dur = 0.30
+    t = t_vec(dur)
+    n = len(t)
+    ping = (
+        0.58 * np.sin(2 * np.pi * 2460.0 * t) * np.exp(-t * 20)
+        + 0.46 * np.sin(2 * np.pi * 3690.0 * t) * np.exp(-t * 26)
+        + 0.32 * np.sin(2 * np.pi * 5520.0 * t) * np.exp(-t * 34)
+    )
+    slap = butter_filt(white_noise(n, rng), [2200, 7400], "band", 3) * env_ad(n, 0.001, 5.8)
+    ricochet = pitch_sweep_osc(t, 1250.0, 3400.0, "sine") * env_adsr(n, 0.012, 0.03, dur - 0.042, 2.3)
+    thump = pitch_sweep_osc(t, 220.0, 72.0, "sine") * env_ad(n, 0.002, 3.6)
+    return stereo_widen(tape_sat(ping * 1.15 + slap * 0.65 + ricochet * 0.68 + thump * 0.55, 1.55), delay_ms=4.8)
+
+
+def synth_grab_lock(seed=156):
+    """Tactile collar/wrist grapple lock: compressed leather clamp + dry click + low thud."""
+    rng = np.random.default_rng(seed)
+    dur = 0.165
+    t = t_vec(dur)
+    n = len(t)
+    clamp = butter_filt(white_noise(n, rng), [950, 4200], "band", 3) * env_ad(n, 0.0012, 5.4)
+    thud = tape_sat(pitch_sweep_osc(t, 225.0, 66.0, "sine"), 2.4) * env_ad(n, 0.0015, 3.5)
+    click = (0.5 * np.sin(2 * np.pi * 1560 * t) + 0.4 * np.sin(2 * np.pi * 2480 * t)) * np.exp(-t * 58)
+    cloth = butter_filt(pink_noise(n, rng), [360, 1450], "band", 2) * env_ad(n, 0.004, 3.2) * 0.65
+    return tape_sat(clamp * 0.9 + thud * 1.1 + click * 0.55 + cloth, 1.7)
+
+
+def synth_piccolo_arm_stretch(seed=157):
+    """Organic Namekian Demon-Arm elastic whip-stretch + rising sinew tension + snap."""
+    rng = np.random.default_rng(seed)
+    dur = 0.30
+    t = t_vec(dur)
+    n = len(t)
+    # Rising resonant rubber/sinew stretch tone
+    wobble = 1.0 + 0.08 * np.sin(2 * np.pi * 32.0 * t)
+    f_el = np.geomspace(165.0, 640.0, n) * wobble
+    elastic = signal.sawtooth(2 * np.pi * np.cumsum(f_el) / SR, width=0.35)
+    elastic = time_varying_svf(elastic, np.geomspace(380.0, 1950.0, n), q=3.2, mode="bp") * env_adsr(n, 0.015, 0.10, dur - 0.115, 1.8)
+    whip = time_varying_svf(pink_noise(n, rng), np.geomspace(450.0, 2600.0, n), q=2.2, mode="bp") * env_ad(n, 0.018, 2.2)
+    snap_off = int(0.16 * SR)
+    snap = np.zeros(n)
+    sn = n - snap_off
+    if sn > 0:
+        snap[snap_off:] = butter_filt(white_noise(sn, rng), [1800, 6200], "band", 3) * env_ad(sn, 0.0015, 4.8) * 0.85
+    return stereo_widen(tape_sat(elastic * 1.15 + whip * 0.85 + snap, 1.65), delay_ms=5.0)
+
+
+def synth_throw_launch(seed=158):
+    """Spinning throw windup whoosh -> explosive cannonball heave + Mach air-tear."""
+    rng = np.random.default_rng(seed)
+    dur = 0.44
+    t = t_vec(dur)
+    n = len(t)
+    # 0..110ms spin whoosh, 100ms..end launch boom
+    spin_n = int(0.14 * SR)
+    spin = np.zeros(n)
+    spin[:spin_n] = time_varying_svf(pink_noise(spin_n, rng), np.geomspace(260.0, 1850.0, spin_n), q=2.2, mode="bp") * env_adsr(spin_n, 0.03, 0.05, 0.06, 1.5)
+    lo = int(0.095 * SR)
+    ln = n - lo
+    tl = np.arange(ln) / SR
+    boom = np.zeros(n)
+    boom[lo:] = tape_sat(pitch_sweep_osc(tl, 175.0, 36.0, "sine"), 2.7) * env_ad(ln, 0.003, 2.1)
+    crack = np.zeros(n)
+    crack[lo:] = butter_filt(white_noise(ln, rng), [1700, 6800], "band", 3) * env_ad(ln, 0.0015, 4.5)
+    tear = np.zeros(n)
+    tear[lo:] = time_varying_svf(pink_noise(ln, rng), np.geomspace(2600.0, 280.0, ln), q=1.4, mode="bp") * env_ad(ln, 0.005, 1.8)
+    mix = spin * 0.9 + boom * 1.2 + crack * 0.78 + tear * 0.92
+    return canyon_slapback(stereo_widen(tape_sat(mix, 1.8), delay_ms=6.5), (38, 92), (0.22, 0.10))
+
+
+def synth_revenge_counter_burst(seed=159):
+    """Explosive defensive Revenge Counter Kiai shock-burst: 35ms vacuum pull -> radial blast."""
+    rng = np.random.default_rng(seed)
+    dur = 0.56
+    t = t_vec(dur)
+    n = len(t)
+    # Brief 38ms pre-burst inhale pull
+    pre_n = int(0.038 * SR)
+    pre = np.zeros(n)
+    pre[:pre_n] = time_varying_svf(pink_noise(pre_n, rng), np.geomspace(1800.0, 260.0, pre_n), q=2.5, mode="bp") * np.linspace(0.1, 1.0, pre_n) ** 1.6
+    bo = int(0.036 * SR)
+    bn = n - bo
+    tb = np.arange(bn) / SR
+    sub = np.zeros(n)
+    sub[bo:] = tape_sat(pitch_sweep_osc(tb, 148.0, 30.0, "sine"), 3.0) * env_ad(bn, 0.002, 1.85)
+    crack = np.zeros(n)
+    crack[bo:] = butter_filt(white_noise(bn, rng), [1800, 8200], "band", 2) * env_ad(bn, 0.0012, 4.6)
+    chord = np.zeros(n)
+    for hz in [329.63, 493.88, 659.25, 987.77]:
+        chord[bo:] += np.sin(2 * np.pi * hz * (1.0 + 0.08 * tb) * tb) * np.exp(-tb * 7.5) * 0.28
+    gale_l = np.zeros(n)
+    gale_r = np.zeros(n)
+    gale_l[bo:] = time_varying_svf(pink_noise(bn, rng), np.geomspace(2800.0, 220.0, bn), q=1.3, mode="lp") * env_ad(bn, 0.004, 1.7)
+    gale_r[bo:] = time_varying_svf(pink_noise(bn, rng), np.geomspace(2650.0, 210.0, bn), q=1.3, mode="lp") * env_ad(bn, 0.004, 1.7)
+    core = pre * 0.72 + sub * 1.22 + crack * 0.90 + chord
+    st = np.stack([core + gale_l * 0.95, core + gale_r * 0.95], axis=1)
+    return canyon_slapback(tape_sat(st, 1.85), (44, 104), (0.24, 0.12))
+
+
+def synth_terrain_skid_loop(seed=160):
+    """Seamless stereo grinding sandstone/gravel furrow slide loop."""
+    rng = np.random.default_rng(seed)
+    dur = 2.26
+    t = t_vec(dur)
+    n = len(t)
+    # Granular sliding scrape + low seismic earth vibration + tumbling pebble ticks
+    f_l = 950.0 + 280.0 * np.sin(2 * np.pi * 1.8181 * t)
+    f_r = 1040.0 + 280.0 * np.cos(2 * np.pi * 1.8181 * t)
+    scrape_l = time_varying_svf(pink_noise(n, rng), f_l, q=1.4, mode="bp")
+    scrape_r = time_varying_svf(pink_noise(n, rng), f_r, q=1.4, mode="bp")
+    grit_l = butter_filt(white_noise(n, rng), [2000, 5600], "band", 2) * (0.28 + 0.16 * np.sin(2 * np.pi * 11.3636 * t))
+    grit_r = butter_filt(white_noise(n, rng), [2000, 5600], "band", 2) * (0.28 + 0.16 * np.cos(2 * np.pi * 11.3636 * t))
+    rumble = butter_filt(brown_noise(n, rng), 155.0, "low", 2) * 0.65
+    st = np.stack([scrape_l * 0.92 + grit_l + rumble, scrape_r * 0.92 + grit_r + rumble], axis=1)
+    for k in range(18):
+        off = int(rng.uniform(0.06, dur - 0.12) * SR)
+        pn = int(rng.uniform(0.015, 0.032) * SR)
+        peb = butter_filt(white_noise(pn, rng), [1400, 4800], "band", 2) * env_ad(pn, 0.0015, 4.2) * 0.42
+        st[off : off + pn, k % 2] += peb
+    return seamless_loop_wrap(tape_sat(st, 1.45), 0.06)
+
+
+def synth_terrain_skid(seed=161):
+    """One-shot initial ground-skid trench impact + screeching dirt/rock furrow scrape."""
+    rng = np.random.default_rng(seed)
+    dur = 0.46
+    t = t_vec(dur)
+    n = len(t)
+    thud = tape_sat(pitch_sweep_osc(t, 138.0, 36.0, "sine"), 2.4) * env_ad(n, 0.003, 2.5)
+    scrape_l = time_varying_svf(pink_noise(n, rng), np.geomspace(1950.0, 420.0, n), q=1.5, mode="bp") * env_ad(n, 0.008, 1.7)
+    scrape_r = time_varying_svf(pink_noise(n, rng), np.geomspace(1800.0, 390.0, n), q=1.5, mode="bp") * env_ad(n, 0.008, 1.7)
+    gravel = synth_rock_chip(seed + 5)
+    st = np.stack([thud * 1.05 + scrape_l * 0.95, thud * 1.05 + scrape_r * 0.95], axis=1)
+    g_n = min(n, len(gravel))
+    st[:g_n, 0] += gravel[:g_n] * 0.65
+    st[:g_n, 1] += gravel[:g_n] * 0.65
+    return canyon_slapback(tape_sat(st, 1.65), (32, 74), (0.18, 0.09))
+
+
+def synth_wall_slam_crater(seed=162):
+    """Violent cliff-face wall-slam crater impact + brittle stone fracture + falling shale."""
+    rng = np.random.default_rng(seed)
+    dur = 0.84
+    t = t_vec(dur)
+    n = len(t)
+    crack = butter_filt(white_noise(n, rng), [950, 5400], "band", 2) * env_ad(n, 0.0015, 4.2)
+    slam = tape_sat(pitch_sweep_osc(t, 136.0, 25.0, "sine"), 3.0) * env_ad(n, 0.002, 1.8)
+    crunch_l = time_varying_svf(pink_noise(n, rng), np.geomspace(2200.0, 190.0, n), q=1.3, mode="lp") * env_ad(n, 0.004, 1.7)
+    crunch_r = time_varying_svf(pink_noise(n, rng), np.geomspace(2050.0, 180.0, n), q=1.3, mode="lp") * env_ad(n, 0.004, 1.7)
+    shale = np.zeros((n, 2))
+    for k in range(8):
+        off = int((0.05 + k * 0.072 + rng.uniform(0, 0.025)) * SR)
+        zn = min(n - off, int(0.085 * SR))
+        if zn > 0:
+            rock = butter_filt(white_noise(zn, rng), [680 + k * 190, 3200 + k * 150], "band", 2) * env_ad(zn, 0.002, 3.6)
+            pan = rng.uniform(0.15, 0.85)
+            shale[off : off + zn, 0] += rock * (1.0 - pan) * (0.58 - k * 0.04)
+            shale[off : off + zn, 1] += rock * pan * (0.58 - k * 0.04)
+    st = np.stack([crack * 0.95 + slam * 1.22 + crunch_l * 0.95, crack * 0.95 + slam * 1.22 + crunch_r * 0.95], axis=1) + shale
+    return canyon_slapback(tape_sat(st, 1.85), (44, 108), (0.24, 0.12))
+
+
+def synth_ukemi_snap(seed=163):
+    """Crisp mid-air Ukemi backflip recovery snap + agile gi-whip + poise chime."""
+    rng = np.random.default_rng(seed)
+    dur = 0.21
+    t = t_vec(dur)
+    n = len(t)
+    whip = time_varying_svf(pink_noise(n, rng), np.geomspace(420.0, 2850.0, n), q=2.6, mode="bp") * env_ad(n, 0.010, 2.3)
+    snap = butter_filt(white_noise(n, rng), [2000, 6800], "band", 3) * env_ad(n, 0.0015, 5.2) * 0.72
+    chime = (
+        0.46 * np.sin(2 * np.pi * 1318.5 * t) * np.exp(-t * 24)
+        + 0.36 * np.sin(2 * np.pi * 1975.5 * t) * np.exp(-t * 30)
+    )
+    pop = pitch_sweep_osc(t, 240.0, 92.0, "sine") * env_ad(n, 0.002, 3.8) * 0.55
+    return stereo_widen(tape_sat(whip * 1.05 + snap + chime + pop, 1.5), delay_ms=4.2)
+
+
+def synth_projectile_whizby_ki(seed=164):
+    """3D Doppler Ki Orb pass-by: fast approaching plasma buzz -> apex -> sharp pitch drop."""
+    rng = np.random.default_rng(seed)
+    dur = 0.28
+    t = t_vec(dur)
+    n = len(t)
+    apex = int(n * 0.42)
+    f_tone = np.concatenate([np.geomspace(980.0, 1720.0, apex), np.geomspace(1720.0, 340.0, n - apex)])
+    f_filt = np.concatenate([np.geomspace(1200.0, 3400.0, apex), np.geomspace(3400.0, 480.0, n - apex)])
+    osc = signal.sawtooth(2 * np.pi * np.cumsum(f_tone) / SR)
+    buzz = time_varying_svf(osc * 0.65 + pink_noise(n, rng) * 0.85, f_filt, q=2.8, mode="bp")
+    env = env_adsr(n, 0.07, 0.03, dur - 0.10, 1.9)
+    sig = tape_sat(buzz * env, 1.65)
+    # Subtle stereo left->right Doppler sweep
+    pan = np.linspace(0.25, 0.75, n)
+    return np.stack([sig * (1.0 - pan) * 1.4, sig * pan * 1.4], axis=1)
+
+
+def synth_projectile_whizby_beam(seed=165):
+    """3D Doppler Super Beam graze pass-by: intense plasma jet Doppler roar + static corona."""
+    rng = np.random.default_rng(seed)
+    dur = 0.42
+    t = t_vec(dur)
+    n = len(t)
+    apex = int(n * 0.38)
+    f_tone = np.concatenate([np.geomspace(320.0, 680.0, apex), np.geomspace(680.0, 145.0, n - apex)])
+    f_filt = np.concatenate([np.geomspace(950.0, 3600.0, apex), np.geomspace(3600.0, 290.0, n - apex)])
+    tor = signal.sawtooth(2 * np.pi * np.cumsum(f_tone) / SR) + 0.55 * signal.sawtooth(2 * np.pi * np.cumsum(f_tone * 1.51) / SR)
+    roar = time_varying_svf(tor * 0.65 + pink_noise(n, rng) * 0.95, f_filt, q=2.1, mode="bp")
+    corona = butter_filt(white_noise(n, rng), [2400, 8200], "band", 2) * 0.38
+    sub = pitch_sweep_osc(t, 110.0, 42.0, "sine") * 0.55
+    env = env_adsr(n, 0.09, 0.07, dur - 0.16, 1.75)
+    sig = tape_sat((roar * 1.15 + corona + sub) * env, 1.8)
+    pan = np.linspace(0.22, 0.78, n)
+    return np.stack([sig * (1.0 - pan) * 1.4, sig * pan * 1.4], axis=1)
+
+
+def synth_negative_space_vacuum(seed=166):
+    """Dragon Ball FighterZ pre-cataclysm negative-space vacuum suction drop."""
+    rng = np.random.default_rng(seed)
+    dur = 0.24
+    t = t_vec(dur)
+    n = len(t)
+    # Inverted rising suction into sudden 48Hz pressure vacuum floor
+    suck_env = (np.linspace(0.08, 1.0, n) ** 1.8) * env_adsr(n, 0.012, dur - 0.045, 0.033, 2.2)
+    suck = time_varying_svf(pink_noise(n, rng), np.geomspace(2400.0, 140.0, n), q=2.4, mode="bp") * suck_env
+    drop = tape_sat(pitch_sweep_osc(t, 145.0, 36.0, "sine"), 2.4) * suck_env
+    shimmer = np.sin(2 * np.pi * np.cumsum(np.geomspace(1180.0, 260.0, n)) / SR) * suck_env * 0.28
+    return stereo_widen(tape_sat(suck * 0.95 + drop * 1.15 + shimmer, 1.7), delay_ms=5.0)
+
+
 def build_all():
     jobs = [
-        # Martial arts & guard
+        # Martial arts & guard (existing 60 preserved verbatim + new round-robin & mechanics)
         ("melee_whiff_light", synth_melee_whiff(False, 10), -2.5, -16.0),
         ("melee_whiff_heavy", synth_melee_whiff(True, 11), -1.8, -14.5),
         ("melee_hit_jab", synth_melee_hit_variant(490.0, 74.0, 0.165, 128.0, False, 20), -1.2, -11.5),
+        ("melee_hit_jab_1", synth_melee_jab_rr(1, 101), -1.2, -11.5),
+        ("melee_hit_jab_2", synth_melee_jab_rr(2, 102), -1.2, -11.5),
+        ("melee_hit_jab_3", synth_melee_jab_rr(3, 103), -1.2, -11.5),
         ("melee_hit_cross", synth_melee_hit_variant(430.0, 62.0, 0.195, 112.0, False, 21), -1.2, -11.0),
         ("melee_hit_kick", synth_melee_hit_variant(380.0, 54.0, 0.235, 102.0, False, 22), -1.0, -10.5),
         ("melee_hit_flurry", synth_melee_hit_flurry(24), -1.0, -10.5),
         ("heavy_charge_coil", synth_heavy_charge_coil(26), -2.2, -14.5),
         ("heavy_charge_glint", synth_heavy_charge_glint(27), -2.0, -15.5),
         ("melee_hit_heavy", synth_melee_hit_variant(620.0, 36.0, 0.54, 96.0, True, 25), -0.8, -9.5),
+        ("melee_hit_heavy_1", synth_melee_heavy_rr(1, 111), -0.8, -9.5),
+        ("melee_hit_heavy_2", synth_melee_heavy_rr(2, 112), -0.8, -9.5),
+        ("melee_hit_heavy_3", synth_melee_heavy_rr(3, 113), -0.8, -9.5),
         ("guard_block", synth_guard_block(28), -1.5, -12.5),
         ("guard_crush", synth_guard_crush(29), -0.8, -9.5),
         # Teleport, 6-DOF flight & water
@@ -1188,6 +1628,9 @@ def build_all():
         ("super_saiyan_transform", synth_super_saiyan_transform(45), -0.8, -9.5),
         # Character Ki, Specials & Beams
         ("ki_blast_fire", synth_ki_blast_fire(50), -1.5, -12.5),
+        ("ki_blast_fire_1", synth_ki_blast_fire_rr(1, 121), -1.5, -12.5),
+        ("ki_blast_fire_2", synth_ki_blast_fire_rr(2, 122), -1.5, -12.5),
+        ("ki_blast_fire_3", synth_ki_blast_fire_rr(3, 123), -1.5, -12.5),
         ("ki_deflect", synth_ki_deflect(51), -1.5, -13.0),
         ("ki_hit_explode", synth_ki_hit_explode(52), -1.2, -11.0),
         ("death_beam_fire", synth_death_beam_fire(53), -1.2, -11.5),
@@ -1209,7 +1652,32 @@ def build_all():
         ("beam_clash_mash", synth_beam_clash_mash(72), -1.8, -13.0),
         ("beam_clash_surge", synth_beam_clash_surge(73), -1.0, -10.5),
         ("explosion_large", synth_explosion(False, 74), -0.8, -9.5),
+        ("explosion_large_1", synth_explosion_large_rr(1, 131), -0.8, -9.5),
+        ("explosion_large_2", synth_explosion_large_rr(2, 132), -0.8, -9.5),
+        ("explosion_large_3", synth_explosion_large_rr(3, 133), -0.8, -9.5),
         ("beam_clash_cataclysm", synth_explosion(True, 75), -0.6, -9.0),
+        # New BT3 / Sparking! ZERO Combat Mechanics, Loops & Doppler Whiz-By
+        ("dragon_pursuit_launch", synth_dragon_pursuit_launch(150), -1.0, -10.5),
+        ("melee_clash_lock", synth_melee_clash_lock(151), -0.8, -9.5),
+        ("melee_clash_loop", synth_melee_clash_loop(152), -2.2, -13.5),
+        ("melee_clash_hit", synth_melee_clash_hit(1, 140), -1.0, -10.5),
+        ("melee_clash_hit_1", synth_melee_clash_hit(1, 141), -1.0, -10.5),
+        ("melee_clash_hit_2", synth_melee_clash_hit(2, 142), -1.0, -10.5),
+        ("melee_clash_hit_3", synth_melee_clash_hit(3, 143), -1.0, -10.5),
+        ("melee_clash_cataclysm", synth_melee_clash_cataclysm(153), -0.6, -9.0),
+        ("sonic_sway_whoosh", synth_sonic_sway_whoosh(154), -1.6, -13.5),
+        ("ki_reflect_ping", synth_ki_reflect_ping(155), -1.4, -12.5),
+        ("grab_lock", synth_grab_lock(156), -1.4, -12.5),
+        ("piccolo_arm_stretch", synth_piccolo_arm_stretch(157), -1.6, -13.0),
+        ("throw_launch", synth_throw_launch(158), -1.0, -10.5),
+        ("revenge_counter_burst", synth_revenge_counter_burst(159), -0.8, -9.5),
+        ("terrain_skid_loop", synth_terrain_skid_loop(160), -2.8, -15.5),
+        ("terrain_skid", synth_terrain_skid(161), -1.2, -11.5),
+        ("wall_slam_crater", synth_wall_slam_crater(162), -0.8, -9.5),
+        ("ukemi_snap", synth_ukemi_snap(163), -1.6, -13.5),
+        ("projectile_whizby_ki", synth_projectile_whizby_ki(164), -1.8, -14.0),
+        ("projectile_whizby_beam", synth_projectile_whizby_beam(165), -1.4, -12.0),
+        ("negative_space_vacuum", synth_negative_space_vacuum(166), -1.8, -14.0),
         # Destruction, Zone Ambience, UI & K.O.
         ("rock_chip", synth_rock_chip(80), -1.8, -13.5),
         ("rock_shatter", synth_rock_shatter(81), -0.9, -10.0),
@@ -1227,7 +1695,7 @@ def build_all():
 
     total_bytes = 0
     for name, sig, pk_db, rms_db in jobs:
-        path = master_and_save_ogg(name, sig, target_peak_db=pk_db, target_rms_db=rms_db)
+        path = master_and_save_ogg(name, sig, target_peak_db=pk_db, target_rms_db=rms_db, quality=5)
         total_bytes += os.path.getsize(path)
     print(f"Generated {len(jobs)} DBZ SFX .ogg assets in {OUT_DIR} ({total_bytes / 1024:.1f} KB)")
 

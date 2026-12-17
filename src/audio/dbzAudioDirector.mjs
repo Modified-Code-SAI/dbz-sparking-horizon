@@ -13,15 +13,25 @@ const VOICE_PRIORITY = {
   awaken: 92,
   beam_fire: 92,
   beam_fire_ssj: 92,
+  revenge_counter: 90,
+  melee_clash: 89,
   guard_crush: 88,
+  counter: 88,
   victory: 85,
   defeat: 85,
   beam_charge: 84,
   beam_charge_ssj: 84,
   special: 84,
+  intro_rival: 82,
   select: 80,
+  throw: 78,
+  low_hp: 76,
+  pursuit: 74,
+  deflect: 72,
+  sway: 72,
   vanish: 70,
   heavy_smash: 70,
+  ukemi: 68,
   hit: 65,
   kiai: 35,
 };
@@ -31,8 +41,29 @@ const HIT_INTERRUPTABLE_CUES = new Set([
   'beam_charge_ssj',
   'special',
   'vanish',
+  'pursuit',
+  'sway',
+  'deflect',
+  'throw',
   'heavy_smash',
+  'ukemi',
+  'intro_rival',
   'kiai',
+]);
+
+const ROUND_ROBIN_SETS = {
+  melee_hit_jab: ['melee_hit_jab_1', 'melee_hit_jab_2', 'melee_hit_jab_3'],
+  melee_hit_heavy: ['melee_hit_heavy_1', 'melee_hit_heavy_2', 'melee_hit_heavy_3'],
+  ki_blast_fire: ['ki_blast_fire_1', 'ki_blast_fire_2', 'ki_blast_fire_3'],
+  explosion_large: ['explosion_large_1', 'explosion_large_2', 'explosion_large_3'],
+  melee_clash_hit: ['melee_clash_hit_1', 'melee_clash_hit_2', 'melee_clash_hit_3'],
+};
+
+const NEGATIVE_SPACE_KEYS = new Set([
+  'guard_crush',
+  'beam_clash_cataclysm',
+  'melee_clash_cataclysm',
+  'ko_finish_impact',
 ]);
 
 const BASE_BUS_GAINS = {
@@ -103,6 +134,36 @@ const SFX_EVENT_TO_KEY = {
   ui_capsule_upgrade: 'ui_capsule_upgrade',
   ui_awaken_ready: 'ui_awaken_ready',
   ko_finish_impact: 'ko_finish_impact',
+  // New BT3 / Sparking! ZERO Combat Mechanics & Doppler Cues
+  dragon_pursuit_start: 'dragon_pursuit_launch',
+  dragon_pursuit_launch: 'dragon_pursuit_launch',
+  melee_clash_started: 'melee_clash_lock',
+  melee_clash_lock: 'melee_clash_lock',
+  melee_clash_exchange: 'melee_clash_hit',
+  melee_clash_hit: 'melee_clash_hit',
+  melee_clash_resolved: 'melee_clash_cataclysm',
+  melee_clash_cataclysm: 'melee_clash_cataclysm',
+  sonic_sway: 'sonic_sway_whoosh',
+  sonic_sway_evade: 'sonic_sway_whoosh',
+  sonic_sway_whoosh: 'sonic_sway_whoosh',
+  ki_reflected: 'ki_reflect_ping',
+  ki_reflect_ping: 'ki_reflect_ping',
+  grab_connected: 'grab_lock',
+  grab_lock: 'grab_lock',
+  grab_teched: 'guard_block',
+  piccolo_arm_stretch: 'piccolo_arm_stretch',
+  throw_launched: 'throw_launch',
+  throw_launch: 'throw_launch',
+  revenge_counter: 'revenge_counter_burst',
+  revenge_counter_burst: 'revenge_counter_burst',
+  terrain_skid: 'terrain_skid',
+  wall_slam: 'wall_slam_crater',
+  wall_slam_crater: 'wall_slam_crater',
+  ukemi_recovery: 'ukemi_snap',
+  ukemi_snap: 'ukemi_snap',
+  projectile_whizby_ki: 'projectile_whizby_ki',
+  projectile_whizby_beam: 'projectile_whizby_beam',
+  negative_space_vacuum: 'negative_space_vacuum',
 };
 
 function clamp01(v) {
@@ -174,25 +235,36 @@ export class DBZAudioDirector {
       announcer: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
     };
 
-    // Continuous loop rigs (started lazily once buffers decode)
+    // Continuous global loop rigs (started lazily once buffers decode)
     this._loops = {
-      auraBase: null,
-      auraSsj: null,
       flightWind: null,
-      dragonDash: null,
       beamClash: null,
+      meleeClash: null,
       ambienceWasteland: null,
       ambienceNamek: null,
     };
+
+    // Dedicated per-fighter 3D HRTF spatial loop rigs (kept strictly separate from 16-slot transient panner pool!)
+    this._fighterLoops = [
+      { auraBase: null, auraSsj: null, dragonDash: null, terrainSkid: null },
+      { auraBase: null, auraSsj: null, dragonDash: null, terrainSkid: null },
+    ];
+
+    // Non-repeating round-robin variant index tracker
+    this._lastVariantIdx = new Map();
 
     // Read-only sim observation edge trackers (NEVER mutates sim!)
     this._obs = {
       prevHeavyCharge: [0, 0],
       prevMashA: 0,
       prevMashB: 0,
+      prevMeleeMashA: 0,
+      prevMeleeMashB: 0,
       prevHellzoneConvergeTick: -999,
       lastWaterSkimAt: -9,
       sparkCooldown: 0,
+      whizbyIds: new Set(),
+      whizbyObjs: new WeakSet(),
     };
 
     // Telemetry for automated & browser QA
@@ -201,12 +273,15 @@ export class DBZAudioDirector {
       voicesPlayed: 0,
       uiPlayed: 0,
       stingersPlayed: 0,
+      whizbyPlayed: 0,
+      negativeSpaceDucks: 0,
       lastSfxKey: '',
       lastVoiceKey: '',
       recentSfx: [],
       recentVoices: [],
       lastMusicMode: 'silent',
       totalPannersAllocated: 0,
+      fixedLoopPannersAllocated: 0,
       pannerPoolSize: pannerPoolSize,
       leakedPanners: 0,
       fetchErrors: 0,
@@ -398,7 +473,8 @@ export class DBZAudioDirector {
   /**
    * Classic Dragon Ball FighterZ / anime "negative space" pre-explosion micro-duck!
    */
-  triggerNegativeSpaceDuck(dropMs = 50, recoverSec = 0.42) {
+  triggerNegativeSpaceDuck(dropMs = 55, recoverSec = 0.44) {
+    this.telemetry.negativeSpaceDucks++;
     this.duckBackground({
       musicScale: 0.16,
       ambienceScale: 0.18,
@@ -546,16 +622,51 @@ export class DBZAudioDirector {
   }
 
   /**
+   * Resolves a non-repeating `_1.._3` round-robin variant when available in the SFX bank.
+   */
+  resolveVariantKey(baseKey) {
+    const candidates = ROUND_ROBIN_SETS[baseKey];
+    if (!candidates) return baseKey;
+    const available = candidates.filter((k) => this.buffers.sfx.has(k));
+    if (available.length < 2) return available[0] || baseKey;
+    const prevIdx = this._lastVariantIdx.has(baseKey) ? this._lastVariantIdx.get(baseKey) : -1;
+    let idx = Math.floor(Math.random() * available.length);
+    if (idx === prevIdx) {
+      idx = (idx + 1 + Math.floor(Math.random() * (available.length - 1))) % available.length;
+    }
+    this._lastVariantIdx.set(baseKey, idx);
+    return available[idx];
+  }
+
+  /**
    * Plays a pre-baked SFX buffer through the 16-slot spatial panner pool (returns true if played from bank).
    */
   playSfxBuffer(kind, worldPos = null, opts = {}) {
     if (!this.ctx || !this.buses.sfx) return false;
-    const key = this.resolveSfxKey(kind, opts);
-    const buf = this.buffers.sfx.get(key);
+    const baseKey = this.resolveSfxKey(kind, opts);
+    const intensity = Math.max(0.15, Math.min(1.4, opts.intensity ?? 1.0));
+
+    // Automatic FighterZ/anime negative-space micro-duck + vacuum layer on cataclysm impacts!
+    const triggersNegativeSpace =
+      !opts._skipVacuum &&
+      baseKey !== 'negative_space_vacuum' &&
+      (NEGATIVE_SPACE_KEYS.has(baseKey) || (baseKey === 'explosion_large' && intensity >= 1.05));
+    if (triggersNegativeSpace) {
+      this.triggerNegativeSpaceDuck(55, 0.44);
+      if (this.buffers.sfx.has('negative_space_vacuum')) {
+        this.playSfxBuffer('negative_space_vacuum', worldPos, {
+          intensity: Math.min(0.92, intensity * 0.78),
+          playbackRate: 1.0,
+          _skipVacuum: true,
+        });
+      }
+    }
+
+    const key = opts.noVariant ? baseKey : this.resolveVariantKey(baseKey);
+    const buf = this.buffers.sfx.get(key) || this.buffers.sfx.get(baseKey);
     if (!buf) return false;
 
     const now = this.ctx.currentTime;
-    const intensity = Math.max(0.15, Math.min(1.4, opts.intensity ?? 1.0));
     const isUi = key.startsWith('ui_');
 
     // Dynamic pitch expression (e.g., Z-Vanish counter chain +1.5 st per step!)
@@ -568,25 +679,49 @@ export class DBZAudioDirector {
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    if (src.playbackRate) src.playbackRate.value = rate;
+    if (src.playbackRate) {
+      if (opts.dopplerSweep) {
+        safeParam(src.playbackRate, 'setValueAtTime', rate * 1.16, now);
+        safeParam(src.playbackRate, 'exponentialRampToValueAtTime', Math.max(0.55, rate * 0.76), now + 0.24);
+      } else {
+        src.playbackRate.value = rate;
+      }
+    }
+
+    // Subtle anti-fatigue peaking EQ jitter (±1.8 dB @ 1.4–3.2 kHz) on non-UI combat SFX
+    let eq = null;
+    if (!isUi && typeof this.ctx.createBiquadFilter === 'function') {
+      eq = this.ctx.createBiquadFilter();
+      eq.type = 'peaking';
+      if (eq.frequency) eq.frequency.value = 1400 + Math.random() * 1800;
+      if (eq.Q) eq.Q.value = 1.2;
+      if (eq.gain) eq.gain.value = (Math.random() * 2 - 1) * 1.8;
+    }
 
     const gain = this.ctx.createGain();
     gain.gain.value = intensity;
 
     let pannerSlot = null;
+    const chainTail = gain;
+    if (eq) {
+      src.connect(eq);
+      eq.connect(gain);
+    } else {
+      src.connect(gain);
+    }
+
     if (isUi || !worldPos) {
       const bus = isUi ? this.buses.ui.input : this.buses.sfx.input;
-      src.connect(gain);
-      gain.connect(bus);
+      chainTail.connect(bus);
     } else {
       const acq = this.acquirePanner(worldPos);
       pannerSlot = acq.slot;
-      src.connect(gain);
-      gain.connect(acq.target);
+      chainTail.connect(acq.target);
     }
 
     src.onended = () => {
       try { src.disconnect(); } catch (_) {}
+      try { if (eq) eq.disconnect(); } catch (_) {}
       try { gain.disconnect(); } catch (_) {}
       if (pannerSlot) this.releasePanner(pannerSlot);
     };
@@ -620,20 +755,23 @@ export class DBZAudioDirector {
       resolvedCue = `${cue}_ssj`;
     }
 
-    // Anti-repeat shuffle & cadence throttling for rapid Rush kiais and hit grunts
+    // Anti-repeat shuffle & cadence throttling for rapid Rush kiais (1..4) and hit grunts (1..3)
     if (resolvedCue === 'kiai') {
       if (now - ch.lastKiaiAt < (opts.minInterval ?? 0.36)) return false;
-      const pool = ['kiai_1', 'kiai_2', 'kiai_3'];
-      let idx = Math.floor(Math.random() * pool.length);
-      if (idx === ch.lastKiaiIdx) idx = (idx + 1) % pool.length;
+      const pool = ['kiai_1', 'kiai_2', 'kiai_3', 'kiai_4'].filter((c) => this.buffers.voices.has(`${spk}/${c}`));
+      const effectivePool = pool.length > 0 ? pool : ['kiai_1', 'kiai_2', 'kiai_3'];
+      let idx = Math.floor(Math.random() * effectivePool.length);
+      if (idx === ch.lastKiaiIdx && effectivePool.length > 1) idx = (idx + 1) % effectivePool.length;
       ch.lastKiaiIdx = idx;
-      resolvedCue = pool[idx];
+      resolvedCue = effectivePool[idx];
     } else if (resolvedCue === 'hit') {
       if (now - ch.lastHitAt < (opts.minInterval ?? 0.42)) return false;
-      const pool = ['hit_1', 'hit_2'];
-      let idx = ch.lastHitIdx === 0 ? 1 : 0;
+      const pool = ['hit_1', 'hit_2', 'hit_3'].filter((c) => this.buffers.voices.has(`${spk}/${c}`));
+      const effectivePool = pool.length > 0 ? pool : ['hit_1', 'hit_2'];
+      let idx = Math.floor(Math.random() * effectivePool.length);
+      if (idx === ch.lastHitIdx && effectivePool.length > 1) idx = (idx + 1) % effectivePool.length;
       ch.lastHitIdx = idx;
-      resolvedCue = pool[idx];
+      resolvedCue = effectivePool[idx];
     }
 
     const baseCueForPriority = resolvedCue.startsWith('kiai_')
@@ -935,6 +1073,64 @@ export class DBZAudioDirector {
     return rig;
   }
 
+  _ensureFighterLoop(slot, loopName, sfxKey, initialFilterHz = null) {
+    const slotBag = this._fighterLoops[slot];
+    if (!slotBag) return null;
+    if (slotBag[loopName]) return slotBag[loopName];
+    if (!this.ctx || !this.buses.sfx) return null;
+    const buf = this.buffers.sfx.get(sfxKey);
+    if (!buf) return null;
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+
+    let filt = null;
+    if (initialFilterHz !== null && typeof this.ctx.createBiquadFilter === 'function') {
+      filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = initialFilterHz;
+      src.connect(filt);
+      filt.connect(gain);
+    } else {
+      src.connect(gain);
+    }
+
+    // Dedicated per-fighter 3D HRTF PannerNode (strictly separate from 16-slot transient _pannerPool!)
+    let panner = null;
+    if (typeof this.ctx.createPanner === 'function') {
+      panner = this.ctx.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 4.2;
+      panner.maxDistance = 135;
+      panner.rolloffFactor = 1.15;
+      gain.connect(panner);
+      panner.connect(this.buses.sfx.input);
+      this.telemetry.fixedLoopPannersAllocated++;
+    } else {
+      gain.connect(this.buses.sfx.input);
+    }
+
+    src.start(now);
+    const rig = { src, gain, filt, panner };
+    slotBag[loopName] = rig;
+    return rig;
+  }
+
+  _updatePannerPos(panner, pos, now) {
+    if (!panner || !pos) return;
+    if (panner.positionX) {
+      safeParam(panner.positionX, 'setValueAtTime', pos.x || 0, now);
+      safeParam(panner.positionY, 'setValueAtTime', pos.y || 0, now);
+      safeParam(panner.positionZ, 'setValueAtTime', pos.z || 0, now);
+    }
+  }
+
   observeSimFrame(sim, dt = 0.016, { isAttract = false, localSlot = 0, freeRoam = false } = {}) {
     if (!this.ctx || !sim) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
@@ -948,50 +1144,91 @@ export class DBZAudioDirector {
     if (ambW) safeParam(ambW.gain.gain, 'setTargetAtTime', sim.zoneId === 'wasteland' ? ambLevel : 0.0001, now, 0.35);
     if (ambN) safeParam(ambN.gain.gain, 'setTargetAtTime', sim.zoneId === 'namek' ? ambLevel : 0.0001, now, 0.35);
 
-    // 2. Continuous Fetal-Heartbeat Ki Aura Loops (checks BOTH fighters!)
+    // 2. Per-Fighter 3D HRTF Spatialized Loop Rigs (slot 0 & slot 1 isolated in 3D space!)
     const f0 = sim.fighters[0];
     const f1 = sim.fighters[1];
     const localF = sim.fighters[localSlot] || f0;
-    const auraBase = this._ensureLoop('auraBase', 'aura_base_loop', 'sfx', 1400);
-    const auraSsj = this._ensureLoop('auraSsj', 'aura_ssj_loop', 'sfx', 2400);
-
-    let baseAuraTarget = 0.0001;
-    let ssjAuraTarget = 0.0001;
-    let auraCutoff = 1200;
     let sparkChance = 0.0;
+    let sparkPos = localF?.pos || null;
 
-    if (!silentCombat && f0 && f1) {
-      const anyCharging = f0.state === 'ki_charge' || f1.state === 'ki_charge' || f0.state === 'transform' || f1.state === 'transform';
-      const anyAwakened = f0.isAwakened || f1.isAwakened || f0.sparkingMode || f1.sparkingMode;
-      const kiRatio = Math.max(f0.ki / Math.max(1, f0.maxKi), f1.ki / Math.max(1, f1.maxKi));
-      if (anyCharging) {
-        if (anyAwakened) {
-          ssjAuraTarget = 0.44;
-          baseAuraTarget = 0.14;
-          sparkChance = 0.34;
-        } else {
-          baseAuraTarget = 0.42;
-          sparkChance = 0.18;
+    for (let slot = 0; slot < 2; slot++) {
+      const f = sim.fighters[slot];
+      const auraBase = this._ensureFighterLoop(slot, 'auraBase', 'aura_base_loop', 1400);
+      const auraSsj = this._ensureFighterLoop(slot, 'auraSsj', 'aura_ssj_loop', 2400);
+      const dDash = this._ensureFighterLoop(slot, 'dragonDash', 'dragon_dash_loop', 2400);
+      const tSkid = this._ensureFighterLoop(slot, 'terrainSkid', 'terrain_skid_loop', 1800);
+
+      if (f?.pos) {
+        this._updatePannerPos(auraBase?.panner, f.pos, now);
+        this._updatePannerPos(auraSsj?.panner, f.pos, now);
+        this._updatePannerPos(dDash?.panner, f.pos, now);
+        this._updatePannerPos(tSkid?.panner, f.pos, now);
+      }
+
+      let baseAuraTarget = 0.0001;
+      let ssjAuraTarget = 0.0001;
+      let auraCutoff = 1200;
+      let dashTarget = 0.0001;
+      let dashRate = 1.0;
+      let skidTarget = 0.0001;
+
+      if (!silentCombat && f) {
+        const isCharging = f.state === 'ki_charge' || f.state === 'transform';
+        const isAwakened = Boolean(f.isAwakened || f.sparkingMode);
+        const kiRatio = (f.ki || 0) / Math.max(1, f.maxKi || 5);
+        if (isCharging) {
+          if (isAwakened) {
+            ssjAuraTarget = 0.44;
+            baseAuraTarget = 0.14;
+            if (0.34 > sparkChance) {
+              sparkChance = 0.34;
+              sparkPos = f.pos;
+            }
+          } else {
+            baseAuraTarget = 0.42;
+            if (0.18 > sparkChance) {
+              sparkChance = 0.18;
+              sparkPos = f.pos;
+            }
+          }
+          auraCutoff = 1400 + kiRatio * 3400;
+        } else if (isAwakened) {
+          ssjAuraTarget = 0.14;
+          auraCutoff = 1850;
+          if (0.08 > sparkChance) {
+            sparkChance = 0.08;
+            sparkPos = f.pos;
+          }
         }
-        auraCutoff = 1400 + kiRatio * 3400;
-      } else if (anyAwakened) {
-        ssjAuraTarget = 0.14;
-        auraCutoff = 1850;
-        sparkChance = 0.08;
+
+        if (f.state === 'dragon_dash' || f.state === 'dragon_pursuit') {
+          dashTarget = f.state === 'dragon_pursuit' ? 0.36 : 0.30;
+          dashRate = f.state === 'dragon_pursuit' ? 1.14 : 1.0;
+        }
+        if (f.state === 'ground_skid' || (f.skidTicks || 0) > 0) {
+          skidTarget = 0.34;
+        }
+      }
+
+      if (auraBase) {
+        safeParam(auraBase.gain.gain, 'setTargetAtTime', baseAuraTarget, now, 0.07);
+        if (auraBase.filt) safeParam(auraBase.filt.frequency, 'setTargetAtTime', auraCutoff, now, 0.08);
+      }
+      if (auraSsj) {
+        safeParam(auraSsj.gain.gain, 'setTargetAtTime', ssjAuraTarget, now, 0.07);
+        if (auraSsj.filt) safeParam(auraSsj.filt.frequency, 'setTargetAtTime', auraCutoff * 1.35, now, 0.08);
+      }
+      if (dDash) {
+        safeParam(dDash.gain.gain, 'setTargetAtTime', dashTarget, now, 0.06);
+        if (dDash.src.playbackRate) safeParam(dDash.src.playbackRate, 'setTargetAtTime', dashRate, now, 0.05);
+      }
+      if (tSkid) {
+        safeParam(tSkid.gain.gain, 'setTargetAtTime', skidTarget, now, 0.05);
       }
     }
-    if (auraBase) {
-      safeParam(auraBase.gain.gain, 'setTargetAtTime', baseAuraTarget, now, 0.07);
-      if (auraBase.filt) safeParam(auraBase.filt.frequency, 'setTargetAtTime', auraCutoff, now, 0.08);
-    }
-    if (auraSsj) {
-      safeParam(auraSsj.gain.gain, 'setTargetAtTime', ssjAuraTarget, now, 0.07);
-      if (auraSsj.filt) safeParam(auraSsj.filt.frequency, 'setTargetAtTime', auraCutoff * 1.35, now, 0.08);
-    }
 
-    // 3. 6-DOF Flight Wind & Dragon Dash Jet Stream (velocity + altitude reactive!)
+    // 3. 6-DOF Local Flight Wind (velocity + altitude reactive!)
     const fWind = this._ensureLoop('flightWind', 'flight_wind_loop', 'ambience', 900);
-    const dDash = this._ensureLoop('dragonDash', 'dragon_dash_loop', 'sfx', 2400);
     if (!silentCombat && localF) {
       const spd = Math.hypot(localF.vel.x, localF.vel.y, localF.vel.z);
       const speed01 = clamp01((spd - 6.0) / 36.0);
@@ -1000,13 +1237,8 @@ export class DBZAudioDirector {
         safeParam(fWind.gain.gain, 'setTargetAtTime', Math.max(0.0001, speed01 * 0.42 + alt01 * 0.14), now, 0.08);
         if (fWind.filt) safeParam(fWind.filt.frequency, 'setTargetAtTime', 550 + speed01 * 2800 + alt01 * 700, now, 0.08);
       }
-      const dashing = localF.state === 'dragon_dash' || (f1 && f1.state === 'dragon_dash');
-      if (dDash) {
-        safeParam(dDash.gain.gain, 'setTargetAtTime', dashing ? 0.30 : 0.0001, now, 0.06);
-      }
-    } else {
-      if (fWind) safeParam(fWind.gain.gain, 'setTargetAtTime', 0.0001, now, 0.12);
-      if (dDash) safeParam(dDash.gain.gain, 'setTargetAtTime', 0.0001, now, 0.08);
+    } else if (fWind) {
+      safeParam(fWind.gain.gain, 'setTargetAtTime', 0.0001, now, 0.12);
     }
 
     // 4. Charged Heavy Smash Windup Coil & Frame-26 Guard-Crush Glint (Read-Only State Edge Detection!)
@@ -1032,6 +1264,67 @@ export class DBZAudioDirector {
         if (converging) {
           this._obs.prevHellzoneConvergeTick = sim.tick;
           this.playSfxBuffer('special_hellzone_converge', converging.pos, { intensity: 0.95 });
+        }
+      }
+
+      // 5b. 3D Doppler Projectile & Super Beam Whiz-By Detection (<= 4.5m from local fighter, once per projectile!)
+      if (localF?.pos) {
+        const lp = localF.pos;
+        const lChestY = (lp.y || 0) + 1.15;
+        if (this._obs.whizbyIds.size > 160) this._obs.whizbyIds.clear();
+
+        if (Array.isArray(sim.kiProjectiles)) {
+          for (const p of sim.kiProjectiles) {
+            if (!p || !p.pos || p.ownerSlot === localSlot) continue;
+            const pid = p.id !== undefined && p.id !== null ? String(p.id) : null;
+            if (pid ? this._obs.whizbyIds.has(pid) : this._obs.whizbyObjs.has(p)) continue;
+            const dx = (p.pos.x || 0) - (lp.x || 0);
+            const dz = (p.pos.z || 0) - (lp.z || 0);
+            const dyFeet = (p.pos.y || 0) - (lp.y || 0);
+            const dyChest = (p.pos.y || 0) - lChestY;
+            const dist = Math.min(Math.hypot(dx, dyFeet, dz), Math.hypot(dx, dyChest, dz));
+            if (dist <= 4.5) {
+              if (pid) this._obs.whizbyIds.add(pid);
+              else this._obs.whizbyObjs.add(p);
+              const spd = p.vel ? Math.hypot(p.vel.x || 0, p.vel.y || 0, p.vel.z || 0) : 38.0;
+              const rate = 0.92 + clamp01(spd / 72.0) * 0.28;
+              if (this.playSfxBuffer('projectile_whizby_ki', p.pos, { intensity: 0.80, playbackRate: rate, dopplerSweep: true })) {
+                this.telemetry.whizbyPlayed++;
+              }
+            }
+          }
+        }
+
+        const beams = sim.beamClash?.beams;
+        if (Array.isArray(beams)) {
+          for (const b of beams) {
+            if (!b || !b.origin || !b.dir || b.ownerSlot === localSlot) continue;
+            const bid = b.id !== undefined && b.id !== null ? `beam_${b.id}` : null;
+            if (bid ? this._obs.whizbyIds.has(bid) : this._obs.whizbyObjs.has(b)) continue;
+            const len = Math.max(0.5, b.length || 1.0);
+            const ox = b.origin.x || 0;
+            const oy = b.origin.y || 0;
+            const oz = b.origin.z || 0;
+            const dLen = Math.hypot(b.dir.x || 0, b.dir.y || 0, b.dir.z || 0) || 1.0;
+            const ux = (b.dir.x || 0) / dLen;
+            const uy = (b.dir.y || 0) / dLen;
+            const uz = (b.dir.z || 0) / dLen;
+            const proj = Math.max(0, Math.min(len, ((lp.x || 0) - ox) * ux + (lChestY - oy) * uy + ((lp.z || 0) - oz) * uz));
+            const cx = ox + ux * proj;
+            const cy = oy + uy * proj;
+            const cz = oz + uz * proj;
+            const dist = Math.min(
+              Math.hypot(cx - (lp.x || 0), cy - (lp.y || 0), cz - (lp.z || 0)),
+              Math.hypot(cx - (lp.x || 0), cy - lChestY, cz - (lp.z || 0))
+            );
+            if (dist <= 4.5) {
+              if (bid) this._obs.whizbyIds.add(bid);
+              else this._obs.whizbyObjs.add(b);
+              if (this.playSfxBuffer('projectile_whizby_beam', { x: cx, y: cy, z: cz }, { intensity: 0.88, playbackRate: 1.04, dopplerSweep: true })) {
+                this.telemetry.whizbyPlayed++;
+              }
+            }
+          }
         }
       }
     }
@@ -1071,17 +1364,48 @@ export class DBZAudioDirector {
       this._obs.prevMashB = 0;
     }
 
+    // 6b. Dragon Rush Melee Clash Continuous Flurry Loop & Mash Pulses!
+    const mClash = sim.meleeClash?.clash;
+    const meleeClashOn = !silentCombat && Boolean(mClash?.active);
+    const meleeClashLoop = this._ensureLoop('meleeClash', 'melee_clash_loop', 'sfx', 2200);
+    if (meleeClashLoop) {
+      safeParam(meleeClashLoop.gain.gain, 'setTargetAtTime', meleeClashOn ? 0.46 : 0.0001, now, 0.05);
+      if (meleeClashOn) {
+        const bal = mClash.balance01 ?? 0.5;
+        const tension = Math.abs(bal - 0.5) * 2.0;
+        if (meleeClashLoop.src.playbackRate) {
+          safeParam(meleeClashLoop.src.playbackRate, 'setTargetAtTime', 0.96 + tension * 0.22, now, 0.05);
+        }
+        if (meleeClashLoop.filt) {
+          safeParam(meleeClashLoop.filt.frequency, 'setTargetAtTime', 1800 + tension * 2400, now, 0.05);
+        }
+        sparkChance = Math.max(sparkChance, 0.36);
+      }
+    }
+    if (meleeClashOn) {
+      const mmA = mClash.mashPowerA || 0;
+      const mmB = mClash.mashPowerB || 0;
+      if (mmA > this._obs.prevMeleeMashA || mmB > this._obs.prevMeleeMashB) {
+        this.playSfxBuffer('melee_clash_hit', mClash.point3D, { intensity: 0.80 });
+      }
+      this._obs.prevMeleeMashA = mmA;
+      this._obs.prevMeleeMashB = mmB;
+    } else {
+      this._obs.prevMeleeMashA = 0;
+      this._obs.prevMeleeMashB = 0;
+    }
+
     // 7. Periodic Zappu! High-Voltage Bio-Lightning Snaps
     this._obs.sparkCooldown = Math.max(0, this._obs.sparkCooldown - dt);
     if (sparkChance > 0 && this._obs.sparkCooldown <= 0 && Math.random() < sparkChance) {
       this._obs.sparkCooldown = 0.16 + Math.random() * 0.24;
       const zKey = Math.random() < 0.5 ? 'electric_zappu_1' : 'electric_zappu_2';
-      this.playSfxBuffer(zKey, localF?.pos || null, { intensity: 0.42 });
+      this.playSfxBuffer(zKey, sparkPos || localF?.pos || null, { intensity: 0.42 });
     }
 
     // 8. Adaptive Music Intensity Update
     if (this.musicState.mode === 'battle') {
-      const heat = clashOn
+      const heat = (clashOn || meleeClashOn)
         ? 1.0
         : (f0?.isAwakened || f1?.isAwakened || f0?.sparkingMode || f1?.sparkingMode)
           ? 0.88
@@ -1124,12 +1448,15 @@ export class DBZAudioDirector {
         totalAllocated: this.telemetry.totalPannersAllocated,
         active: activePanners,
         leaked: Math.max(0, this.telemetry.totalPannersAllocated - this.pannerPoolSize),
+        fixedLoopPanners: this.telemetry.fixedLoopPannersAllocated,
       },
       counters: {
         sfxPlayed: this.telemetry.sfxPlayed,
         voicesPlayed: this.telemetry.voicesPlayed,
         uiPlayed: this.telemetry.uiPlayed,
         stingersPlayed: this.telemetry.stingersPlayed,
+        whizbyPlayed: this.telemetry.whizbyPlayed,
+        negativeSpaceDucks: this.telemetry.negativeSpaceDucks,
         fetchErrors: this.telemetry.fetchErrors,
       },
       last: {
