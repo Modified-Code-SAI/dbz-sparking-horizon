@@ -130,19 +130,45 @@ export function pointToSegmentDistance(p, a, b) {
   return { distance: vDist(p, closest), closest, t };
 }
 
+export const TOURNAMENT_RING_HALF = 16.5;
+
+export function isInsideTournamentRing(x = 0, z = 0) {
+  return Math.abs(x) <= TOURNAMENT_RING_HALF && Math.abs(z) <= TOURNAMENT_RING_HALF;
+}
+
 export function getWaterLevel(zoneId = 'wasteland') {
-  return zoneId === 'namek' ? 0.4 : -1.6;
+  if (zoneId === 'namek') return 0.4;
+  if (zoneId === 'tournament' || zoneId === 'time_chamber') return -12.0;
+  return -1.6;
 }
 
 /**
  * Analytical deterministic terrain height shared identically between physics & WebGL terrain mesh.
  * - 'wasteland': Winding Gizard canyon river at y ~ -3.2m (water y = -1.6m),
  *   broad ochre battle plateaus (y = 0.2m..4.8m), and outer canyon rim walls (y = 14m..28m).
- * - 'namek': Luminous Namekian archipelago sea (water y = 0.4m) with 5 grassy island plateaus
- *   (y = 2.4m..9.5m) and shallow turquoise lagoon shoals.
+ * - 'namek': Luminous Namekian archipelago sea (water y = 0.4m) with 7 grassy island plateaus.
+ * - 'tournament': Raised 33m x 33m Tenkaichi Budokai tiled ring slab (y = 2.0m), outer grass
+ *   ring-out floor (y = 0.0m), and terraced spectator stadium stands rising beyond r = 56m.
+ * - 'time_chamber': Infinite smooth alabaster sparring floor (y = 0.0m) with a subtle
+ *   elevated sanctuary courtyard terrace behind z = -34m.
  */
 export function sampleTerrainHeight(zoneId = 'wasteland', x = 0, z = 0) {
   const r = Math.hypot(x, z);
+  if (zoneId === 'tournament') {
+    const cheb = Math.max(Math.abs(x), Math.abs(z));
+    // Crisp raised stone fighting ring (|x|<=16.5, |z|<=16.5 -> y = 2.0m) with beveled step edge
+    const ringSlab = (1.0 - smoothstep(16.2, 17.6, cheb)) * 2.0;
+    // Flat coastal island courtyard floor (y = 0.0m) dipping gently past the 58m seawall parapet
+    // so the 360-deg painted Papaya Island pagoda & ocean horizon vista remains completely unobstructed!
+    const coastalDrop = smoothstep(59.0, 74.0, r) * 2.2;
+    return ringSlab - coastalDrop;
+  }
+  if (zoneId === 'time_chamber') {
+    // Crisp flat infinite white expanse with elevated sanctuary plinth to the north (-Z)
+    const sanctDist = Math.hypot(x * 0.72, z + 52.0);
+    const sanctTerrace = (1.0 - smoothstep(18.0, 26.0, sanctDist)) * 1.4;
+    return sanctTerrace;
+  }
   if (zoneId === 'namek') {
     // 5 iconic Namek islands + outer ring islets rising out of emerald sea
     const islands = [

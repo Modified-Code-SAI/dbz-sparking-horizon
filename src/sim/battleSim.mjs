@@ -25,6 +25,8 @@ import { getFighterDef } from './fightersData.mjs';
 import { DestructibleFormationSystem } from './destruction.mjs';
 import { BeamClashSystem } from './beamClash.mjs';
 import { MeleeClashSystem } from './meleeClash.mjs';
+import { MatchRulesController } from './matchRules.mjs';
+import { TeamBattleManager } from './teamBattle.mjs';
 
 export const PHYSICS = {
   fixedHz: 60,
@@ -72,6 +74,7 @@ export function createEmptyInput() {
     grabPressed: false, // V / F+LMB (Grab & Warrior Throw / Tech Break)
     revengePressed: false, // F+E in hitstun (Revenge Counter Burst)
     ukemiPressed: false, // Space/F timed Ukemi tech recovery
+    tagSwitchSlot: -1, // -1 = none, 0..2 = switch to team member slot
     lockOn: true,
     cameraYaw: 0,
     cameraPitch: 0,
@@ -165,7 +168,15 @@ function createFighterState(slot, fighterId, startPos, facingDir, perks = {}) {
       kiChargeBonus: perks.kiChargeBonus || 0,
       ssjDamageBonus: perks.ssjDamageBonus || 0,
       vanishWindowBonus: perks.vanishWindowBonus || 0,
+      baseDamageBonus: perks.baseDamageBonus || 0,
+      speedBonus: perks.speedBonus || 0,
+      guardChipReduction: perks.guardChipReduction || 0,
+      passiveHpRegen: perks.passiveHpRegen || 0,
+      startKiBonus: perks.startKiBonus || 0,
+      maxHpBonus: perks.maxHpBonus || 0,
+      clashBonus: perks.clashBonus || 0,
     },
+    altCostume: perks.altCostume ? 1 : 0,
   };
 }
 
@@ -174,9 +185,12 @@ export class DBZBattleSimulation {
     zoneId = 'wasteland',
     fighter0 = 'goku',
     fighter1 = 'vegeta',
+    team0 = null,
+    team1 = null,
     seed = 4201,
     perks0 = {},
     perks1 = {},
+    rules = {},
   } = {}) {
     this.zoneId = zoneId;
     this.seed = seed;
@@ -193,6 +207,8 @@ export class DBZBattleSimulation {
     this.destruction = new DestructibleFormationSystem(zoneId, seed);
     this.beamClash = new BeamClashSystem();
     this.meleeClash = new MeleeClashSystem();
+    this.matchRules = new MatchRulesController(rules);
+    this.teamBattle = new TeamBattleManager(team0 || [fighter0], team1 || [fighter1]);
 
     this.telemetry = {
       clipsPlayed: new Set(),
@@ -217,16 +233,19 @@ export class DBZBattleSimulation {
     };
 
     this.fighters = [null, null];
-    this.reset({ zoneId, fighter0, fighter1, seed, perks0, perks1 });
+    this.reset({ zoneId, fighter0, fighter1, team0, team1, seed, perks0, perks1, rules });
   }
 
   reset({
     zoneId = this.zoneId,
     fighter0 = this.fighters[0]?.fighterId || 'goku',
     fighter1 = this.fighters[1]?.fighterId || 'vegeta',
+    team0 = null,
+    team1 = null,
     seed = this.seed,
     perks0 = this.fighters[0]?.perks || {},
     perks1 = this.fighters[1]?.perks || {},
+    rules = this.matchRules?.rules || {},
   } = {}) {
     this.zoneId = zoneId;
     this.seed = seed;
@@ -241,16 +260,33 @@ export class DBZBattleSimulation {
     this.destruction.reset(zoneId, seed);
     this.beamClash.reset();
     this.meleeClash.reset();
+    this.matchRules.reset(rules);
 
-    const y0 = Math.max(sampleTerrainHeight(zoneId, -8, 12), getWaterLevel(zoneId)) + 5.5;
-    const y1 = Math.max(sampleTerrainHeight(zoneId, 8, -12), getWaterLevel(zoneId)) + 6.5;
+    const resolvedTeam0 = Array.isArray(team0) && team0.length ? team0 : [fighter0];
+    const resolvedTeam1 = Array.isArray(team1) && team1.length ? team1 : [fighter1];
+    this.teamBattle.reset(resolvedTeam0, resolvedTeam1);
+    const active0 = this.teamBattle.getActiveEntry(0);
+    const active1 = this.teamBattle.getActiveEntry(1);
 
-    const p0 = v3(-8, y0, 12);
-    const p1 = v3(8, y1, -12);
-    this.fighters = [
-      createFighterState(0, fighter0, p0, vSub(p1, p0), perks0),
-      createFighterState(1, fighter1, p1, vSub(p0, p1), perks1),
-    ];
+    const spawnOffsetZ = zoneId === 'tournament' ? 10 : 12;
+    const spawnOffsetX = zoneId === 'tournament' ? 6 : 8;
+    const hoverAdd = zoneId === 'tournament' || zoneId === 'time_chamber' ? 0.5 : 5.5;
+    const y0 = Math.max(sampleTerrainHeight(zoneId, -spawnOffsetX, spawnOffsetZ), getWaterLevel(zoneId)) + hoverAdd;
+    const y1 = Math.max(sampleTerrainHeight(zoneId, spawnOffsetX, -spawnOffsetZ), getWaterLevel(zoneId)) + hoverAdd + (zoneId === 'tournament' ? 0 : 1.0);
+
+    const p0 = v3(-spawnOffsetX, y0, spawnOffsetZ);
+    const p1 = v3(spawnOffsetX, y1, -spawnOffsetZ);
+    const f0 = createFighterState(0, active0.fighterId, p0, vSub(p1, p0), { ...perks0, altCostume: active0.altCostume });
+    const f1 = createFighterState(1, active1.fighterId, p1, vSub(p0, p1), { ...perks1, altCostume: active1.altCostume });
+    if (f0.perks.maxHpBonus > 0) { f0.maxHp += f0.perks.maxHpBonus; f0.hp = f0.maxHp; active0.maxHp = f0.maxHp; active0.hp = f0.hp; }
+    if (f1.perks.maxHpBonus > 0) { f1.maxHp += f1.perks.maxHpBonus; f1.hp = f1.maxHp; active1.maxHp = f1.maxHp; active1.hp = f1.hp; }
+    if (f0.perks.startKiBonus > 0) f0.ki = Math.min(f0.maxKi, f0.ki + f0.perks.startKiBonus);
+    if (f1.perks.startKiBonus > 0) f1.ki = Math.min(f1.maxKi, f1.ki + f1.perks.startKiBonus);
+    if (zoneId === 'tournament') {
+      f0.isFlying = false; f0.isGrounded = true; f0.pos.y = sampleTerrainHeight(zoneId, p0.x, p0.z); f0.prevPos = { ...f0.pos }; f0.animClip = 'Idle';
+      f1.isFlying = false; f1.isGrounded = true; f1.pos.y = sampleTerrainHeight(zoneId, p1.x, p1.z); f1.prevPos = { ...f1.pos }; f1.animClip = 'Idle';
+    }
+    this.fighters = [f0, f1];
 
     this.telemetry = {
       clipsPlayed: new Set(['Idle', 'FlyCruise']),
@@ -423,6 +459,7 @@ export class DBZBattleSimulation {
         this.telemetry.clipsPlayed.add(f.animClip);
       }
       this._checkWinCondition();
+      this.matchRules.observeEvents(this, this.events);
       return this.events;
     }
 
@@ -436,7 +473,17 @@ export class DBZBattleSimulation {
       }
       this._checkWinCondition();
       if (this.matchOver && this.meleeClash.clash.active) this.meleeClash.reset();
+      this.matchRules.observeEvents(this, this.events);
       return this.events;
+    }
+
+    // 1c. Team Tag-Switch requests & passive bench health recovery
+    this.teamBattle.tick(this, dt);
+    for (let s = 0; s < 2; s++) {
+      const reqSlot = inputs[s]?.tagSwitchSlot;
+      if (reqSlot !== undefined && reqSlot >= 0 && this.teamBattle.canTagSwitch(this, s, reqSlot)) {
+        this.teamBattle.executeTagSwitch(this, s, reqSlot, this.events, false);
+      }
     }
 
     // 2. Step each fighter's combat state, 6-DOF flight, Ki, Transformation & Z-Vanish
@@ -636,14 +683,19 @@ export class DBZBattleSimulation {
     }
 
     this._checkWinCondition();
+    this.matchRules.observeEvents(this, this.events);
+    this.matchRules.stepRules(this, this.events);
     return this.events;
   }
 
   _stepFighter(f, rival, inp, rivalInp, dt) {
     const def = getFighterDef(f.fighterId);
-    const speedMult = (f.isAwakened ? def.awakenedSpeedMult : def.baseSpeedMult) * (f.isFlying ? (def.airAgilityMult || 1.0) : 1.0);
-    const dmgMult = (f.isAwakened ? def.awakenedDmgMult + f.perks.ssjDamageBonus : def.baseDmgMult) * (f.sparkingMode ? 1.15 : 1.0);
+    const speedMult = (f.isAwakened ? def.awakenedSpeedMult : def.baseSpeedMult) * (1.0 + (f.perks.speedBonus || 0)) * (f.isFlying ? (def.airAgilityMult || 1.0) : 1.0);
+    const dmgMult = (f.isAwakened ? def.awakenedDmgMult + f.perks.ssjDamageBonus : def.baseDmgMult) * (1.0 + (f.perks.baseDamageBonus || 0)) * (f.sparkingMode ? 1.15 : 1.0);
     const kiGainMult = def.kiGainMult || 1.0;
+    if (f.perks.passiveHpRegen > 0 && f.hp > 0 && f.hp < f.maxHp && f.hitstunTicks === 0) {
+      f.hp = Math.min(f.maxHp, f.hp + f.perks.passiveHpRegen * dt);
+    }
 
     // Cooldowns & timers
     f.invulnTicks = Math.max(0, f.invulnTicks - 1);
@@ -1327,6 +1379,53 @@ export class DBZBattleSimulation {
           });
         }
         this._emit({ type: 'special_fired', slot: f.slot, fighterId: f.fighterId, specialName, pos: vAdd(f.pos, v3(0, 1.3, 0)), dir: aimDir, colorHex: '#34d399' });
+      } else if (f.fighterId === 'trunks') {
+        // FUTURE TRUNKS: Shining Sword Slash — lunges forward firing 3 razor golden-violet crescent blade waves!
+        const rightV = vNorm({ x: -aimDir.z, y: 0, z: aimDir.x }, v3(1, 0, 0));
+        const bladeHex = f.isAwakened ? '#fde047' : '#a78bfa';
+        f.vel = vScale(aimDir, 24.0);
+        for (let k = -1; k <= 1; k++) {
+          const waveDir = vNorm(vAdd(aimDir, vScale(rightV, k * 0.16)), aimDir);
+          const origin = vAdd(f.pos, vAdd(vScale(waveDir, 1.5), v3(0, 1.2 + k * 0.14, 0)));
+          this.kiProjectiles.push({
+            id: `${this.tick}_${f.slot}_sw_${k + 1}`,
+            ownerSlot: f.slot,
+            kind: 'sword_slash',
+            pos: origin,
+            vel: vScale(waveDir, 58.0),
+            colorHex: bladeHex,
+            damage: Math.round(52 * dmgMult),
+            hitRadius: 1.55,
+            aoeRadius: 3.2,
+            pierceChip: 0.35,
+            homing: inp.lockOn !== false,
+            homingStrength: 0.08,
+            ageTicks: 0,
+            maxTicks: 80,
+          });
+        }
+        this._emit({ type: 'special_fired', slot: f.slot, fighterId: f.fighterId, specialName, pos: vAdd(f.pos, v3(0, 1.25, 0)), dir: aimDir, colorHex: bladeHex });
+      } else if (f.fighterId === 'gohan') {
+        // TEEN GOHAN: Soaring Dragon Strike — explosive high-velocity golden-cyan dragon surge & energy burst!
+        const origin = vAdd(f.pos, vAdd(vScale(aimDir, 1.5), v3(0, 1.25, 0)));
+        const gHex = f.isAwakened ? '#38bdf8' : '#facc15';
+        f.vel = vAdd(vScale(aimDir, 30.0), v3(0, 5.5, 0));
+        this.kiProjectiles.push({
+          id: `${this.tick}_${f.slot}_sp`,
+          ownerSlot: f.slot,
+          kind: 'spirit_sphere',
+          pos: origin,
+          vel: vScale(aimDir, 56.0),
+          colorHex: gHex,
+          damage: Math.round(132 * dmgMult),
+          hitRadius: 1.75,
+          aoeRadius: 6.2,
+          homing: inp.lockOn !== false,
+          homingStrength: 0.14,
+          ageTicks: 0,
+          maxTicks: 95,
+        });
+        this._emit({ type: 'special_fired', slot: f.slot, fighterId: f.fighterId, specialName, pos: origin, dir: aimDir, colorHex: gHex });
       } else {
         // FRIEZA: Death Ball / Emperor Supernova — giant black-core crimson sun sphere (10m AoE crater)!
         const origin = vAdd(f.pos, vAdd(vScale(aimDir, 1.9), v3(0, 2.25, 0)));
@@ -1485,7 +1584,8 @@ export class DBZBattleSimulation {
           const guardCrush = isHeavy && f.heavyChargeTicks >= 26;
           const guarded = rival.state === 'guard' && !guardCrush && !isVanishStrike;
           const baseDmg = isVanishStrike ? 95 : isHeavy ? 110 + Math.min(45, f.heavyChargeTicks) : isFinisher ? 88 : 42;
-          const dmg = Math.round(baseDmg * dmgMult * (guarded ? 0.28 : 1.0));
+          const guardChipMult = Math.max(0.08, 0.28 - (rival.perks?.guardChipReduction || 0));
+          const dmg = Math.round(baseDmg * dmgMult * (guarded ? guardChipMult : 1.0));
           rival.hp = Math.max(0, rival.hp - dmg);
           rival.lastDamagedAtTick = this.tick;
           // Gain Ki & Skill stock on clash (Vegeta +15% offensive Ki gain!)
@@ -1878,7 +1978,8 @@ export class DBZBattleSimulation {
       const desiredH = vAdd(vScale(horizFwd, inp.moveZ * sprint), vScale(rightBasis, inp.moveX * sprint));
       f.vel.x = f.vel.x + (desiredH.x - f.vel.x) * clamp(dt * 12.0, 0, 1);
       f.vel.z = f.vel.z + (desiredH.z - f.vel.z) * clamp(dt * 12.0, 0, 1);
-      const grav = f.vel.y < 0 ? PHYSICS.gravityGrounded * PHYSICS.fallGravityMult : PHYSICS.gravityGrounded;
+      const gravMult = this.matchRules?.rules?.gravityMult || 1.0;
+      const grav = (f.vel.y < 0 ? PHYSICS.gravityGrounded * PHYSICS.fallGravityMult : PHYSICS.gravityGrounded) * gravMult;
       f.vel.y += grav * dt;
       f.pitchTilt *= 0.85;
       f.bankRoll *= 0.85;
@@ -2196,7 +2297,19 @@ export class DBZBattleSimulation {
   }
 
   _checkWinCondition() {
+    // Training mode never ends in KO (auto-resets HP cleanly so combos continue seamlessly)
+    if (this.matchRules?.rules?.trainingMode) {
+      for (const f of this.fighters) {
+        if (f.hp <= 0) f.hp = 1;
+      }
+      return;
+    }
+
     if (this.fighters[0].hp <= 0 || this.fighters[1].hp <= 0) {
+      // Check 2v2 / 3v3 Team Battle bench substitution BEFORE declaring match over!
+      if (this.fighters[0].hp <= 0 && this.teamBattle.trySubstituteOnKO(this, 0, this.events)) return;
+      if (this.fighters[1].hp <= 0 && this.teamBattle.trySubstituteOnKO(this, 1, this.events)) return;
+
       this.matchOver = true;
       this.koTicks = 0;
       this.winnerSlot = this.fighters[0].hp > this.fighters[1].hp ? 0 : 1;
@@ -2312,6 +2425,9 @@ export class DBZBattleSimulation {
         winnerSlot: this.meleeClash.clash.winnerSlot,
       },
       formations: this.destruction.exportState(),
+      teamBattle: this.teamBattle.exportSnapshot(),
+      timeRemainingTicks: this.matchRules.timeRemainingTicks,
+      volcanicNamekActive: this.matchRules.volcanicNamekActive,
     };
   }
 
@@ -2366,5 +2482,45 @@ export class DBZBattleSimulation {
     if (snap.formations) {
       this.destruction.applyState(snap.formations);
     }
+    if (snap.teamBattle) {
+      this.teamBattle.applySnapshot(snap.teamBattle);
+    }
+    if (snap.timeRemainingTicks !== undefined) {
+      this.matchRules.timeRemainingTicks = snap.timeRemainingTicks;
+    }
+    if (snap.volcanicNamekActive !== undefined) {
+      this.matchRules.volcanicNamekActive = Boolean(snap.volcanicNamekActive);
+    }
+  }
+
+  resetTrainingPositions() {
+    const y0 = Math.max(sampleTerrainHeight(this.zoneId, 0, 8), getWaterLevel(this.zoneId)) + (this.zoneId === 'tournament' ? 0.05 : 6.0);
+    const y1 = Math.max(sampleTerrainHeight(this.zoneId, 0, -8), getWaterLevel(this.zoneId)) + (this.zoneId === 'tournament' ? 0.05 : 6.0);
+    const f0 = this.fighters[0];
+    const f1 = this.fighters[1];
+    if (f0) {
+      f0.pos = v3(0, y0, 8);
+      f0.prevPos = { ...f0.pos };
+      f0.vel = v3(0, 0, 0);
+      f0.hp = f0.maxHp;
+      f0.ki = f0.maxKi;
+      f0.skillStocks = 4;
+      f0.hitstunTicks = 0;
+      f0.state = 'idle';
+      f0.yaw = Math.PI;
+    }
+    if (f1) {
+      f1.pos = v3(0, y1, -8);
+      f1.prevPos = { ...f1.pos };
+      f1.vel = v3(0, 0, 0);
+      f1.hp = f1.maxHp;
+      f1.ki = f1.maxKi;
+      f1.hitstunTicks = 0;
+      f1.state = 'idle';
+      f1.yaw = 0;
+    }
+    this.kiProjectiles = [];
+    this.beamClash.reset();
+    this.meleeClash?.reset?.();
   }
 }

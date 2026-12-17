@@ -164,6 +164,87 @@ const SFX_EVENT_TO_KEY = {
   projectile_whizby_ki: 'projectile_whizby_ki',
   projectile_whizby_beam: 'projectile_whizby_beam',
   negative_space_vacuum: 'negative_space_vacuum',
+  // v15.0 Full-Game Expansion Cues (Trunks Sword, Team Tag-Switch, Ring-Out, Countdown)
+  sword_slash_wave: 'sword_slash_wave',
+  special_sword_slash: 'sword_slash_wave',
+  tag_switch: 'tag_switch_burst',
+  tag_switch_burst: 'tag_switch_burst',
+  ring_out: 'ring_out_gong',
+  ring_out_gong: 'ring_out_gong',
+  timer_tick: 'timer_tick',
+  timer_countdown_tick: 'timer_tick',
+};
+
+const VOICE_CAPTIONS = {
+  announcer: {
+    fight: 'READY... FIGHT!',
+    ko: 'KNOCK OUT!',
+    victory: 'VICTORY!',
+    defeat: 'MATCH OVER!',
+    beam_clash: 'BEAM CLASH!',
+    melee_clash: 'DRAGON RUSH CLASH!',
+    guard_crush: 'GUARD CRUSH!',
+    counter: 'REVENGE COUNTER!',
+  },
+  goku: {
+    select: "Let's test our limits!",
+    intro_rival: "Show me everything you've got!",
+    special: 'Spirit Sphere!',
+    beam_charge: 'Kame... hame...',
+    beam_fire: 'HAAA!',
+    awaken: 'I am a Super Saiyan!',
+    low_hp: "I'm not done yet!",
+    victory: 'That was an awesome fight!',
+  },
+  vegeta: {
+    select: 'Prepare to face the Prince of all Saiyans!',
+    intro_rival: 'Do not bore me!',
+    special: 'Big Bang Attack!',
+    beam_charge: 'Galick Gun...',
+    beam_fire: 'FIRE!',
+    beam_charge_ssj: 'FINAL...',
+    beam_fire_ssj: 'FLASH!',
+    awaken: 'Witness true Saiyan royalty!',
+    victory: 'Hmph. Know your place.',
+  },
+  piccolo: {
+    select: 'Focus your mind.',
+    intro_rival: "Don't drop your guard.",
+    special: 'Hellzone Grenade!',
+    beam_charge: 'Special Beam Cannon...',
+    beam_fire: 'FIRE!',
+    awaken: 'True Namekian power unleashed!',
+    victory: 'Strategy always prevails.',
+  },
+  frieza: {
+    select: 'Ohohoho! How amusing.',
+    intro_rival: 'Kneel before the Emperor!',
+    special: 'Death Ball!',
+    beam_charge: 'Disappear forever...',
+    beam_fire: 'Imperial Death Wave!',
+    awaken: 'Behold my final Golden form!',
+    victory: 'Utterly pathetic!',
+  },
+  trunks: {
+    select: 'I will not let the future fall!',
+    intro_rival: 'Draw your power!',
+    special: 'Shining Sword Slash!',
+    beam_charge: 'Burning Attack!',
+    beam_fire: 'Heat Dome, fire!',
+    awaken: 'Super Saiyan! Full power!',
+    low_hp: "I have to protect everyone's future!",
+    victory: 'The future is safe now.',
+  },
+  gohan: {
+    select: 'I will not hold back anymore!',
+    intro_rival: 'I will protect everyone here!',
+    special: 'Soaring Dragon Strike!',
+    beam_charge: 'Ma... sen... ko!',
+    beam_fire: 'Kamehameha!',
+    awaken: 'I have had enough! Super Saiyan Two!',
+    low_hp: 'Dad, lend me strength!',
+    victory: 'We did it! Incredible match!',
+  },
 };
 
 function clamp01(v) {
@@ -195,6 +276,7 @@ export class DBZAudioDirector {
 
     this.pannerPoolSize = pannerPoolSize;
     this._pannerPool = [];
+    this.onVoiceCaption = null;
 
     this.buffers = {
       sfx: new Map(),
@@ -592,6 +674,7 @@ export class DBZAudioDirector {
       if (fid === 'vegeta') return 'beam_charge_galick';
       if (fid === 'piccolo') return 'beam_charge_makankosappo';
       if (fid === 'frieza') return 'beam_charge_deathwave';
+      if (fid === 'trunks') return 'beam_charge_galick';
       return 'beam_charge_kamehameha';
     }
     if (kind === 'beam_fire') {
@@ -599,6 +682,7 @@ export class DBZAudioDirector {
       if (fid === 'vegeta') return 'beam_fire_galick';
       if (fid === 'piccolo') return 'beam_fire_makankosappo';
       if (fid === 'frieza') return 'beam_fire_deathwave';
+      if (fid === 'trunks') return 'beam_fire_galick';
       return 'beam_fire_kamehameha';
     }
     if (kind === 'special_fired') {
@@ -606,6 +690,8 @@ export class DBZAudioDirector {
       if (fid === 'vegeta') return 'special_big_bang';
       if (fid === 'piccolo') return 'special_hellzone_scatter';
       if (fid === 'frieza') return 'special_death_ball';
+      if (fid === 'trunks') return 'sword_slash_wave';
+      if (fid === 'gohan') return 'special_big_bang';
       return 'special_spirit_sphere';
     }
     if (kind === 'melee_whiff') {
@@ -850,6 +936,11 @@ export class DBZAudioDirector {
       this.duckBackground({ musicScale: 0.58, ambienceScale: 0.72, holdSec: Math.min(0.6, dur * 0.65), recoverSec: 0.35 });
     }
 
+    if (typeof this.onVoiceCaption === 'function') {
+      const caption = VOICE_CAPTIONS[spk]?.[resolvedCue] || VOICE_CAPTIONS[spk]?.[baseCueForPriority];
+      if (caption) this.onVoiceCaption(spk, caption, Math.round(Math.max(1.5, dur + 0.55) * 1000));
+    }
+
     this.telemetry.voicesPlayed++;
     this.telemetry.lastVoiceKey = mapKey;
     this.telemetry.recentVoices.push(mapKey);
@@ -870,11 +961,18 @@ export class DBZAudioDirector {
     this.musicState.mode = mode;
     this.telemetry.lastMusicMode = mode;
 
+    const battleTrackKey = (z) => {
+      if (z === 'namek') return 'namek';
+      if (z === 'tournament') return 'tournament';
+      if (z === 'time_chamber') return 'time_chamber';
+      return 'wasteland';
+    };
+
     const targetKey =
       mode === 'lobby'
         ? 'lobby'
         : mode === 'battle'
-          ? (this.musicState.zoneId === 'namek' ? 'namek' : 'wasteland')
+          ? battleTrackKey(this.musicState.zoneId)
           : mode === 'victory'
             ? 'stinger_victory'
             : mode === 'defeat'
@@ -885,6 +983,8 @@ export class DBZAudioDirector {
       targetKey === 'lobby' ? 122 :
       targetKey === 'wasteland' ? 168 :
       targetKey === 'namek' ? 174 :
+      targetKey === 'tournament' ? 162 :
+      targetKey === 'time_chamber' ? 154 :
       targetKey === 'stinger_victory' ? 136 :
       targetKey === 'stinger_defeat' ? 92 : 0;
 
@@ -931,11 +1031,12 @@ export class DBZAudioDirector {
     const stems = this.buffers.music.get(key);
     if (!stems) return;
 
-    const isLoop = key === 'lobby' || key === 'wasteland' || key === 'namek';
+    const isBattleStemLoop = key === 'wasteland' || key === 'namek' || key === 'tournament' || key === 'time_chamber';
+    const isLoop = key === 'lobby' || isBattleStemLoop;
     const now = this.ctx.currentTime;
     const startAt = now + 0.025;
 
-    if (key === 'wasteland' || key === 'namek') {
+    if (isBattleStemLoop) {
       if (!stems.rhythm || !stems.lead) return; // Wait until BOTH stems decode so they stay phase-locked!
       const groupGain = this.ctx.createGain();
       groupGain.gain.setValueAtTime(0.001, now);

@@ -16,7 +16,18 @@ import * as THREE from 'three';
 import {
   createOpenWorldTerrain,
   createCurved25DVistaBackdrop,
+  applyTerrainSkirtBlend,
+  enableAtmosphericHeightFogAndClouds,
+  enableCameraObstructionDither,
 } from './aaa_render_kernel.mjs';
+import {
+  buildTournamentArenaDetails,
+  buildTimeChamberDetails,
+  scatterZoneFoliage,
+  createZoneAtmosphereMotes,
+  applyNamekTreeSSS,
+  applyVolcanicNamekLook,
+} from './arenaExtras.mjs';
 import { ReactiveWaterAndFieldSim } from '../core/aaa_gameplay_physics_audio.mjs';
 import { createSoftGlowTexture } from '../vfx/aaa_vfx_and_hud_kit.mjs';
 import { sampleTerrainHeight, getWaterLevel } from '../sim/math3d.mjs';
@@ -60,6 +71,7 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
       uShallowColor: { value: new THREE.Color(isNamek ? '#199e90' : '#12858c') },
       uDeepColor: { value: new THREE.Color(isNamek ? '#07454d' : '#063d54') },
       uFoamColor: { value: new THREE.Color(isNamek ? '#d1fae5' : '#e0f7fa') },
+      uCausticTint: { value: new THREE.Color(isNamek ? '#184a52' : '#144048') },
       uSunDir: { value: new THREE.Vector3(0.55, 0.72, -0.42).normalize() },
     },
     vertexShader: /* glsl */ `
@@ -82,6 +94,7 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
       uniform vec3 uShallowColor;
       uniform vec3 uDeepColor;
       uniform vec3 uFoamColor;
+      uniform vec3 uCausticTint;
       uniform vec3 uSunDir;
       varying vec3 vWorldPos;
       varying vec3 vNormalW;
@@ -120,7 +133,7 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
         float depthT = clamp(depth / 2.6, 0.0, 1.0);
         vec3 waterCol = mix(uShallowColor, uDeepColor, smoothstep(0.0, 1.0, depthT));
         waterCol *= (1.0 - trough * 0.26);
-        waterCol += vec3(0.08, 0.25, 0.28) * caustic * 0.62;
+        waterCol += uCausticTint * caustic * 0.85;
 
         // Delicate narrow organic anime shoreline foam lace (< 0.18m depth, fast FBM breakup — ZERO thick tape or white blobs!)
         float fn2 = vnoise(vWorldPos.xz * 1.95 - vec2(uTime * 0.30, uTime * 0.22));
@@ -142,7 +155,7 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
         float fres = pow(1.0 - max(dot(N, V), 0.0), 3.8);
 
         vec3 col = mix(waterCol, uFoamColor, totalFoam);
-        col += vec3(0.16, 0.38, 0.44) * fres * 0.25;
+        col += uCausticTint * fres * 0.55;
         col += vec3(0.95, 0.94, 0.86) * glint * 0.28;
 
         float shoreFade = smoothstep(-0.02, 0.08, depth);
@@ -286,6 +299,13 @@ export class DBZWorldZones {
     this.cutoutCards = null;
     this.godRays = null;
     this.dustMotes = null;
+    this.moteField = null;
+    this.foliageRig = null;
+    this.heightFogCtrl = null;
+    this.obstructionDither = null;
+    this.texLoader = new THREE.TextureLoader();
+    this.volcanicApplied = false;
+    this.occluderMeshes = [];
     this.waterSim = new ReactiveWaterAndFieldSim({ gridSize: 48, worldSpan: 440, waveHeight: 0.24, waveSpeed: 1.9 });
     this.waterMesh = null;
     this.waterMat = null;
@@ -312,6 +332,8 @@ export class DBZWorldZones {
       namek_crag_spire: './assets/models/prop_namek_crag_spire.glb',
       namek_ajisa_tree: './assets/models/prop_namek_ajisa_tree.glb',
       shatter_chunk: './assets/models/prop_shatter_rock_chunk.glb',
+      tournament_arch: './assets/models/prop_tournament_arch.glb',
+      time_chamber_dome: './assets/models/prop_time_chamber_dome.glb',
     };
     const entries = await Promise.all(
       Object.entries(urls).map(async ([k, u]) => {
@@ -350,93 +372,165 @@ export class DBZWorldZones {
     this.formationMeshes.clear();
     this.damageShakes.clear();
     this.clutterMeshes = [];
+    this.occluderMeshes = [];
     this.debrisPool = [];
     this.craterPool = [];
     this.craterCursor = 0;
+    this.foliageRig = null;
+    this.moteField = null;
+    this.volcanicApplied = false;
 
     const isNamek = zoneId === 'namek';
+    const isTournament = zoneId === 'tournament';
+    const isTimeChamber = zoneId === 'time_chamber';
     const waterY = getWaterLevel(zoneId);
     this.waterBaseY = waterY;
 
-    // 1. Analytical 480m x 480m Semi-Open-World Terrain (Warm Terracotta Canyon / Emerald Planet Namek)
+    // 1. Analytical 480m x 480m Semi-Open-World Terrain matched to each of the 4 iconic DBZ arenas!
     const terGroup = new THREE.Group();
+    const terrainCfg = isTimeChamber
+      ? {
+          flatTexturePrefix: './assets/textures/tournament_tile',
+          cliffTexturePrefix: './assets/textures/tournament_tile',
+          peakLevel: 12.0,
+          shoreColor: '#f1f5f9',
+          flatColor: '#f8fafc',
+          cliffColor: '#e2e8f0',
+          peakColor: '#ffffff',
+        }
+      : isTournament
+        ? {
+            flatTexturePrefix: './assets/textures/namek_emerald_grass',
+            cliffTexturePrefix: './assets/textures/tournament_tile',
+            peakLevel: 24.0,
+            shoreColor: '#56b868',
+            flatColor: '#4caf5d',
+            cliffColor: '#dfd3bc',
+            peakColor: '#f3ebd8',
+          }
+        : isNamek
+          ? {
+              flatTexturePrefix: './assets/textures/namek_emerald_grass',
+              cliffTexturePrefix: './assets/textures/namek_teal_crag',
+              peakLevel: 18.0,
+              shoreColor: '#3ec786',
+              flatColor: '#48cc82',
+              cliffColor: '#2b8f8c',
+              peakColor: '#7ee4b6',
+            }
+          : {
+              flatTexturePrefix: './assets/textures/wasteland_sandstone',
+              cliffTexturePrefix: './assets/textures/wasteland_mesa_cliff',
+              peakLevel: 24.0,
+              shoreColor: '#d6a06e',
+              flatColor: '#d48d57',
+              cliffColor: '#a45735',
+              peakColor: '#e6b684',
+            };
     const { terrain } = createOpenWorldTerrain(terGroup, this.renderer, {
       size: 480,
       segments: 184,
       heightFn: (x, z) => sampleTerrainHeight(zoneId, x, z),
-      flatTexturePrefix: isNamek ? './assets/textures/namek_emerald_grass' : './assets/textures/wasteland_sandstone',
-      cliffTexturePrefix: isNamek ? './assets/textures/namek_teal_crag' : './assets/textures/wasteland_mesa_cliff',
       waterLevel: waterY,
-      peakLevel: isNamek ? 18.0 : 24.0,
-      shoreColor: isNamek ? '#3ec786' : '#d6a06e',
-      flatColor: isNamek ? '#48cc82' : '#d48d57',
-      cliffColor: isNamek ? '#2b8f8c' : '#a45735',
-      peakColor: isNamek ? '#7ee4b6' : '#e6b684',
+      ...terrainCfg,
     });
     terrain.name = `Terrain_${zoneId}`;
-    if (terrain.material?.map) terrain.material.map.repeat.set(38, 38);
-    if (terrain.material?.normalMap) terrain.material.normalMap.repeat.set(38, 38);
-    if (terrain.material?.normalScale) terrain.material.normalScale.set(3.45, 3.45);
+    const texRep = isTimeChamber ? 54 : zoneId === 'wasteland' ? 52 : 38;
+    const nScale = isTimeChamber ? 0.55 : zoneId === 'wasteland' ? 3.85 : 3.25;
+    if (terrain.material?.map) terrain.material.map.repeat.set(texRep, texRep);
+    if (terrain.material?.normalMap) terrain.material.normalMap.repeat.set(texRep, texRep);
+    if (terrain.material?.normalScale) terrain.material.normalScale.set(nScale, nScale);
     this.zoneGroup.add(terGroup);
 
-    // 2. Stylized Anime GLSL Canyon River / Planet Namek Sea (512x512 bilinear smooth depth map — ZERO polygonal shorelines!)
-    const waterSpan = 460;
-    const waterGeo = new THREE.PlaneGeometry(waterSpan, waterSpan, 84, 84);
-    waterGeo.rotateX(-Math.PI / 2);
-    const depthTex = createSmoothWaterDepthTexture(zoneId, waterY, waterSpan, 512);
-    this.waterMat = createAnimeWaterMaterial(isNamek, depthTex, waterSpan);
-    this.waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
-    this.waterMesh.name = `ReactiveWater_${zoneId}`;
-    this.waterMesh.position.y = waterY;
-    this.waterMesh.userData.isVistaLayer = true;
-    this.waterMesh.userData.isVFX = true;
-    this.zoneGroup.add(this.waterMesh);
+    // 2. Stylized Anime GLSL Canyon River / Planet Namek Sea (skipped inside dry Tournament / Time Chamber)
+    this.waterMesh = null;
+    this.waterMat = null;
+    if (!isTournament && !isTimeChamber) {
+      const waterSpan = 460;
+      const waterGeo = new THREE.PlaneGeometry(waterSpan, waterSpan, 84, 84);
+      waterGeo.rotateX(-Math.PI / 2);
+      const depthTex = createSmoothWaterDepthTexture(zoneId, waterY, waterSpan, 512);
+      this.waterMat = createAnimeWaterMaterial(isNamek, depthTex, waterSpan);
+      this.waterMesh = new THREE.Mesh(waterGeo, this.waterMat);
+      this.waterMesh.name = `ReactiveWater_${zoneId}`;
+      this.waterMesh.position.y = waterY;
+      this.waterMesh.userData.isVistaLayer = true;
+      this.waterMesh.userData.isVFX = true;
+      this.zoneGroup.add(this.waterMesh);
+    }
 
-    // 3. Seamless Full 360-Degree Normal-Lit Painted Vista Horizon Backdrop (zero sky slits or faint edge bands!)
-    const horizonPrefix = isNamek ? './assets/vistas/namek_horizon' : './assets/vistas/wasteland_horizon';
+    // 3. Seamless Full 360-Degree Normal-Lit Painted Vista Horizon Backdrop
+    const horizonPrefix = isNamek
+      ? './assets/vistas/namek_horizon'
+      : isTournament
+        ? './assets/vistas/tournament_horizon'
+        : './assets/vistas/wasteland_horizon';
+    const skyDomeUrl = isNamek
+      ? './assets/vistas/sky_namek.png'
+      : isTournament
+        ? './assets/vistas/sky_tournament.png'
+        : './assets/vistas/sky_wasteland.png';
+    const fogHex = isTimeChamber ? '#eef3f8' : isTournament ? '#cbe4f4' : isNamek ? '#66c2b0' : '#d2b494';
+    const vistaLayers = isTimeChamber
+      ? []
+      : [
+          {
+            id: `${zoneId}_horizon_full_360`,
+            albedoUrl: `${horizonPrefix}_albedo.png`,
+            normalUrl: `${horizonPrefix}_normal.png`,
+            radius: 178,
+            height: 112,
+            arcRad: Math.PI * 2.02,
+            y: isTournament ? 44 : 28,
+            parallax: 0.05,
+            verticalFollow: 0.05,
+            aerialMix: 0.0,
+          },
+          {
+            id: `${zoneId}_horizon_mid_ring`,
+            albedoUrl: `${horizonPrefix}_albedo.png`,
+            normalUrl: `${horizonPrefix}_normal.png`,
+            radius: 148,
+            height: 92,
+            arcRad: Math.PI * 2.02,
+            y: isTournament ? 36 : 20,
+            parallax: 0.10,
+            verticalFollow: 0.04,
+            aerialMix: 0.0,
+          },
+        ];
     this.vistaBackdrop = createCurved25DVistaBackdrop(this.scene, this.renderer, {
-      skyDomeUrl: isNamek ? './assets/vistas/sky_namek.png' : './assets/vistas/sky_wasteland.png',
-      fogColor: isNamek ? '#66c2b0' : '#d2b494',
-      layers: [
-        {
-          id: `${zoneId}_horizon_full_360`,
-          albedoUrl: `${horizonPrefix}_albedo.png`,
-          normalUrl: `${horizonPrefix}_normal.png`,
-          radius: 178,
-          height: 112,
-          arcRad: Math.PI * 2.02,
-          y: 28,
-          parallax: 0.05,
-          verticalFollow: 0.05,
-          aerialMix: 0.0,
-        },
-        {
-          id: `${zoneId}_horizon_mid_ring`,
-          albedoUrl: `${horizonPrefix}_albedo.png`,
-          normalUrl: `${horizonPrefix}_normal.png`,
-          radius: 148,
-          height: 92,
-          arcRad: Math.PI * 2.02,
-          y: 20,
-          parallax: 0.10,
-          verticalFollow: 0.04,
-          aerialMix: 0.0,
-        },
-      ],
+      skyDomeUrl,
+      fogColor: fogHex,
+      layers: vistaLayers,
     });
     this.vistaBackdrop.group.traverse((obj) => {
       if (obj.name === 'AAA_PaintedSkyDome') {
         obj.scale.setScalar(2.6);
-        if (obj.material?.map) {
-          obj.material.map.minFilter = THREE.LinearFilter;
+        if (obj.material?.map) obj.material.map.minFilter = THREE.LinearFilter;
+        if (isTimeChamber && obj.material) {
+          // Canonical Hyperbolic Time Chamber luminous infinite white expanse (ZERO canyon clouds!)
+          const c = document.createElement('canvas');
+          c.width = 64; c.height = 128;
+          const ctx = c.getContext('2d');
+          const g = ctx.createLinearGradient(0, 0, 0, 128);
+          g.addColorStop(0.0, '#e9eff6');
+          g.addColorStop(0.45, '#f8fafc');
+          g.addColorStop(0.75, '#ffffff');
+          g.addColorStop(1.0, '#eef2f6');
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 64, 128);
+          const voidTex = new THREE.CanvasTexture(c);
+          voidTex.colorSpace = THREE.SRGBColorSpace;
+          obj.material.map = voidTex;
+          if (obj.material.color) obj.material.color.set('#ffffff');
+          obj.material.needsUpdate = true;
         }
       } else if (obj.isMesh && obj.material) {
         obj.material.alphaTest = 0.52;
         obj.material.transparent = false;
         obj.material.fog = false;
-        if (isNamek && obj.material.color) {
-          obj.material.color.set('#5fc4b2');
-        }
+        if (isNamek && obj.material.color) obj.material.color.set('#5fc4b2');
         if (obj.material.map) {
           obj.material.map.wrapS = THREE.MirroredRepeatWrapping;
           obj.material.map.repeat.set(4, 1);
@@ -448,11 +542,35 @@ export class DBZWorldZones {
       }
     });
 
-    // 4. Volumetric Sun God-Ray Shafts & Ambient Canyon Dust Motes (Plate 02 atmosphere!)
-    this.godRays = createSunGodRays(isNamek);
-    this.zoneGroup.add(this.godRays.group);
+    // 4. Arena-Specific Architectural Details + AI Botanical Foliage Cards + v15.0 Atmospheric Motes & Height Fog!
+    if (isTournament) {
+      const td = buildTournamentArenaDetails(this.zoneGroup, this.renderer, this.texLoader);
+      if (td?.foliage) this.foliageRig = td.foliage;
+    } else if (isTimeChamber) {
+      buildTimeChamberDetails(this.zoneGroup, this.renderer);
+    } else {
+      this.foliageRig = scatterZoneFoliage(zoneId, this.zoneGroup, this.renderer, waterY);
+    }
+
+    this.godRays = isTimeChamber ? null : createSunGodRays(isNamek);
+    if (this.godRays) this.zoneGroup.add(this.godRays.group);
     this.dustMotes = createAmbientDustMotes(isNamek);
     this.zoneGroup.add(this.dustMotes);
+    this.moteField = createZoneAtmosphereMotes(zoneId, this.zoneGroup);
+
+    // Technique 4: Altitude Height Fog + Mie Sun Glow + Drifting Cloud Shadow Gobos across terrain & props!
+    try {
+      this.heightFogCtrl = enableAtmosphericHeightFogAndClouds(this.zoneGroup, {
+        valleyFogColor: fogHex,
+        sunInscatterColor: isTimeChamber ? '#ffffff' : isNamek ? '#d1fae5' : '#ffdfab',
+        fogBaseY: isTimeChamber ? -4.0 : waterY + 0.5,
+        fogHeightFalloff: isTimeChamber ? 0.015 : 0.095,
+        fogDensity: isTimeChamber ? 0.0036 : 0.00055,
+        cloudShadowStrength: isTimeChamber ? 0.0 : isTournament ? 0.08 : 0.09,
+      });
+    } catch (_) {
+      this.heightFogCtrl = null;
+    }
 
     // 5. Place ALL 54 100% Shootable & Destructible Landmarks (Hero Arch/Spire + 18 Major Ring + 35 Foreground Outcrops/Trees!)
     // Zero static indestructible rocks remain — every 3D rock, arch, spire & Ajisa tree chips & shatters when shot!
@@ -461,10 +579,23 @@ export class DBZWorldZones {
       if (!srcMat) return srcMat;
       if (namekRockMatCache.has(srcMat.uuid)) return namekRockMatCache.get(srcMat.uuid);
       const cloned = srcMat.clone();
-      if (cloned.color) cloned.color.set('#4ebda8');
+      if (cloned.color) cloned.color.set('#58c9b4');
       namekRockMatCache.set(srcMat.uuid, cloned);
       return cloned;
     };
+    const marbleMat = (isTournament || isTimeChamber)
+      ? new THREE.MeshStandardMaterial({
+          map: this.texLoader.load('./assets/textures/tournament_tile_albedo.png'),
+          normalMap: this.texLoader.load('./assets/textures/tournament_tile_normal.png'),
+          roughness: isTimeChamber ? 0.35 : 0.62,
+          color: new THREE.Color(isTimeChamber ? '#f1f5f9' : '#efe7d6'),
+        })
+      : null;
+    if (marbleMat?.map) {
+      marbleMat.map.colorSpace = THREE.SRGBColorSpace;
+      marbleMat.map.wrapS = marbleMat.map.wrapT = THREE.RepeatWrapping;
+      marbleMat.map.repeat.set(2, 2);
+    }
 
     for (const form of destructionSys.formations) {
       let tmpl;
@@ -475,7 +606,49 @@ export class DBZWorldZones {
       }
       if (!tmpl) continue;
       const inst = tmpl.clone(true);
-      if (isNamek && form.kind !== 'namek_ajisa_tree') {
+      if (form.kind === 'tournament_arch') {
+        inst.traverse((o) => {
+          if (o.isMesh && o.material) {
+            const ms = Array.isArray(o.material) ? o.material : [o.material];
+            for (const mm of ms) {
+              if (mm.isMeshStandardMaterial || mm.isMeshPhysicalMaterial) {
+                mm.roughness = Math.min(mm.roughness ?? 0.65, 0.56);
+                mm.metalness = Math.min(mm.metalness ?? 0.1, 0.12);
+                mm.emissive = new THREE.Color('#4a2d1b');
+                mm.emissiveIntensity = 0.24;
+              }
+            }
+          }
+        });
+      } else if (form.kind === 'time_chamber_dome') {
+        inst.traverse((o) => {
+          if (o.isMesh && o.material) {
+            const srcList = Array.isArray(o.material) ? o.material : [o.material];
+            const mapped = srcList.map((src) => {
+              const mm = src.clone();
+              if (mm.isMeshStandardMaterial || mm.isMeshPhysicalMaterial) {
+                mm.color.set('#ffffff');
+                mm.roughness = 0.42;
+                mm.metalness = 0.04;
+                mm.vertexColors = false;
+                if (mm.map) mm.emissiveMap = mm.map;
+                mm.emissive = new THREE.Color('#eef4fa');
+                mm.emissiveIntensity = 0.62;
+                mm.side = THREE.DoubleSide;
+                mm.needsUpdate = true;
+              }
+              return mm;
+            });
+            o.material = Array.isArray(o.material) ? mapped : mapped[0];
+          }
+        });
+      } else if ((isTournament || isTimeChamber) && marbleMat) {
+        inst.traverse((o) => {
+          if (o.isMesh) o.material = marbleMat;
+        });
+      } else if (isNamek && form.kind === 'namek_ajisa_tree') {
+        applyNamekTreeSSS(inst);
+      } else if (isNamek) {
         inst.traverse((o) => {
           if (o.isMesh && o.material) {
             o.material = Array.isArray(o.material)
@@ -484,6 +657,26 @@ export class DBZWorldZones {
           }
         });
       }
+      // Technique 3: Ground-to-Prop Terrain Skirt Blending (eliminates 90-deg rock-to-ground creases!)
+      const skirtHex = isTimeChamber ? '#eef2f6' : isTournament ? '#5cb864' : isNamek ? '#3ec786' : '#c9804c';
+      const skirtSec = isTimeChamber ? '#dce3ec' : isTournament ? '#3f8a48' : isNamek ? '#2b8f8c' : '#9c5228';
+      inst.traverse((o) => {
+        if (o.isMesh && o.material) {
+          const ms = Array.isArray(o.material) ? o.material : [o.material];
+          for (const mm of ms) {
+            if ((mm.isMeshStandardMaterial || mm.isMeshPhysicalMaterial) && !mm.userData._skirtApplied) {
+              mm.userData._skirtApplied = true;
+              applyTerrainSkirtBlend(mm, {
+                groundY: form.pos.y - 0.35,
+                skirtHeight: 1.55,
+                terrainPrimaryHex: skirtHex,
+                terrainSecondaryHex: skirtSec,
+              });
+            }
+          }
+          if (form.height >= 8.0) this.occluderMeshes.push(o);
+        }
+      });
       inst.name = form.id;
       const baseY = form.id.endsWith('hero_landmark')
         ? Math.max(form.pos.y, waterY - 1.0) - 0.6
@@ -622,7 +815,12 @@ export class DBZWorldZones {
     }
   }
 
-  update(dt, camera, destructionSys) {
+  triggerVolcanicNamek() {
+    if (this.activeZoneId !== 'namek' || this.volcanicApplied) return;
+    applyVolcanicNamekLook(this, this.scene, this.texLoader);
+  }
+
+  update(dt, camera, destructionSys, focusPos = null) {
     this._elapsed += dt;
     if (this.vistaBackdrop && this.vistasEnabled) {
       this.vistaBackdrop.updateParallax(camera);
@@ -632,6 +830,26 @@ export class DBZWorldZones {
     }
     if (this.dustMotes) {
       this.dustMotes.rotation.y = this._elapsed * 0.015;
+    }
+    if (this.foliageRig?.update) {
+      this.foliageRig.update(this._elapsed);
+    }
+    if (this.moteField?.update) {
+      this.moteField.update(this._elapsed, focusPos);
+    }
+    if (this.heightFogCtrl?.update) {
+      this.heightFogCtrl.update(this._elapsed);
+    }
+    if (!this.obstructionDither && camera && this.occluderMeshes.length > 0) {
+      try {
+        this.obstructionDither = enableCameraObstructionDither(this.zoneGroup, camera, {
+          clearanceRadius: 1.65,
+          minKeepFraction: 0.24,
+        });
+      } catch (_) {}
+    }
+    if (this.obstructionDither?.update && focusPos) {
+      this.obstructionDither.update(focusPos, dt);
     }
 
     if (destructionSys) {

@@ -128,6 +128,11 @@ function decodeWsFrames(buffer) {
   return { messages, remaining: buffer.subarray(offset) };
 }
 
+const VALID_ZONES = new Set(['wasteland', 'namek', 'tournament', 'time_chamber']);
+function sanitizeZoneId(raw) {
+  return VALID_ZONES.has(raw) ? raw : 'wasteland';
+}
+
 export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.0.1', workspace = process.cwd() } = {}) {
   const resolvedWs = path.resolve(workspace);
   const qaDir = path.join(resolvedWs, '.agents', 'qa_captures');
@@ -175,22 +180,27 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       while (rooms.has(code)) code = generateRoomCode();
       const room = {
         code,
-        zoneId: msg.zoneId === 'namek' ? 'namek' : 'wasteland',
+        zoneId: sanitizeZoneId(msg.zoneId),
+        ringOutEnabled: Boolean(msg.ringOutEnabled),
         seed: Math.floor(1000 + Math.random() * 900000),
         players: [peer],
+        rematchReady: new Set(),
         createdAt: Date.now(),
       };
       peer.roomCode = code;
       peer.slot = 0;
       peer.fighterId = msg.fighterId || 'goku';
+      peer.team = Array.isArray(msg.team) && msg.team.length ? msg.team.slice(0, 3) : [peer.fighterId];
       rooms.set(code, room);
       sendJson(peer, {
         type: 'ROOM_CREATED',
         roomCode: code,
         slot: 0,
         zoneId: room.zoneId,
+        ringOutEnabled: room.ringOutEnabled,
         seed: room.seed,
         fighterId: peer.fighterId,
+        team: peer.team,
       });
       return;
     }
@@ -241,9 +251,35 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
     }
 
     if (t === 'SELECT_ZONE') {
-      room.zoneId = msg.zoneId === 'namek' ? 'namek' : 'wasteland';
+      room.zoneId = sanitizeZoneId(msg.zoneId);
       for (const p of room.players) {
         sendJson(p, { type: 'ZONE_UPDATED', zoneId: room.zoneId });
+      }
+      return;
+    }
+
+    if (t === 'REMATCH_REQUEST') {
+      room.rematchReady.add(peer.id);
+      if (room.players.length >= 2 && room.rematchReady.size >= 2) {
+        room.rematchReady.clear();
+        room.seed = Math.floor(1000 + Math.random() * 900000);
+        const p0 = room.players[0];
+        const p1 = room.players[1];
+        const rematchStart = {
+          type: 'REMATCH_START',
+          roomCode: room.code,
+          zoneId: room.zoneId,
+          ringOutEnabled: room.ringOutEnabled,
+          seed: room.seed,
+          fighters: [p0.fighterId || 'goku', p1.fighterId || 'vegeta'],
+          teams: [p0.team || [p0.fighterId || 'goku'], p1.team || [p1.fighterId || 'vegeta']],
+        };
+        sendJson(p0, { ...rematchStart, yourSlot: 0 });
+        sendJson(p1, { ...rematchStart, yourSlot: 1 });
+      } else {
+        for (const other of room.players) {
+          if (other !== peer) sendJson(other, { type: 'REMATCH_REQUESTED', fromSlot: peer.slot });
+        }
       }
       return;
     }
@@ -267,10 +303,11 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
     }
   }
 
-  function joinRoomInternal(peer, room, fighterId) {
+  function joinRoomInternal(peer, room, fighterId, team = null) {
     peer.roomCode = room.code;
     peer.slot = 1;
     peer.fighterId = fighterId;
+    peer.team = Array.isArray(team) && team.length ? team.slice(0, 3) : [fighterId];
     room.players.push(peer);
     const p0 = room.players[0];
     const p1 = room.players[1];
@@ -278,8 +315,10 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       type: 'MATCH_READY',
       roomCode: room.code,
       zoneId: room.zoneId,
+      ringOutEnabled: room.ringOutEnabled,
       seed: room.seed,
       fighters: [p0.fighterId || 'goku', p1.fighterId || 'vegeta'],
+      teams: [p0.team || [p0.fighterId || 'goku'], p1.team || [p1.fighterId || 'vegeta']],
     };
     sendJson(p0, { ...matchStart, yourSlot: 0 });
     sendJson(p1, { ...matchStart, yourSlot: 1 });

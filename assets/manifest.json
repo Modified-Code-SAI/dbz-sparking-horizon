@@ -6,9 +6,9 @@
       "category": "character",
       "path": "assets/models/fighter_goku.glb",
       "dimensions_m": {
-        "width": 0.800,
+        "width": 0.8,
         "height": 1.794,
-        "depth": 0.579
+        "depth": 0.654
       },
       "tolerance_pct": 12.0,
       "max_triangles": 12000,
@@ -153,6 +153,91 @@
       "require_skin": false,
       "min_animations": 0,
       "draco": true
+    },
+    {
+      "id": "fighter_trunks",
+      "category": "character",
+      "path": "assets/models/fighter_trunks.glb",
+      "dimensions_m": {
+        "width": 0.734,
+        "height": 1.77,
+        "depth": 0.624
+      },
+      "tolerance_pct": 15.0,
+      "max_triangles": 12000,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "min_animations": 12,
+      "draco": true,
+      "min_depth_to_width_ratio": 0.64
+    },
+    {
+      "id": "fighter_gohan",
+      "category": "character",
+      "path": "assets/models/fighter_gohan.glb",
+      "dimensions_m": {
+        "width": 0.633,
+        "height": 1.561,
+        "depth": 0.5
+      },
+      "tolerance_pct": 15.0,
+      "max_triangles": 12000,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "min_animations": 12,
+      "draco": true,
+      "min_depth_to_width_ratio": 0.64
+    },
+    {
+      "id": "prop_tournament_arch",
+      "category": "environment",
+      "path": "assets/models/prop_tournament_arch.glb",
+      "dimensions_m": {
+        "width": 14.02,
+        "height": 13.189,
+        "depth": 6.951
+      },
+      "tolerance_pct": 15.0,
+      "max_triangles": 8000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "static_prop": true
+    },
+    {
+      "id": "prop_time_chamber_dome",
+      "category": "environment",
+      "path": "assets/models/prop_time_chamber_dome.glb",
+      "dimensions_m": {
+        "width": 16.236,
+        "height": 15.999,
+        "depth": 18.417
+      },
+      "tolerance_pct": 15.0,
+      "max_triangles": 8000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "static_prop": true
+    },
+    {
+      "id": "prop_wasteland_outcrop",
+      "category": "environment",
+      "path": "assets/models/prop_wasteland_outcrop.glb",
+      "dimensions_m": {
+        "width": 6.193,
+        "height": 2.881,
+        "depth": 6.474
+      },
+      "tolerance_pct": 15.0,
+      "max_triangles": 8000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "static_prop": true
     }
   ],
   "visual_references": [
@@ -209,6 +294,17 @@
       "reference": "assets/references/05_character_roster_or_action.png",
       "chrome_capture_path": ".agents/qa_captures/chrome_mid_combat_bright.png",
       "chrome_capture": ".agents/qa_captures/chrome_mid_combat_bright.png",
+      "allow_dark_mood": false
+    },
+    {
+      "id": "ui_hud_and_menu",
+      "category": "ui",
+      "lookdev_camera_preset": "ui_hud_and_menu",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/06_ui_hud_and_menu_design.png",
+      "reference": "assets/references/06_ui_hud_and_menu_design.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_ui_hud_menu.png",
+      "chrome_capture": ".agents/qa_captures/chrome_ui_hud_menu.png",
       "allow_dark_mood": false
     }
   ],

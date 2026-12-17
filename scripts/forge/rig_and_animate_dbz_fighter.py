@@ -178,6 +178,8 @@ def probe_head_and_neck_profile(mesh_obj, fighter_id):
         "vegeta": (0.715, 0.758),
         "piccolo": (0.850, 0.890),
         "frieza": (0.805, 0.845),
+        "trunks": (0.785, 0.835),
+        "gohan": (0.745, 0.795),
     }.get(fighter_id, (0.78, 0.86))
 
     best_w = 1e9
@@ -325,6 +327,20 @@ def bake_anatomical_anime_face_all(mesh_obj, h, npf, fighter_id):
             "half_w": 0.078 * (h / 1.64),
             "z0": 0.795 * h,
             "z1": 0.880 * h,
+        },
+        "trunks": {
+            "portrait": os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "references", "hy3d_ref_trunks.png")),
+            "crop_box": (0.430, 0.145, 0.570, 0.228),
+            "half_w": 0.070 * (h / 1.74),
+            "z0": 0.800 * h,
+            "z1": 0.875 * h,
+        },
+        "gohan": {
+            "portrait": os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "assets", "references", "hy3d_ref_gohan.png")),
+            "crop_box": (0.425, 0.188, 0.575, 0.270),
+            "half_w": 0.072 * (h / 1.54),
+            "z0": 0.760 * h,
+            "z1": 0.845 * h,
         },
     }
     sp = specs.get(fighter_id)
@@ -598,7 +614,7 @@ mask = np.clip((1.0 - r2) / 0.22, 0.0, 1.0)
 
 # Clean old blurry Hunyuan3D eyes/mouth/temple smudges in bg inside face oval before blending so zero ghost lines peek through!
 bg_lum = 0.299 * bg[:, :, 0] + 0.587 * bg[:, :, 1] + 0.114 * bg[:, :, 2]
-if fid in ('goku', 'vegeta'):
+if fid in ('goku', 'vegeta', 'trunks', 'gohan'):
     old_ghost = (r2 < 0.98) & (yy > 0.20) & (bg_lum < 168.0)
     bg[old_ghost] = target_skin
     outer_hair = (lum_in < 70.0) & ((yy < 0.22) | (r2 > 0.76))
@@ -2945,13 +2961,164 @@ def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
     print(f"[RIG_FORGE] Stitched true 4-angle gray-clay QA sheet: {out_png_path}")
 
 
+def bake_fast_vertex_ao(mesh_obj):
+    """Bakes clean smooth crevice AO into COLOR_0 vertex color attribute (0.0 ms runtime cost in Three.js!)."""
+    me = mesh_obj.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    bm.normal_update()
+    # Curvature/concavity proxy averaged over 1-ring neighbors (smooth, zero triangle grain!)
+    ao_vals = {}
+    for v in bm.verts:
+        acc = 0.0
+        cnt = 0
+        for e in v.link_edges:
+            o = e.other_vert(v)
+            dv = o.co - v.co
+            ln = dv.length
+            if ln > 1e-5:
+                # Positive dot(dv/ln, v.normal) => neighbor sits in front of plane => concave crease!
+                concav = max(0.0, (dv / ln).dot(v.normal))
+                acc += concav
+                cnt += 1
+        c_avg = acc / max(cnt, 1)
+        ao_vals[v.index] = max(0.42, min(1.0, 1.0 - c_avg * 1.15))
+    # 2 smoothing passes so AO flows softly across cloth folds with zero stippling
+    for _ in range(2):
+        nxt = {}
+        for v in bm.verts:
+            s = ao_vals[v.index] * 2.0
+            w = 2.0
+            for e in v.link_edges:
+                s += ao_vals[e.other_vert(v).index]
+                w += 1.0
+            nxt[v.index] = s / w
+        ao_vals = nxt
+    bm.free()
+
+    col_attr = me.color_attributes.get("Color") or me.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            vi = me.loops[li].vertex_index
+            val = ao_vals.get(vi, 1.0)
+            col_attr.data[li].color = (val, val, val, 1.0)
+    me.update()
+    print(f"[RIG_FORGE] Baked smooth COLOR_0 crevice AO onto {mesh_obj.name} ({len(me.vertices)} verts)")
+
+
+def attach_trunks_brave_sword(arm_obj, h):
+    """Sculpts Future Trunks' iconic UV-textured 3D Brave Sword + Sword_Tip socket attached cleanly to Hand_R!"""
+    hand_r = arm_obj.data.bones.get("Hand_R")
+    if not hand_r:
+        return
+    # Create clean metallic/leather sword texture PNG via Pillow
+    tmp_dir = tempfile.mkdtemp(prefix="trunks_sword_")
+    tex_path = os.path.join(tmp_dir, "brave_sword_albedo.png")
+    code = (
+        "import sys, numpy as np; from PIL import Image; "
+        "w = h = 256; arr = np.zeros((h, w, 3), dtype=np.uint8); "
+        "arr[:160, :, :] = [212, 224, 240]; "  # polished silver-steel blade
+        "arr[:160, 118:138, :] = [245, 250, 255]; "  # bright fuller specular ridge
+        "arr[160:196, :, :] = [232, 184, 58]; "  # golden crossguard & pommel
+        "arr[196:, :, :] = [42, 86, 178]; "  # royal-blue wrapped leather grip
+        "Image.fromarray(arr, 'RGB').save(sys.argv[1])"
+    )
+    subprocess.run(["python", "-c", code, tex_path], check=True)
+
+    sw_mat = bpy.data.materials.new("TrunksBraveSwordMat")
+    sw_mat.use_nodes = True
+    nt = sw_mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    tex_n = nt.nodes.new("ShaderNodeTexImage")
+    img = bpy.data.images.load(tex_path, check_existing=False)
+    img.pack()
+    tex_n.image = img
+    if bsdf:
+        nt.links.new(tex_n.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Metallic"].default_value = 0.72
+        bsdf.inputs["Roughness"].default_value = 0.28
+
+    bm = bmesh.new()
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    # Build sword along local +Y (extending forward out of right fist): grip (-0.16..0.04), guard (0.04..0.08), tapered diamond blade (0.08..1.05)
+    # 1. Grip cylinder
+    res = bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=8, radius1=0.018, radius2=0.020, depth=0.22)
+    bmesh.ops.rotate(bm, verts=res["verts"], cent=(0, 0, 0), matrix=Matrix.Rotation(math.pi * 0.5, 3, "X"))
+    bmesh.ops.translate(bm, verts=res["verts"], vec=(0, -0.05, 0))
+    for v in res["verts"]:
+        for f in v.link_faces:
+            for l in f.loops:
+                l[uv_layer].uv = (0.5, 0.12)
+    # 2. Golden crossguard
+    res_g = bmesh.ops.create_cube(bm, size=1.0)
+    bmesh.ops.scale(bm, verts=res_g["verts"], vec=(0.036, 0.038, 0.18))
+    bmesh.ops.translate(bm, verts=res_g["verts"], vec=(0, 0.06, 0))
+    for v in res_g["verts"]:
+        for f in v.link_faces:
+            for l in f.loops:
+                l[uv_layer].uv = (0.5, 0.30)
+    # 3. Diamond-cross-section beveled steel blade + sharp tip
+    b_rings = [
+        (0.08, 0.012, 0.042),
+        (0.45, 0.011, 0.038),
+        (0.86, 0.009, 0.032),
+        (1.04, 0.002, 0.002),
+    ]
+    ring_vs = []
+    for yv, rx, rz in b_rings:
+        ring_vs.append([
+            bm.verts.new((rx, yv, 0.0)),
+            bm.verts.new((0.0, yv, rz)),
+            bm.verts.new((-rx, yv, 0.0)),
+            bm.verts.new((0.0, yv, -rz)),
+        ])
+    for r_i in range(len(ring_vs) - 1):
+        a, b = ring_vs[r_i], ring_vs[r_i + 1]
+        for k in range(4):
+            kn = (k + 1) % 4
+            f = bm.faces.new((a[k], a[kn], b[kn], b[k]))
+            for l in f.loops:
+                l[uv_layer].uv = (0.5, 0.72)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    sw_me = bpy.data.meshes.new("Trunks_BraveSword")
+    bm.to_mesh(sw_me)
+    bm.free()
+    sw_me.materials.append(sw_mat)
+
+    sw_obj = bpy.data.objects.new("Trunks_BraveSword", sw_me)
+    bpy.context.collection.objects.link(sw_obj)
+    sw_obj.parent = arm_obj
+    sw_obj.parent_type = "BONE"
+    sw_obj.parent_bone = "Hand_R"
+    # Hand_R bone runs wrist->fingers along local +Y; align sword slightly forward/outward cleanly
+    sw_obj.location = (0.0, 0.04, 0.0)
+    sw_obj.rotation_euler = (0.0, 0.0, -0.35)
+
+    tip_empty = bpy.data.objects.new("Sword_Tip", None)
+    bpy.context.collection.objects.link(tip_empty)
+    tip_empty.parent = sw_obj
+    tip_empty.location = (0.0, 1.04, 0.0)
+    print("[RIG_FORGE] Attached sculpted UV-textured 3D Brave Sword + Sword_Tip socket to Trunks Hand_R!")
+
+
 def main():
     args = parse_args()
     mesh_obj = normalize_mesh_unwarped(args.src, args.height, args.target_tris, args.id)
     lm = probe_anatomical_landmarks(mesh_obj, args.id)
     arm_obj = build_25bone_armature_and_geodesic_weights(mesh_obj, lm, args.id)
     bake_volumetric_rest_pose(mesh_obj, arm_obj, args.id)
+    bake_fast_vertex_ao(mesh_obj)
+    if args.id == "trunks":
+        attach_trunks_brave_sword(arm_obj, args.height)
     author_dbz_animations(arm_obj, args.id)
+
+    # Downscale embedded image cleanly to <= 1536px + WebP q=78 so all 6 warriors + 7 props fit < 10.0 MB!
+    for img in bpy.data.images:
+        if img.size[0] > 1536 or img.size[1] > 1536:
+            img.scale(min(1536, img.size[0]), min(1536, img.size[1]))
+            img.pack()
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     bpy.ops.object.select_all(action="SELECT")
@@ -2963,11 +3130,11 @@ def main():
         export_animations=True,
         export_nla_strips=True,
         export_draco_mesh_compression_enable=True,
-        export_draco_mesh_compression_level=5,
+        export_draco_mesh_compression_level=6,
         export_image_format="WEBP",
-        export_image_quality=90,
+        export_image_quality=78,
     )
-    print(f"[RIG_FORGE] Exported 25-bone {len(bpy.data.actions)}-clip fighter GLB (AAA v5): {args.out}")
+    print(f"[RIG_FORGE] Exported 25-bone {len(bpy.data.actions)}-clip fighter GLB (AAA v15): {args.out}")
 
     if args.clay_out:
         render_4angle_clay_turntable(args.out, args.clay_out, panel_size=448)

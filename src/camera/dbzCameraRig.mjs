@@ -23,6 +23,8 @@ export class DBZBattleCameraRig {
     this.lookTarget = new THREE.Vector3(0, 6, 0);
     this.currentFov = 62;
     this.trauma = 0;
+    this.shakeScale = 1.0;
+    this.introTimerSec = 0;
     this.time = 0;
     this.freeYaw = 0;
     this.freePitch = 0.14;
@@ -111,6 +113,26 @@ export class DBZBattleCameraRig {
       this._setFov(48, dt);
       this.camera.position.copy(this.pos);
       this.camera.lookAt(this.lookTarget);
+      return;
+    }
+
+    // 2a. Dramatic 1.9s Pre-Match Intro Sweep Camera (rival close-up -> hero over-the-shoulder)
+    if (!isAttract && this.introTimerSec > 0 && !sim.matchOver) {
+      this.introTimerSec = Math.max(0, this.introTimerSec - dt);
+      const t = 1.0 - this.introTimerSec / 1.9;
+      const focusTarget = t < 0.48 ? rival : player;
+      const fx = focusTarget.pos.x;
+      const fy = focusTarget.pos.y + 1.28;
+      const fz = focusTarget.pos.z;
+      const ang = (t < 0.48 ? rival.yaw : player.yaw) + (t - 0.5) * 0.9;
+      const dist = t < 0.48 ? 3.8 : 4.4;
+      const desired = this._tmpA.set(fx + Math.sin(ang) * dist, fy + 0.35, fz + Math.cos(ang) * dist);
+      const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 1.1;
+      if (desired.y < minY) desired.y = minY;
+      this.pos.lerp(desired, Math.min(1, dt * 8.5));
+      this.lookTarget.lerp(this._tmpB.set(fx, fy, fz), Math.min(1, dt * 10.5));
+      this._setFov(50, dt);
+      this._applyCameraWithShake();
       return;
     }
 
@@ -312,7 +334,7 @@ export class DBZBattleCameraRig {
   }
 
   _applyCameraWithShake() {
-    const shake = this.trauma * this.trauma;
+    const shake = this.trauma * this.trauma * (this.shakeScale ?? 1.0);
     const sx = (Math.sin(this.time * 43.0) + Math.cos(this.time * 67.0)) * 0.24 * shake;
     const sy = (Math.cos(this.time * 39.0) + Math.sin(this.time * 59.0)) * 0.20 * shake;
     this.camera.position.set(this.pos.x + sx, this.pos.y + sy, this.pos.z);
@@ -364,6 +386,16 @@ export class DBZBattleCameraRig {
       this.camera.fov = 41;
       this.camera.position.set(-18.0, gy + 1.05, 22.8);
       this.camera.lookAt(-18.0, gy + 1.00, 18.0);
+    } else if (presetId === 'ui_hud_and_menu') {
+      // Plate 06 Live-3D Left-Blade Title/HUD framing: hero occupies right 65% sunlit canyon overlook
+      if (this.cyclorama) this.cyclorama.setVisible(false);
+      this.camera.fov = 48;
+      const fwdX = Math.sin(p0.yaw);
+      const fwdZ = Math.cos(p0.yaw);
+      const rightX = Math.cos(p0.yaw);
+      const rightZ = -Math.sin(p0.yaw);
+      this.camera.position.set(p0.pos.x + fwdX * 4.2 - rightX * 1.15, p0.pos.y + 1.02, p0.pos.z + fwdZ * 4.2 - rightZ * 1.15);
+      this.camera.lookAt(p0.pos.x - rightX * 0.72, p0.pos.y + 1.08, p0.pos.z - rightZ * 0.72);
     }
     this.camera.updateProjectionMatrix();
   }

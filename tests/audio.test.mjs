@@ -117,10 +117,10 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
   }
 
   const voiceSpeakers = Object.keys(MANIFEST.voices);
-  assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'frieza', 'goku', 'piccolo', 'vegeta']);
+  assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'frieza', 'gohan', 'goku', 'piccolo', 'trunks', 'vegeta']);
 
   const totalVoiceCues = Object.values(MANIFEST.voices).reduce((sum, v) => sum + Object.keys(v).length, 0);
-  assert.ok(totalVoiceCues >= 106, `Expected >= 106 voice cues, got ${totalVoiceCues}`);
+  assert.ok(totalVoiceCues >= 138, `Expected >= 138 voice cues, got ${totalVoiceCues}`);
 
   const requiredWarriorCues = [
     'select', 'intro_rival', 'kiai_1', 'kiai_2', 'kiai_3', 'kiai_4', 'heavy_smash',

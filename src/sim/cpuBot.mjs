@@ -12,7 +12,7 @@
  *  - 100% deterministic (uses only `sim.tick`, `sim._cpuState`, and the injected seeded `rng`).
  */
 
-import { vDist, clamp, sampleTerrainHeight, getWaterLevel } from './math3d.mjs';
+import { vDist, clamp, sampleTerrainHeight, getWaterLevel, isInsideTournamentRing } from './math3d.mjs';
 import { createEmptyInput } from './battleSim.mjs';
 import { getFighterDef } from './fightersData.mjs';
 
@@ -113,6 +113,53 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
   const dist = vDist(me.pos, rival.pos);
   const tick = sim.tick;
   const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
+
+  // 0a. TRAINING DOJO DUMMY BEHAVIORS (stand | guard | auto_vanish | counter | active_cpu)
+  if (sim.matchRules?.rules?.trainingMode && slotIdx === 1) {
+    const beh = sim.matchRules.rules.trainingDummyBehavior || 'stand';
+    if (beh === 'stand') return inp;
+    if (beh === 'guard') {
+      inp.guardHold = true;
+      return inp;
+    }
+    if (beh === 'auto_vanish') {
+      const incoming = rival.state === 'attack_rush' || rival.state === 'attack_heavy' || rival.state === 'beam_fire';
+      if (incoming && dist < 5.0) inp.vanishPressed = true;
+      else inp.guardHold = true;
+      return inp;
+    }
+    if (beh === 'counter') {
+      if (dist < 4.2 && tick % 24 === 0) inp.attackPressed = true;
+      else if (dist > 6.5) inp.moveZ = 0.65;
+      return inp;
+    }
+    // 'active_cpu' falls through to standard adaptive bot AI!
+  }
+
+  // 0b. WORLD TOURNAMENT RING-OUT SAFETY: if knocked near/outside ring edge, ascend & steer back inside!
+  if (sim.zoneId === 'tournament' && sim.matchRules?.rules?.ringOutEnabled && !isInsideTournamentRing(me.pos.x, me.pos.z)) {
+    inp.ascend = true;
+    inp.dash = me.ki > 0.6;
+    const toCenterDist = Math.hypot(me.pos.x, me.pos.z) || 1;
+    const towardX = -me.pos.x / toCenterDist;
+    const towardZ = -me.pos.z / toCenterDist;
+    const fwdX = Math.sin(me.yaw);
+    const fwdZ = Math.cos(me.yaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    inp.moveZ = clamp(towardX * fwdX + towardZ * fwdZ, -1, 1);
+    inp.moveX = clamp(towardX * rightX + towardZ * rightZ, -1, 1);
+    return inp;
+  }
+
+  // 0c. TEAM BATTLE TACTICAL TAG-SWITCH: CPU swaps out when wounded below 34% HP and a fresh teammate is waiting!
+  if (sim.teamBattle?.isTeamBattle?.() && me.hp < me.maxHp * 0.34 && dist > 9.0 && tick % 90 === 0) {
+    const nextIdx = sim.teamBattle.findNextAliveIndex(slotIdx);
+    if (nextIdx >= 0 && sim.teamBattle.canTagSwitch(sim, slotIdx, nextIdx) && rng() < 0.55) {
+      inp.tagSwitchSlot = nextIdx;
+      return inp;
+    }
+  }
 
   // 0. FREE ROAM SANDBOX or SMART FREE-FLY EXPLORATION LEASH (let the player fly & blast landmarks in peace!)
   const inFreeRoam = Boolean(sim.freeRoam) || difficultyOrSkill === 'free_roam';
@@ -254,15 +301,17 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     }
   }
 
-  // 3. Per-Attack Defensive Reaction (Z-Vanish / Guard) — evaluated ONCE per attack step after reaction delay!
+  // 3. Per-Attack Defensive Reaction (Z-Vanish / Sonic Sway / Guard) — evaluated ONCE per attack step!
   const rivalAttacking =
     rival.state === 'attack_rush' || rival.state === 'attack_heavy' || rival.state === 'z_vanish_strike';
-  if ((rivalAttacking && dist < 4.5) || me.vanishWindowTicks > 0) {
+  const reactRange = lerp(4.6, 6.8, cfg.skill01);
+  if ((rivalAttacking && dist < reactRange) || me.vanishWindowTicks > 0) {
     const attackKey = me.vanishWindowTicks > 0
       ? `cv_${Math.floor(tick / 12)}`
-      : `${rival.state}_${rival.comboStep}_${Math.floor((tick - rival.actionTicks) / 6)}`;
+      : `${rival.state}_${rival.comboStep}_${rival.actionSeq || Math.floor(tick / 8)}`;
+    const elapsedInSwing = Math.max(0, (rival.actionTotalTicks || 12) - (rival.actionTicks || 0));
     const reactedDelayPassed =
-      me.vanishWindowTicks > 0 || rival.actionTicks >= Math.min(cfg.reactionDelayTicks, 5);
+      me.vanishWindowTicks > 0 || elapsedInSwing >= Math.min(cfg.reactionDelayTicks, 4);
 
     if (reactedDelayPassed && st.lastAttackReactKey !== attackKey) {
       st.lastAttackReactKey = attackKey;

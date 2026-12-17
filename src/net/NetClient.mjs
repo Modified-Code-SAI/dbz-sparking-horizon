@@ -7,12 +7,13 @@
  */
 
 export class NetClient {
-  constructor({ onStatus = () => {}, onMatchReady = () => {}, onRemoteInput = () => {}, onSnapshot = () => {}, onPeerLeft = () => {}, onError = () => {} } = {}) {
+  constructor({ onStatus = () => {}, onMatchReady = () => {}, onRemoteInput = () => {}, onSnapshot = () => {}, onPeerLeft = () => {}, onRematchRequested = () => {}, onError = () => {} } = {}) {
     this.onStatus = onStatus;
     this.onMatchReady = onMatchReady;
     this.onRemoteInput = onRemoteInput;
     this.onSnapshot = onSnapshot;
     this.onPeerLeft = onPeerLeft;
+    this.onRematchRequested = onRematchRequested;
     this.onError = onError;
 
     this.ws = null;
@@ -137,9 +138,13 @@ export class NetClient {
         this.onStatus({ connected: true, transport: 'WebSocket Online', rttMs: this.rttMs, roomCode: this.roomCode, waiting: true });
         break;
       case 'MATCH_READY':
+      case 'REMATCH_START':
         this.roomCode = msg.roomCode;
         this.localSlot = msg.yourSlot ?? this.localSlot;
         this.onMatchReady(msg);
+        break;
+      case 'REMATCH_REQUESTED':
+        this.onRematchRequested(msg);
         break;
       case 'INPUT_TICK':
         this.onRemoteInput(msg);
@@ -190,6 +195,22 @@ export class NetClient {
   quickMatch(zoneId = 'wasteland', fighterId = 'goku') {
     this._localFighterId = fighterId;
     this.send({ type: 'QUICK_MATCH', zoneId, fighterId });
+  }
+
+  requestRematch() {
+    this.send({ type: 'REMATCH_REQUEST', roomCode: this.roomCode });
+  }
+
+  async fetchOpenRooms() {
+    if (typeof fetch === 'undefined') return [];
+    try {
+      const res = await fetch('/api/rooms', { cache: 'no-store' });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data.rooms) ? data.rooms : [];
+    } catch (_) {
+      return [];
+    }
   }
 
   sendInputTick(tick, input) {

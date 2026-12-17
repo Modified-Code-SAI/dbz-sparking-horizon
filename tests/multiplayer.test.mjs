@@ -92,3 +92,75 @@ test('Online Multiplayer Authoritative Snapshot Sync: mid-Melee-Clash & combo sc
   assert.ok(Math.abs(client.meleeClash.clash.balance01 - host.meleeClash.clash.balance01) < 1e-4);
   assert.equal(client.beamClash.clash.active, false);
 });
+
+
+test('Online Multiplayer v15.0: Tournament & Time Chamber arenas + REMATCH_REQUEST / REMATCH_START handshake', async () => {
+  const srv = createMultiplayerAndPlaytestServer({ port: 0, host: '127.0.0.1', workspace: process.cwd() });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+
+  try {
+    const ws0 = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await Promise.all([
+      new Promise((r) => ws0.addEventListener('open', r, { once: true })),
+      new Promise((r) => ws1.addEventListener('open', r, { once: true })),
+    ]);
+
+    const createdP = waitForMsg(ws0, (m) => m.type === 'ROOM_CREATED');
+    ws0.send(JSON.stringify({ type: 'CREATE_ROOM', zoneId: 'tournament', fighterId: 'trunks' }));
+    const created = await createdP;
+    assert.equal(created.zoneId, 'tournament');
+
+    const ready0P = waitForMsg(ws0, (m) => m.type === 'MATCH_READY');
+    const ready1P = waitForMsg(ws1, (m) => m.type === 'MATCH_READY');
+    ws1.send(JSON.stringify({ type: 'JOIN_ROOM', roomCode: created.roomCode, fighterId: 'gohan' }));
+    const [r0, r1] = await Promise.all([ready0P, ready1P]);
+    assert.equal(r0.zoneId, 'tournament');
+    assert.deepEqual(r0.fighters, ['trunks', 'gohan']);
+    assert.equal(r1.yourSlot, 1);
+
+    // Rematch handshake: P0 requests -> P1 notified -> P1 accepts -> both receive REMATCH_START with fresh seed
+    const reqNoticeP = waitForMsg(ws1, (m) => m.type === 'REMATCH_REQUESTED');
+    ws0.send(JSON.stringify({ type: 'REMATCH_REQUEST', roomCode: created.roomCode }));
+    const notice = await reqNoticeP;
+    assert.equal(notice.fromSlot, 0);
+
+    const rem0P = waitForMsg(ws0, (m) => m.type === 'REMATCH_START');
+    const rem1P = waitForMsg(ws1, (m) => m.type === 'REMATCH_START');
+    ws1.send(JSON.stringify({ type: 'REMATCH_REQUEST', roomCode: created.roomCode }));
+    const [rm0, rm1] = await Promise.all([rem0P, rem1P]);
+    assert.equal(rm0.roomCode, created.roomCode);
+    assert.equal(rm0.seed, rm1.seed);
+
+    ws0.close();
+    ws1.close();
+  } finally {
+    srv.close();
+  }
+});
+
+test('Online Multiplayer v15.0: Time Chamber arena Quick Match pairs two players cleanly', async () => {
+  const srv = createMultiplayerAndPlaytestServer({ port: 0, host: '127.0.0.1', workspace: process.cwd() });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const { port } = srv.address();
+  try {
+    const ws0 = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await Promise.all([
+      new Promise((r) => ws0.addEventListener('open', r, { once: true })),
+      new Promise((r) => ws1.addEventListener('open', r, { once: true })),
+    ]);
+    const p0 = waitForMsg(ws0, (m) => m.type === 'MATCH_READY');
+    const p1 = waitForMsg(ws1, (m) => m.type === 'MATCH_READY');
+    ws0.send(JSON.stringify({ type: 'QUICK_MATCH', zoneId: 'time_chamber', fighterId: 'gohan' }));
+    ws1.send(JSON.stringify({ type: 'QUICK_MATCH', zoneId: 'time_chamber', fighterId: 'goku' }));
+    const [m0, m1] = await Promise.all([p0, p1]);
+    assert.equal(m0.zoneId, 'time_chamber');
+    assert.equal(m1.zoneId, 'time_chamber');
+    ws0.close();
+    ws1.close();
+  } finally {
+    srv.close();
+  }
+});

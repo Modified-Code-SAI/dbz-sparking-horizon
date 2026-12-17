@@ -255,6 +255,9 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
   lanceOuterGeo.rotateX(Math.PI * 0.5);
   const lanceInnerGeo = new THREE.CylinderGeometry(0.028, 0.042, 3.7, 8, 1, true);
   lanceInnerGeo.rotateX(Math.PI * 0.5);
+  const swordArcGeo = new THREE.TorusGeometry(0.95, 0.12, 8, 20, Math.PI * 1.12);
+  swordArcGeo.rotateZ(-Math.PI * 0.56);
+  swordArcGeo.scale(1.15, 0.42, 1.35);
 
   const haloGeo = new THREE.PlaneGeometry(1.85, 1.85);
 
@@ -600,7 +603,19 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
     });
     const haloMesh = new THREE.Mesh(haloGeo, haloMat);
 
-    root.add(spiritGrp, bigBangGrp, hellzoneGrp, deathGrp, lanceGrp, kiOrbMesh, haloMesh);
+    // --- F. Shining Sword Slash Crescent Wave (Future Trunks!) ---
+    const swordArcMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const swordArcMesh = new THREE.Mesh(swordArcGeo, swordArcMat);
+    swordArcMesh.visible = false;
+
+    root.add(spiritGrp, bigBangGrp, hellzoneGrp, deathGrp, lanceGrp, kiOrbMesh, swordArcMesh, haloMesh);
     tagVfxTree(root);
     root.visible = false;
     scene.add(root);
@@ -628,6 +643,8 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
       lanceOuterMat,
       kiOrbMesh,
       kiOrbMat,
+      swordArcMesh,
+      swordArcMat,
       haloMesh,
       haloMat,
       trackedId: null,
@@ -669,17 +686,19 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
         s.root.position.set(p.pos.x, p.pos.y, p.pos.z);
 
         const isSpirit = kind === 'spirit_sphere';
-        const isBigBang = kind === 'big_bang';
+        const isBigBang = kind === 'big_bang' || kind === 'dragon_strike';
         const isHellzone = kind === 'hellzone_orb';
         const isDeathBall = kind === 'death_ball';
         const isDeathBeam = kind === 'death_beam';
-        const isKiOrb = !isSpirit && !isBigBang && !isHellzone && !isDeathBall && !isDeathBeam;
+        const isSwordSlash = kind === 'sword_slash';
+        const isKiOrb = !isSpirit && !isBigBang && !isHellzone && !isDeathBall && !isDeathBeam && !isSwordSlash;
 
         s.spiritGrp.visible = isSpirit;
         s.bigBangGrp.visible = isBigBang;
         s.hellzoneGrp.visible = isHellzone;
         s.deathGrp.visible = isDeathBall;
         s.lanceGrp.visible = isDeathBeam;
+        s.swordArcMesh.visible = isSwordSlash;
         s.kiOrbMesh.visible = isKiOrb;
 
         s.haloMat.color.set(colHex);
@@ -757,6 +776,13 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
           s.lanceOuterMat.color.set(colHex);
           s.haloMesh.scale.setScalar(0.95);
           s.haloMat.opacity = 0.92;
+        } else if (isSwordSlash) {
+          s.root.scale.set(1.55 * pulse, 1.55 * pulse, 1.55 * pulse);
+          _lookVec.set(p.pos.x + (p.vel?.x || 0), p.pos.y + (p.vel?.y || 0), p.pos.z + (p.vel?.z || 1));
+          s.root.lookAt(_lookVec);
+          s.swordArcMat.color.set(colHex || '#fde047');
+          s.haloMesh.scale.setScalar(1.22);
+          s.haloMat.opacity = 0.84;
         } else {
           s.root.rotation.set(0, 0, 0);
           s.root.scale.setScalar(0.96 * pulse);
@@ -770,7 +796,7 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
       for (let i = 0; i < total && used < slotCount; i++) {
         const p = projectiles[i];
         const k = p.kind || 'ki_orb';
-        if (k === 'spirit_sphere' || k === 'big_bang' || k === 'hellzone_orb' || k === 'death_ball') {
+        if (k === 'spirit_sphere' || k === 'big_bang' || k === 'hellzone_orb' || k === 'death_ball' || k === 'sword_slash' || k === 'dragon_strike') {
           assignProjectile(p, used++);
         }
       }
@@ -778,7 +804,7 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
       for (let i = 0; i < total && used < slotCount; i++) {
         const p = projectiles[i];
         const k = p.kind || 'ki_orb';
-        if (k !== 'spirit_sphere' && k !== 'big_bang' && k !== 'hellzone_orb' && k !== 'death_ball') {
+        if (k !== 'spirit_sphere' && k !== 'big_bang' && k !== 'hellzone_orb' && k !== 'death_ball' && k !== 'sword_slash' && k !== 'dragon_strike') {
           assignProjectile(p, used++);
         }
       }

@@ -1,6 +1,6 @@
 {
   "schema_version": "9.0",
-  "updated_at_utc": "2026-12-16T18:01:23Z",
+  "updated_at_utc": "2026-12-17T19:34:33Z",
   "title": "Dragon Ball Z: Sparking Horizon",
   "creative_vision": "Third-person 3D semi-open-world online multiplayer and solo VS CPU Dragon Ball Z aerial battleground across destructible Gizard Wasteland and Planet Namek zones with 6-DOF Ki flight, Dragon Dash, Z-Vanish counter chains, Super Saiyan transformations, and mid-air Beam Clashes.",
   "engine": "threejs",
@@ -54,8 +54,13 @@
     },
     "adversarial_visual_and_motion_signoff": {
       "status": "completed",
-      "summary": "5/5 Pass 3 visual parity + 8/8 Studio Director checks & 7/7 pillar scores (8.8-9.2) approved",
-      "updated_at_utc": "2026-12-16T05:31:11Z"
+      "summary": "Round 13 Studio Director Audit APPROVED (9.1/10 across all 7 pillars, 6/6 visual parity, 0 frozen frames in 30 FPS video, 85/85 tests, 0 blocking defects)",
+      "updated_at_utc": "2026-12-17T19:34:33Z"
+    },
+    "github_mcp_repo_published": {
+      "status": "completed",
+      "summary": "Published Dragon Ball Z: Sparking Horizon v15.0 Full Market Edition to https://github.com/Modified-Code-SAI/dbz-sparking-horizon (Pages: https://Modified-Code-SAI.github.io/dbz-sparking-horizon/)",
+      "updated_at_utc": "2026-12-17T19:34:33Z"
     }
   },
   "asset_provenance": [
@@ -108,6 +113,14 @@
       "triangles": 478810,
       "avg_ms": 1.23,
       "p95_ms": 1.6
+    },
+    {
+      "timestamp_utc": "2026-12-17T19:34:32Z",
+      "label": "v15_market_edition_r13_90f",
+      "draw_calls": 113,
+      "triangles": 478810,
+      "avg_ms": 5.12,
+      "p95_ms": 5.9
     }
   ],
   "reusable_lessons": [

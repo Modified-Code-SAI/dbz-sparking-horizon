@@ -1,6 +1,6 @@
 {
   "schema_version": "7.1",
-  "approved_at_utc": "2026-12-16T04:02:46Z",
+  "approved_at_utc": "2026-12-17T18:22:09Z",
   "genre_and_subgenre": "Third-Person 3D Semi-Open-World Anime Arena Fighter (Online Multiplayer & VS CPU)",
   "benchmark_titles": [
     "Dragon Ball: Sparking! ZERO",
@@ -33,8 +33,13 @@
     "counter_vanish_window_frames": 7,
     "knockback_launch_mps": 34.0,
     "rock_shatter_threshold_mps": 22.0,
+    "melee_homing_range_m": 9.5,
+    "heavy_homing_range_m": 11.5,
+    "ground_bounce_threshold_mps": -13.5,
+    "ground_bounce_restitution": 0.44,
+    "hitstun_gravity_mps2": -11.5,
     "hitstop_ms_range": [
-      42,
+      36,
       75
     ],
     "arena_volume_meters": [
@@ -43,8 +48,113 @@
       480
     ]
   },
-  "engine_replication_strategy": "Three.js WebGL2 via aaa_render_kernel.mjs (enableSAO: false, NaNSanitizerShader, UnrealBloomPass threshold 1.15, createOpenWorldTerrain, createCurved25DVistaBackdrop, ReactiveWaterAndFieldSim) + zero-DOM deterministic src/sim/ battle/flight/clash simulation + 4 sculpted Z/X>=0.70 skeletal-rigged Draco .glb warriors (14 baked animation clips each) & destructible Wasteland/Namek .glb rock formations + Node.js HTTP/WebSocket real-time multiplayer room relay & BroadcastChannel/WebRTC fallback.",
-  "user_visual_approval_notes": "User approved all 5 concept plates and DBZ Sparking Horizon blueprint.",
+  "locked_ui_ux_research": {
+    "latest_ui_techniques": "Asymmetric live-3D character showcase menus (Dragon Ball: Sparking! ZERO, Tekken 8, Street Fighter 6) paired with hardware-accelerated CSS chamfered skew geometry, delayed yellow-amber damage trail bars, tabular-num numeric counters, and zero-clutter modal-free HUD staging.",
+    "styling_and_aesthetics": "High-contrast anime fighter visual language: deep midnight slate glass (#0d1320), molten Ki amber (#ff9e00) and electric cyan (#38bdf8) accents, bold italic Russo One display headers + crisp Chakra Petch HUD labels, and bespoke inline SVG skill badges with zero Unicode emojis.",
+    "utility_and_glanceability": "85%+ open center battle viewport with peripheral top-left/top-right fighter gauges (portrait, health + delayed damage trail, Ki gauge, 4 Skill Stock diamond pips), world-projected SVG lock-on diamond reticle on the active rival, and bottom-right 4-action skill dock.",
+    "intuitive_flow_and_onboarding": "Instant playable entry via 1-click ENTER BATTLE CTA, live 3D warrior/arena preview switching, contextual auto-fading 2-word action prompts ([R] SUPER SAIYAN / [Q] BEAM READY), and dedicated Esc Pause/Controls blade rather than persistent text walls.",
+    "ui_reference_urls": [
+      "https://www.gameuidatabase.com/gameData.php?id=1956",
+      "https://www.interfaceingame.com/games/dragon-ball-fighterz/"
+    ]
+  },
+  "locked_10_domain_traceability_matrix": {
+    "artistic_style_visuals_and_mood": {
+      "latest_methods_and_data": "Modern 2024-2026 anime 3D pipelines combine Arc System Works' custom vertex-normal manipulation and shadow-threshold color ramps (hue-shifting shadows into deep warm terracotta/purples rather than muddy black) with selective bloom for ki blasts/auras, and camera-aligned facial shadow flattening to eliminate harsh nose/jawline artifacts during rapid camera orbits.",
+      "successful_genre_examples_and_why": "Dragon Ball FighterZ achieves frame-accurate 2D cel illusion via edited vertex normals and crisp inner-line UVs; Dragon Ball Z: Kakarot pairs cel-shaded characters with rich semi-realistic environmental terrain; Dragon Ball: Sparking! ZERO pushes sharp threshold cel-shading, dynamic aura light bounce, and dramatic stage color scripts (apocalyptic volcanic orange/purple skies on Crumbling Namek, crisp daylight contrast at World Tournament, and minimalist white bounce in the Hyperbolic Time Chamber).",
+      "concrete_implementation_plan": "Author arena-specific color scripts across all 4 arenas (Gizard Wasteland canyon sunlight, Planet Namek + Crumbling Volcanic Namek storm shift, World Martial Arts Tournament high-noon coastal stone, Hyperbolic Time Chamber luminous alabaster bounce) and replace noisy fwidth(Nv) creases on fighters with offline Blender COLOR_0 raytraced crevice AO, 3-band hue-shifted cel ramps, and clean inverted-hull ink outlines.",
+      "verified_source_urls": [
+        "https://gdcvault.com/play/1022031/GuiltyGearXrd-s-Art-Style-The",
+        "https://www.unrealengine.com/en-US/blog/cyberconnect2-shares-how-its-artists-faithfully-recreated-the-dragon-ball-z-universe-in-3d",
+        "https://www.ign.com/articles/dragon-ball-sparking-zero-review"
+      ]
+    },
+    "graphics_and_rendering_engineering": {
+      "latest_methods_and_data": "In Three.js WebGL2 (GLSL3), production NPR pipelines extend MeshStandardMaterial/MeshToonMaterial via onBeforeCompile to inject Kajiya-Kay anisotropic hair highlights, texel-snapped stabilized sun shadows, bilinear depth-aware shoreline water foam and Beer-Lambert absorption, terrain-to-prop height skirt blending, 4x4 Bayer screen-space dither discard for camera-obstructing pillars, and world-Y exponential height fog with drifting cloud shadows.",
+      "successful_genre_examples_and_why": "Arc System Works and Bandai Namco arena fighters maintain locked 60+ FPS by decoupling character cel lighting from noisy screen-space AO while using offline baked vertex AO, stabilized shadow cascades near fighters, and Bayer dithering on obstructing geometry so camera sightlines never break.",
+      "concrete_implementation_plan": "Upgrade src/rendering/aaa_render_kernel.mjs to v15.0 Gold Studio Master with updateStabilizedSunShadow(), applyTerrainSkirtBlend(), enableAtmosphericHeightFogAndClouds(), scatterBiomeSpriteFoliage(), applyBacklitSubsurfaceScattering(), createAtmosphericMoteField(), enableCameraObstructionDither(), and deterministic window.inspectGame()/stepGame() hooks.",
+      "verified_source_urls": [
+        "https://threejs.org/docs/#examples/en/csm/CSM",
+        "https://threejs.org/docs/#api/en/materials/Material.onBeforeCompile",
+        "https://github.com/mrdoob/three.js/blob/master/examples/jsm/csm/CSM.js"
+      ]
+    },
+    "modeling_3d_topology_and_asset_craft": {
+      "latest_methods_and_data": "2025-2026 web 3D character pipelines pair Tencent Hunyuan3D-2 (arXiv:2501.12202) with Blender 5.2 retopology, offline vertex AO baking, 512x512 planar anime face UV baking into watertight atlases, 25-bone Geodesic-Dijkstra Dual-Quaternion rigging, named weapon grip sockets, and Draco glTF 2.0 compression keeping total multi-character + prop budgets strictly under 10 MB.",
+      "successful_genre_examples_and_why": "Hunyuan3D-2 produces true 360-degree volumetric musculature and hair silhouettes while clean quad retopology, rigid skull/chin Head weighting, and crisp face UV baking ensure expressions, skeletal combat clips, and Trunks' 3D Brave Sword survive Draco compression with zero mannequin artifacts.",
+      "concrete_implementation_plan": "Run the C:\\GameDev RTX 4090 Hunyuan3D-2 + Blender 5.2 pipeline to forge Future Trunks (with sculpted 3D Brave Sword & grip socket) and Teen Gohan (SSJ2 spiky silhouette), bake COLOR_0 crevice AO onto all 6 warriors + fix Idle fist clenching, forge World Tournament Dragon Arch & Time Chamber Sanctuary props, render gray-clay turntables, and validate <= 10.0 MB via validate_blender_manifest.py.",
+      "verified_source_urls": [
+        "https://github.com/Tencent-Hunyuan/Hunyuan3D-2",
+        "https://arxiv.org/abs/2501.12202",
+        "https://gltf-transform.dev/modules/functions/functions/draco"
+      ]
+    },
+    "motions_animations_and_combat_feel": {
+      "latest_methods_and_data": "Sparking! ZERO and Budokai Tenkaichi 3 rely on weighted hitstop freeze-frames (2-12 ticks at 60 Hz), progressive combo hitstun scaling with launch chain caps, distinct disjointed sword-reach hitboxes for Future Trunks, high-speed SSJ2 burst pressure for Teen Gohan, Tag-Switch dash-in entrances with bench recovery, and dramatic pre-match intro / victory pose camera choreography.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO and Budokai Tenkaichi 3 feel iconic because asymmetric fighter reach/speed profiles, responsive vanish/sway counter windows, and weighted hitstop let every melee flurry, sword slash, and beam clash carry unmistakable anime impact.",
+      "concrete_implementation_plan": "Extend battleSim.mjs and FighterView with 6-warrior asymmetric combat kits (Trunks disjointed Shining Sword Slash & Burning Attack/Heat Dome; Gohan SSJ2 Masenko/Father-Son Kamehameha & Soaring Dragon Strike), 2v2/3v3 Tag-Switch dash-in state transitions with bench blue-bar healing, pre-match intro choreography, and dynamic victory pose camera framing.",
+      "verified_source_urls": [
+        "https://en.bandainamcoent.eu/dragon-ball/dragon-ball-sparking-zero",
+        "https://store.steampowered.com/app/1790600/DRAGON_BALL_Sparking_ZERO/"
+      ]
+    },
+    "ingame_physics_and_movement_dynamics": {
+      "latest_methods_and_data": "World Tournament Ring-Out rules trigger strictly upon grounded floor contact outside the raised tiled ring perimeter while allowing full 6-DOF aerial combat above out-of-bounds space; Hyperbolic Time Chamber applies canonical 10x gravity training modifiers compensated by Ki flight thrust, paired with Dragon Pursuit curves, Ground-Bounce crater rebound, and Wall-Slam physics.",
+      "successful_genre_examples_and_why": "Sparking! ZERO and Budokai Tenkaichi 3 turn each iconic arena into a distinct tactical ruleset\u2014elevating World Tournament positioning around Ring-Out ledges and giving the Hyperbolic Time Chamber clean high-gravity training ergonomics.",
+      "concrete_implementation_plan": "Add deterministic analytical heightfields and arena physics rules in src/sim/math3d.mjs, src/sim/destruction.mjs, and src/sim/matchRules.mjs supporting World Tournament 32m x 32m raised ring Ring-Out detection (ground contact outside bounds only), Hyperbolic Time Chamber optional 10x gravity modifier, Crumbling Namek volcanic threshold trigger, and Ring-Out-aware CPU flight AI.",
+      "verified_source_urls": [
+        "https://www.bandainamcoent.com/games/dragon-ball-sparking-zero",
+        "https://store.steampowered.com/app/851850/DRAGON_BALL_Z_KAKAROT/"
+      ]
+    },
+    "systems_and_software_engineering": {
+      "latest_methods_and_data": "Production browser multiplayer games isolate deterministic 60 Hz fixed-timestep simulation (zero DOM / zero Three.js) into modular <=350-line ES modules, synchronize rooms via WebSocket authoritative snapshots + in-band rematch handshakes + BroadcastChannel P2P fallback, and guarantee leak-free state/GPU resets across 100 consecutive restarts.",
+      "successful_genre_examples_and_why": "Decoupled simulation architectures eliminate 30/60/120 Hz physics drift, enable fast headless Node unit tests and 100-episode balance sims, and keep VRAM/draw-call budgets flat across long tournament and online rematch sessions.",
+      "concrete_implementation_plan": "Extract clean <=350-line modules (src/sim/matchRules.mjs, src/sim/teamBattle.mjs, src/modes/*, src/input/inputManager.mjs, src/ui/menuBlade.mjs, src/ui/settingsBlade.mjs, src/ui/mobileControls.mjs, src/rendering/arenaExtras.mjs), upgrade server/multiplayer_server.mjs + NetClient.mjs for all 4 arenas + live /api/rooms + REMATCH handshake, and verify 80+ unit tests + 100 consecutive restart resets.",
+      "verified_source_urls": [
+        "https://developer.mozilla.org/en-US/docs/Games/Anatomy",
+        "https://nodejs.org/api/test.html"
+      ]
+    },
+    "sound_effects_music_impact_and_mood": {
+      "latest_methods_and_data": "Modern WebAudio game audio pairs a 4/5-bus mixing graph (Master, Music, SFX, Voice, UI) with DynamicsCompressorNode brickwall limiting, pooled HRTF PannerNodes with frame-delta Doppler projectile whizbys, 50ms anime negative-space ducking before ultimates, and phase-locked multi-stem adaptive symphonic rock soundtracks.",
+      "successful_genre_examples_and_why": "Hidenori Arai's DBZ sound design and Budokai Tenkaichi 3 / Sparking! ZERO achieve iconic shonen punch through fetal-heartbeat Ki auras, resonant bandpass beams, negative-space pre-explosion ducking, and distinct character voice/beam signatures.",
+      "concrete_implementation_plan": "Expand DBZAudioDirector and scripts/audio/ with independent Master/Music/SFX/Voice sliders, World Tournament brass-rock & Hyperbolic Time Chamber synth-guitar adaptive music stems, Future Trunks & Teen Gohan VoxCPM2 neural voice banks + sword slash/Masenko/Heat Dome/Ring-Out/Tag-Switch/Countdown SFX, verified via scripts/audio/verify_audio_assets.py.",
+      "verified_source_urls": [
+        "https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API",
+        "https://developer.mozilla.org/en-US/docs/Web/API/PannerNode"
+      ]
+    },
+    "ui_ux_styling_utility_and_intuitive_flow": {
+      "latest_methods_and_data": "2024-2026 fighting game UX standards (Game UI Database, Interface In Game, GDC) anchor peripheral gauges to outer corners (<=18% HUD coverage, <=28 live HUD words, >=85% unobstructed action viewport), stage live 3D fighters behind slanted left-blade menus with custom non-native selectors, include top-center match timers, compact team bench portraits, and kinetic gutter combo counters.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO, Dragon Ball FighterZ, and Street Fighter 6 excel by keeping the center battle viewport unobstructed while providing instant <150ms glanceability on HP damage trails, Ki charge flares, bench reserves, and hit-scaled combo counters.",
+      "concrete_implementation_plan": "Overhaul the Lobby Left-Blade and Gameplay HUD to match assets/references/06_ui_hud_and_menu_design.png: slanted dark-obsidian glass blade with gold chamfered trim, zero native <select> dropdowns, top-center 180s match timer, 2v2/3v3 bench portrait mini-bars, kinetic combo counter, 6-warrior roster grid with alt-costume toggles, and full mode hub (Episode, Tournament, VS, Training, Survival, Online, Z-Souls & Profile).",
+      "verified_source_urls": [
+        "https://www.gameuidatabase.com/gameData.php?id=1956",
+        "https://www.interfaceingame.com/games/dragon-ball-fighterz/"
+      ]
+    },
+    "playability_accessibility_and_usability": {
+      "latest_methods_and_data": "Market-ready browser accessibility combines requestAnimationFrame Web Gamepad API polling with dual-rumble vibration haptics, persistent custom keyboard remapping in localStorage, colorblind-safe HUD gauge palettes (Deuteranopia/Tritanopia) without harsh screen filters, toggleable voice captions/subtitles, floating mobile virtual thumbsticks with 12% deadzones, and interactive Training Dojo frame/input-history overlays.",
+      "successful_genre_examples_and_why": "Street Fighter 6 and Tekken 8 set modern accessibility benchmarks via clear Training Mode input history + configurable dummies, color-vision HUD presets, and responsive multi-input ergonomics across keyboard, gamepad, and touch.",
+      "concrete_implementation_plan": "Build src/input/inputManager.mjs (Web Gamepad API + haptic rumble + persistent keybind remapping + auto-switching glyphs), add Camera Sensitivity / Invert Y / Screen Shake / Voice Captions / Colorblind Gauge presets in settingsBlade.mjs, upgrade mobileControls.mjs to a smooth floating virtual thumbstick + Guard/Vanish/Dash cluster, and ship an interactive Training Dojo with input history and 8 guided Mastery Trials.",
+      "verified_source_urls": [
+        "https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API",
+        "https://developer.mozilla.org/en-US/docs/Web/API/GamepadHapticActuator"
+      ]
+    },
+    "fun_engagement_loops_and_retention_tactics": {
+      "latest_methods_and_data": "Top arena fighters pair instant 3-second kinetic toys (flight/dash/vanish) and 30-second combat risk/reward loops (Ki/Sparking/Clashes) with multi-session progression hooks: Episode Battle 'What-If' timeline forks, seeded Tenkaichi Budokai knockout tournaments, endless Survival gauntlets, slot-capped Z-Soul buildcraft loadouts, S/A/B/C match grading, and achievement/title milestones.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO sustains hundreds of hours of play by rewarding mastery across Episode Battle What-If objectives, customizable World Tournament brackets, Ability Item capsule synergies, and Character Proficiency orders.",
+      "concrete_implementation_plan": "Implement 8-Chapter Episode Battle Saga Campaign with secret 'What-If' Sparking objectives, 8-seed World Martial Arts Tournament bracket with Ring-Out rules, Zenkai Survival endless gauntlet, 12 equippable Z-Soul Capsules across 3 loadout slots, S/A/B/C battle rank grading, and 16 unlockable Achievements & Warrior Titles persisted in localStorage.",
+      "verified_source_urls": [
+        "https://store.steampowered.com/app/1790600/DRAGON_BALL_Sparking_ZERO/",
+        "https://en.bandainamcoent.eu/dragon-ball/dragon-ball-sparking-zero"
+      ]
+    }
+  },
+  "engine_replication_strategy": "Three.js WebGL2 via aaa_render_kernel.mjs (enableSAO: false, NaNSanitizerShader, UnrealBloomPass threshold 1.15, createOpenWorldTerrain, createCurved25DVistaBackdrop, ReactiveWaterAndFieldSim) + zero-DOM deterministic src/sim/ battle/flight/clash simulation + 4 sculpted Z/X>=0.68 skeletal-rigged Draco .glb warriors (14 baked animation clips each) & destructible Wasteland/Namek .glb rock formations + Node.js HTTP/WebSocket real-time multiplayer room relay & BroadcastChannel/WebRTC fallback.",
+  "user_visual_approval_notes": "User approved full AAA market-ready completion plan: 6 neural warriors (Trunks + Gohan SSJ2), 4 arenas (Wasteland, Namek + Crumbling Namek, World Tournament w/ Ring-Out, Hyperbolic Time Chamber), full Episode/Tournament/Team/Training/Survival/Online modes, Plate-06 UI/UX, Gamepad/Keybinds, and Stage 6 GitHub Pages publish.",
   "approved_reference_plates": [
     {
       "id": "overall_gameplay",
@@ -85,12 +195,20 @@
       "source": "nano_banana_3",
       "reference_path": "assets/references/05_character_roster_or_action.png",
       "chrome_capture_path": ".agents/qa_captures/chrome_mid_combat_bright.png"
+    },
+    {
+      "id": "ui_hud_and_menu",
+      "category": "ui",
+      "lookdev_camera_preset": "ui_hud_and_menu",
+      "source": "nano_banana_3",
+      "reference_path": "assets/references/06_ui_hud_and_menu_design.png",
+      "chrome_capture_path": ".agents/qa_captures/chrome_ui_hud_menu.png"
     }
   ],
   "department_checkpoints": {
     "preproduction_greenlight": {
       "status": "completed",
-      "summary": "Genre/physics dossier + 5-plate visual targets approved by user."
+      "summary": "Genre/physics dossier + 10-discipline research + 6-plate visual & UI/UX targets approved by user."
     },
     "assets_blender_forge": {
       "status": "completed",

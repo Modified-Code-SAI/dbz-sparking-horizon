@@ -1,0 +1,14 @@
+{
+  "name": "dbz-sparking-horizon",
+  "version": "1.0.0",
+  "description": "Dragon Ball Z: Sparking Horizon — AAA 3D WebGL2 Anime Arena Fighter (6 Neural-Sculpted Rigged Warriors, 4 Living Arenas, 8-Chapter Episode Battle, World Tournament, 3v3 Team Battle, Training Dojo, Zenkai Survival, Online VS).",
+  "type": "module",
+  "scripts": {
+    "start": "node server/multiplayer_server.mjs --port 4173",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "private": true
+}

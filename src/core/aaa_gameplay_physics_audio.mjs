@@ -521,6 +521,10 @@ export class AAAProceduralAudioStudio {
     this.director.setVolumes(vols);
   }
 
+  setVoiceCaptionHandler(fn) {
+    this.director.onVoiceCaption = typeof fn === 'function' ? fn : null;
+  }
+
   setMusicState(mode, opts = {}) {
     this._pendingMusic = { mode, opts };
     if (this.unlocked) {

@@ -20,8 +20,93 @@ export class DestructibleFormationSystem {
   reset(zoneId = this.zoneId, seed = this.seed) {
     this.zoneId = zoneId;
     this.seed = seed;
-    const rng = createSeededRng(seed + (zoneId === 'namek' ? 997 : 101));
+    this.shatteredCount = 0;
+    const rng = createSeededRng(seed + (zoneId === 'namek' ? 997 : zoneId === 'tournament' ? 541 : zoneId === 'time_chamber' ? 773 : 101));
     this.formations = [];
+
+    if (zoneId === 'tournament') {
+      // Hero Tenkaichi Budokai Dragon Gate Pavilion standing cleanly north of the 33m x 33m ring!
+      const archY = sampleTerrainHeight(zoneId, 0, -28);
+      this.formations.push({
+        id: 'tournament_hero_landmark',
+        kind: 'tournament_arch',
+        pos: v3(0, +archY.toFixed(2), -28),
+        yaw: 0.0,
+        scale: 1.25,
+        radius: 6.8,
+        height: 14.0,
+        hp: 260,
+        maxHp: 260,
+        intact: true,
+        shatteredAtTick: -1,
+        debrisImpulses: [],
+      });
+      // Perimeter destructible tournament marble pillars outside the ring slab (single grand north entrance arch only — zero duplicate arches!)
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + 0.26;
+        const dist = i % 2 === 0 ? 31.0 : 44.0;
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        if (Math.hypot(x, z + 28) < 12.0) continue;
+        const y = sampleTerrainHeight(zoneId, x, z);
+        this.formations.push({
+          id: `tournament_col_${i}`,
+          kind: 'sandstone_outcrop',
+          pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+          yaw: +(ang + Math.PI * 0.5).toFixed(3),
+          scale: 0.42,
+          radius: 2.2,
+          height: 5.2,
+          hp: 90,
+          maxHp: 90,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      }
+      return;
+    }
+
+    if (zoneId === 'time_chamber') {
+      // Iconic Hyperbolic Time Chamber Domed Sanctuary & Hourglass Pavilion looming heroically at z=-24!
+      const domeY = sampleTerrainHeight(zoneId, 0, -24);
+      this.formations.push({
+        id: 'time_chamber_hero_landmark',
+        kind: 'time_chamber_dome',
+        pos: v3(0, +domeY.toFixed(2), -24),
+        yaw: 0.0,
+        scale: 1.48,
+        radius: 9.2,
+        height: 16.5,
+        hp: 340,
+        maxHp: 340,
+        intact: true,
+        shatteredAtTick: -1,
+        debrisImpulses: [],
+      });
+      // Outer symmetrical sanctuary hourglass pillars flanking the training expanse
+      const coords = [
+        [-28, -36], [28, -36], [-44, -10], [44, -10], [-42, 26], [42, 26], [-22, 48], [22, 48],
+      ];
+      coords.forEach(([x, z], idx) => {
+        const y = sampleTerrainHeight(zoneId, x, z);
+        this.formations.push({
+          id: `time_chamber_pillar_${idx}`,
+          kind: 'sandstone_outcrop',
+          pos: v3(x, +y.toFixed(2), z),
+          yaw: +(idx * 0.78).toFixed(3),
+          scale: 0.48,
+          radius: 2.6,
+          height: 7.4,
+          hp: 110,
+          maxHp: 110,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      });
+      return;
+    }
 
     // 1. Hero Landmark right behind central arena (100% shootable & shatterable!)
     const heroY = sampleTerrainHeight(zoneId, 0, -24);
@@ -289,6 +374,7 @@ export class DestructibleFormationSystem {
     form.intact = false;
     form.hp = 0;
     form.shatteredAtTick = tick;
+    this.shatteredCount = (this.shatteredCount || 0) + 1;
 
     const rng = createSeededRng(this.seed + tick * 31 + form.id.length * 17);
     const debris = [];

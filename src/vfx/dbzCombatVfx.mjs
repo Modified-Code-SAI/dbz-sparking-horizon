@@ -1313,6 +1313,36 @@ export class DBZCombatVFX {
           audio.playDBZEvent('ukemi_snap', ev.pos, { intensity: 0.92 });
           audio.playVoice?.(slotCh(ev.slot), fid, 'ukemi');
         }
+      } else if (ev.type === 'tag_switch') {
+        const p = ev.pos || fighterAt(ev.slot)?.pos;
+        if (p) {
+          this.shunkanPool.spawn(p, camera);
+          this.refractionPool.spawn(p, { hex: '#38bdf8', maxRadius: 7.2, durationSec: 0.32 });
+          this.pool.spawnShockwaveRing(p, { hex: '#fde047', maxRadius: 8.0, durationSec: 0.34 });
+          this.pool.spawnImpactFlare(p, camera, { hex: '#ffffff', scale: 5.2, durationSec: 0.22 });
+          this.velocitySparks.spawn(p, { hex: '#38bdf8', count: 28, speed: 22, lifeSec: 0.30 });
+        }
+        if (cameraRig) cameraRig.addTrauma(0.32);
+        if (audio) {
+          audio.playDBZEvent('tag_switch_burst', p, { intensity: 1.0 });
+          if (ev.toFighterId) audio.playVoice?.(slotCh(ev.slot), ev.toFighterId, 'select');
+        }
+      } else if (ev.type === 'ring_out') {
+        const p = ev.pos || fighterAt(ev.loserSlot)?.pos;
+        if (p) {
+          this.pool.spawnShockwaveRing(p, { hex: '#f59e0b', maxRadius: 12.0, durationSec: 0.45 });
+          this.dustPool.spawn(p, { count: 14, scale: 3.6, speed: 8.0, life: 0.95 });
+        }
+        if (cameraRig) cameraRig.addTrauma(0.75);
+        if (audio) audio.playDBZEvent('ring_out_gong', p, { intensity: 1.10 });
+      } else if (ev.type === 'timer_countdown_tick') {
+        if (audio) audio.playDBZEvent('timer_tick', null, { intensity: 0.72 });
+      } else if (ev.type === 'volcanic_namek_triggered') {
+        const mid = { x: 0, y: 12, z: 0 };
+        this.explosionDomes.spawn(mid, { hex: '#ea580c', radius: 18.0, durationSec: 0.75 });
+        this.pool.spawnShockwaveRing(mid, { hex: '#f97316', maxRadius: 34.0, durationSec: 0.65 });
+        if (cameraRig) cameraRig.addTrauma(0.95);
+        if (audio) audio.playDBZEvent('explosion_large', mid, { intensity: 1.18 });
       }
     }
   }
@@ -1389,9 +1419,21 @@ export class DBZCombatVFX {
         fx.auraLight.intensity = 0;
       }
 
-      // Thick Volumetric Jagged Anime Lightning Ribbons
+      // Thick Volumetric Jagged Anime Lightning Ribbons (extra electric cyan-gold bio-sparks for SSJ2 Teen Gohan!)
       const lightningOn = !isKo && (f.isAwakened || f.state === 'ki_charge' || f.state === 'transform' || f.state === 'melee_clash' || f.sparkingMode);
-      fx.lightning.update(dt, f.pos, f.isAwakened ? '#fef08a' : (f.fighterId === 'vegeta' ? '#38bdf8' : '#7dd3fc'), lightningOn, camera);
+      const lightningHex =
+        f.fighterId === 'gohan' && f.isAwakened
+          ? '#38bdf8'
+          : f.isAwakened
+            ? '#fef08a'
+            : (f.fighterId === 'vegeta' ? '#38bdf8' : '#7dd3fc');
+      fx.lightning.update(dt, f.pos, lightningHex, lightningOn, camera);
+      if (!isKo && f.fighterId === 'gohan' && f.isAwakened && Math.random() < 0.24) {
+        this.velocitySparks.spawn(
+          { x: f.pos.x + (Math.random() - 0.5) * 1.1, y: f.pos.y + 0.5 + Math.random() * 1.2, z: f.pos.z + (Math.random() - 0.5) * 1.1 },
+          { hex: '#7dd3fc', count: 3, speed: 12.0, lifeSec: 0.20, gravity: 2.0 }
+        );
+      }
 
       // Canonical Fighter-Specific Bone-Anchored Ki Charge Sphere during beam_charge / special_cast!
       const showChargeOrb = !isKo && !this.rosterFxGroup.visible && (f.state === 'beam_charge' || f.state === 'special_cast');
@@ -1550,10 +1592,19 @@ export class DBZCombatVFX {
         }
 
         const bonePos = fv?.getBoneWorldPos(boneName, this._tmpBoneA) || fv?.getBoneWorldPos(fallbackBone, this._tmpBoneA);
+        const swordTip = f.fighterId === 'trunks' && boneName === 'Hand.R' ? fv?.getSwordTipWorldPos(this._tmpBoneC) : null;
         const anchorX = f.pos.x;
         const anchorY = f.pos.y + 1.08;
         const anchorZ = f.pos.z;
-        if (bonePos) {
+        if (swordTip && bonePos) {
+          // True 3D Brave Sword blade edge ribbon from hilt (Hand.R) to Sword_Tip!
+          this._limbBase.x = bonePos.x;
+          this._limbBase.y = bonePos.y;
+          this._limbBase.z = bonePos.z;
+          this._limbTip.x = swordTip.x;
+          this._limbTip.y = swordTip.y;
+          this._limbTip.z = swordTip.z;
+        } else if (bonePos) {
           let dx = bonePos.x - anchorX;
           let dy = bonePos.y - anchorY;
           let dz = bonePos.z - anchorZ;
