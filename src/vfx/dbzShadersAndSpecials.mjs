@@ -1265,12 +1265,19 @@ export function createScorchedTrenchPool(scene, softTex, count = 24) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. Peripheral Radial Manga Impact Speed-Line DOM/SVG Overlay
-//    (Center 70% 100% clear, <= 42ms fade, zero full-screen flashing!)
+// 6. Peripheral Radial Manga Impact Speed-Line + 1-2 Frame Anime Impact Flash
+//    (Center 70% 100% clear, <= 3 Hz strict photosensitivity safety cap,
+//    plus `setFlashReduction(enabled)` comfort mode!)
 // ---------------------------------------------------------------------------
 export function createAnimeImpactSpeedLineOverlay() {
   if (typeof document === 'undefined') {
-    return { trigger() {}, clear() {}, dispose() {} };
+    return {
+      trigger() {},
+      triggerImpactFlash() {},
+      setFlashReduction() {},
+      clear() {},
+      dispose() {},
+    };
   }
 
   let el = document.getElementById('dbz-impact-speedlines');
@@ -1288,8 +1295,6 @@ export function createAnimeImpactSpeedLineOverlay() {
     'overflow:hidden',
   ].join(';');
 
-  // Build 34 crisp tapered radial manga speed-lines strictly outside center 70% clear zone
-  // (in 1000x1000 viewBox, radius >= 380 guarantees center >70% diameter stays completely clear!)
   const rayCount = 34;
   const polys = [];
   for (let i = 0; i < rayCount; i++) {
@@ -1309,18 +1314,48 @@ export function createAnimeImpactSpeedLineOverlay() {
   el.innerHTML = `<svg viewBox="0 0 1000 1000" preserveAspectRatio="none" style="width:100%;height:100%;display:block;"><g id="dbz-speedline-group" fill="#fde047" fill-opacity="0.72">${polys.join('')}</g></svg>`;
   document.body.appendChild(el);
 
+  // Subtle 1-2 frame anime impact edge-flash overlay (NEVER full-screen strobe; strictly <= 3 Hz cap!)
+  let flashEl = document.getElementById('dbz-impact-flash');
+  if (flashEl) flashEl.remove();
+  flashEl = document.createElement('div');
+  flashEl.id = 'dbz-impact-flash';
+  flashEl.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'pointer-events:none',
+    'z-index:19',
+    'opacity:0',
+    'transition:opacity 28ms ease-out',
+    'background:radial-gradient(circle at center, rgba(255,255,255,0) 42%, rgba(254,240,138,0.45) 100%)',
+  ].join(';');
+  document.body.appendChild(flashEl);
+
   const grpEl = el.querySelector('#dbz-speedline-group');
   let hideTimer = null;
+  let flashTimer = null;
   let lastTriggerMs = 0;
+  let lastFlashMs = 0;
+  let flashReduction = false;
 
   return {
+    setFlashReduction(enabled) {
+      flashReduction = Boolean(enabled);
+      if (flashReduction) {
+        if (flashTimer) {
+          clearTimeout(flashTimer);
+          flashTimer = null;
+        }
+        flashEl.style.opacity = '0';
+      }
+    },
     trigger({ hex = '#fde047', durationMs = 135 } = {}) {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      // Photosensitivity safety cooldown: never strobe faster than ~125ms
-      if (now - lastTriggerMs < 125) return;
+      // Strict <= 3 Hz photosensitivity safety cap (340ms default, 550ms when flashReduction enabled!)
+      const minGap = flashReduction ? 550 : 340;
+      if (now - lastTriggerMs < minGap) return;
       lastTriggerMs = now;
       if (grpEl) grpEl.setAttribute('fill', hex);
-      el.style.opacity = '0.52';
+      el.style.opacity = flashReduction ? '0.24' : '0.52';
       if (hideTimer) clearTimeout(hideTimer);
       const safeDur = Math.max(55, Math.min(200, durationMs));
       hideTimer = setTimeout(() => {
@@ -1328,10 +1363,105 @@ export function createAnimeImpactSpeedLineOverlay() {
         hideTimer = null;
       }, safeDur);
     },
+    triggerImpactFlash({ hex = '#fef08a', frames = 2 } = {}) {
+      if (flashReduction) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      // Strict <= 3 Hz safety cap (>= 360ms minimum interval between impact flashes)
+      if (now - lastFlashMs < 360) return;
+      lastFlashMs = now;
+      flashEl.style.background = `radial-gradient(circle at center, rgba(255,255,255,0.08) 38%, ${hex}77 100%)`;
+      flashEl.style.opacity = '0.72';
+      if (flashTimer) clearTimeout(flashTimer);
+      const durMs = Math.max(16, Math.min(36, Math.round(frames * 16.6)));
+      flashTimer = setTimeout(() => {
+        flashEl.style.opacity = '0';
+        flashTimer = null;
+      }, durMs);
+    },
     clear() {
       if (hideTimer) {
         clearTimeout(hideTimer);
         hideTimer = null;
+      }
+      if (flashTimer) {
+        clearTimeout(flashTimer);
+        flashTimer = null;
+      }
+      el.style.opacity = '0';
+      flashEl.style.opacity = '0';
+    },
+    dispose() {
+      this.clear();
+      if (el.parentNode) el.parentNode.removeChild(el);
+      if (flashEl.parentNode) flashEl.parentNode.removeChild(flashEl);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. Super Perception Screen-Space Sonic Air-Warp Refraction Ring Overlay
+// ---------------------------------------------------------------------------
+export function createSuperPerceptionAirWarpOverlay() {
+  if (typeof document === 'undefined') {
+    return { trigger() {}, setFlashReduction() {}, clear() {}, dispose() {} };
+  }
+
+  let el = document.getElementById('dbz-super-perception-warp');
+  if (el) el.remove();
+  el = document.createElement('div');
+  el.id = 'dbz-super-perception-warp';
+  el.style.cssText = [
+    'position:fixed',
+    'inset:0',
+    'pointer-events:none',
+    'z-index:20',
+    'display:flex',
+    'align-items:center',
+    'justify-content:center',
+    'opacity:0',
+    'overflow:hidden',
+  ].join(';');
+  el.innerHTML = `<svg id="dbz-perception-svg" viewBox="0 0 600 600" style="width:68vmin;height:68vmin;transform:scale(0.35);transition:transform 260ms cubic-bezier(0.16,1,0.3,1), opacity 260ms ease-out;">
+    <circle cx="300" cy="300" r="248" fill="none" stroke="#38bdf8" stroke-width="14" stroke-opacity="0.88" stroke-dasharray="48 16 14 14" />
+    <circle cx="300" cy="300" r="214" fill="none" stroke="#fef08a" stroke-width="6" stroke-opacity="0.92" />
+    <circle cx="300" cy="300" r="176" fill="none" stroke="#e0f2fe" stroke-width="3" stroke-opacity="0.65" stroke-dasharray="22 18" />
+  </svg>`;
+  document.body.appendChild(el);
+
+  const svg = el.querySelector('#dbz-perception-svg');
+  let timer = null;
+  let lastMs = 0;
+  let flashReduction = false;
+
+  return {
+    setFlashReduction(enabled) {
+      flashReduction = Boolean(enabled);
+    },
+    trigger({ hex = '#38bdf8' } = {}) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - lastMs < (flashReduction ? 500 : 340)) return;
+      lastMs = now;
+      if (svg) {
+        const c0 = svg.querySelector('circle');
+        if (c0) c0.setAttribute('stroke', hex);
+        svg.style.transition = 'none';
+        svg.style.transform = 'scale(0.30)';
+        // Force reflow for crisp CSS expansion
+        void svg.offsetWidth;
+        svg.style.transition = 'transform 260ms cubic-bezier(0.16,1,0.3,1), opacity 260ms ease-out';
+        el.style.opacity = flashReduction ? '0.45' : '0.88';
+        svg.style.transform = 'scale(1.42)';
+      }
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        el.style.opacity = '0';
+        timer = null;
+      }, 260);
+    },
+    clear() {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
       }
       el.style.opacity = '0';
     },
@@ -1341,3 +1471,662 @@ export function createAnimeImpactSpeedLineOverlay() {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// 8. Shape+Pattern-Coded Colorblind-Safe Unblockable / Hazard / Ring-Out Decals
+//    (Octagon + stripes for unblockable/lava, Triangle + chevrons for lightning,
+//     dashed perimeter wall flash for World Tournament Ring-Out!)
+// ---------------------------------------------------------------------------
+export function createColorblindWarningDecalPool(scene, count = 12) {
+  const geo = new THREE.PlaneGeometry(2.0, 2.0);
+  geo.rotateX(-Math.PI * 0.5);
+  const items = [];
+
+  for (let i = 0; i < count; i++) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+      uniforms: {
+        uTime: { value: 0 },
+        uShape: { value: 0 }, // 0 = octagon unblockable, 1 = triangle hazard, 2 = diamond stock-break
+        uColorA: { value: new THREE.Color('#ef4444') },
+        uColorB: { value: new THREE.Color('#fef08a') },
+        uAlpha: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uShape;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform float uAlpha;
+        varying vec2 vUv;
+
+        float sdOct(vec2 p, float r) {
+          vec2 q = abs(p);
+          return max(max(q.x, q.y), (q.x + q.y) * 0.70710678) - r;
+        }
+        float sdTri(vec2 p, float r) {
+          const float k = 1.7320508;
+          p.x = abs(p.x) - r;
+          p.y = p.y + r / k;
+          if (p.x + k * p.y > 0.0) p = vec2(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+          p.x -= clamp(p.x, -2.0 * r, 0.0);
+          return -length(p) * sign(p.y);
+        }
+        float sdDiamond(vec2 p, float r) {
+          vec2 q = abs(p);
+          return (q.x + q.y) * 0.70710678 - r;
+        }
+
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float d = uShape < 0.5 ? sdOct(p, 0.88) : (uShape < 1.5 ? sdTri(p * 1.06, 0.80) : sdDiamond(p, 0.84));
+          if (d > 0.06) discard;
+          float border = smoothstep(0.055, 0.0, abs(d));
+          float inner = smoothstep(0.02, -0.05, d);
+          // Distinct high-contrast internal hatch/chevron patterns for colorblind clarity!
+          float pat = uShape < 0.5
+            ? smoothstep(0.35, 0.65, sin((p.x + p.y) * 22.0 - uTime * 11.0) * 0.5 + 0.5)
+            : (uShape < 1.5
+                ? smoothstep(0.38, 0.68, sin((abs(p.x) + p.y) * 20.0 - uTime * 13.0) * 0.5 + 0.5)
+                : smoothstep(0.40, 0.72, sin(length(p) * 24.0 - uTime * 14.0) * 0.5 + 0.5));
+          vec3 col = mix(uColorA, uColorB, clamp(border * 0.92 + pat * 0.35, 0.0, 1.0));
+          float a = clamp((border * 0.96 + inner * (0.16 + pat * 0.34)) * uAlpha, 0.0, 0.92);
+          if (a <= 0.01) discard;
+          gl_FragColor = vec4(col, a);
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = `DBZ_ColorblindDecal_${i}`;
+    mesh.visible = false;
+    mesh.userData.isVFX = true;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    scene.add(mesh);
+    items.push({ mesh, mat, age: 0, maxAge: 0.85, baseRadius: 3.5, active: false });
+  }
+
+  // Dedicated World Tournament Ring-Out Perimeter Boundary Flash Curtain (4 sides at |x|=18.2, |z|=18.2)
+  const boundaryGrp = new THREE.Group();
+  boundaryGrp.name = 'DBZ_RingOutBoundaryFlash';
+  const wallGeo = new THREE.PlaneGeometry(36.4, 7.5);
+  const wallMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float chev = smoothstep(0.35, 0.65, sin((vUv.x * 36.0 + abs(vUv.y - 0.5) * 6.0) * 3.14159 - uTime * 16.0) * 0.5 + 0.5);
+        float vert = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+        vec3 col = mix(vec3(0.96, 0.22, 0.18), vec3(1.0, 0.90, 0.32), chev);
+        float a = vert * (0.28 + chev * 0.58) * uOpacity;
+        if (a <= 0.01) discard;
+        gl_FragColor = vec4(col, clamp(a, 0.0, 0.85));
+      }
+    `,
+  });
+  const wallConfigs = [
+    { x: 0, z: 18.2, ry: 0 },
+    { x: 0, z: -18.2, ry: Math.PI },
+    { x: 18.2, z: 0, ry: -Math.PI * 0.5 },
+    { x: -18.2, z: 0, ry: Math.PI * 0.5 },
+  ];
+  for (const wc of wallConfigs) {
+    const wm = new THREE.Mesh(wallGeo, wallMat);
+    wm.position.set(wc.x, 5.2, wc.z);
+    wm.rotation.y = wc.ry;
+    boundaryGrp.add(wm);
+  }
+  tagVfxTree(boundaryGrp);
+  boundaryGrp.visible = false;
+  scene.add(boundaryGrp);
+
+  let boundaryAge = 0;
+  let boundaryMaxAge = 0;
+  let cursor = 0;
+  let elapsed = 0;
+
+  return {
+    spawn(pos, { kind = 'unblockable', radius = 4.2, durationSec = 0.88, hexA = null, hexB = null } = {}) {
+      if (!pos) return;
+      const it = items[cursor];
+      cursor = (cursor + 1) % items.length;
+      it.active = true;
+      it.age = 0;
+      it.maxAge = Math.max(0.25, durationSec);
+      it.baseRadius = Math.max(1.8, radius);
+      const shapeIdx = kind === 'lightning' ? 1.0 : kind === 'stock_break' ? 2.0 : 0.0;
+      it.mat.uniforms.uShape.value = shapeIdx;
+      it.mat.uniforms.uColorA.value.set(hexA || (shapeIdx === 1.0 ? '#06b6d4' : shapeIdx === 2.0 ? '#f59e0b' : '#ef4444'));
+      it.mat.uniforms.uColorB.value.set(hexB || '#fef08a');
+      it.mesh.position.set(pos.x, (pos.y ?? 0) + 0.14, pos.z);
+      it.mesh.scale.set(it.baseRadius, 1.0, it.baseRadius);
+      it.mesh.visible = true;
+    },
+    triggerRingOutFlash(durationSec = 1.15) {
+      boundaryAge = 0;
+      boundaryMaxAge = Math.max(0.4, durationSec);
+      boundaryGrp.visible = true;
+    },
+    clear() {
+      for (const it of items) {
+        it.active = false;
+        it.mesh.visible = false;
+      }
+      boundaryGrp.visible = false;
+      boundaryMaxAge = 0;
+    },
+    update(dt) {
+      elapsed += dt;
+      for (const it of items) {
+        if (!it.active) continue;
+        it.age += dt;
+        if (it.age >= it.maxAge) {
+          it.active = false;
+          it.mesh.visible = false;
+          continue;
+        }
+        const t = it.age / it.maxAge;
+        const pulse = 0.94 + Math.sin(elapsed * 22.0) * 0.08;
+        const fade = t < 0.12 ? t / 0.12 : (t > 0.78 ? (1.0 - t) / 0.22 : 1.0);
+        it.mesh.scale.set(it.baseRadius * pulse, 1.0, it.baseRadius * pulse);
+        it.mat.uniforms.uTime.value = elapsed;
+        it.mat.uniforms.uAlpha.value = Math.max(0.0, fade);
+      }
+      if (boundaryGrp.visible) {
+        boundaryAge += dt;
+        if (boundaryAge >= boundaryMaxAge) {
+          boundaryGrp.visible = false;
+        } else {
+          const t = boundaryAge / boundaryMaxAge;
+          wallMat.uniforms.uTime.value = elapsed;
+          wallMat.uniforms.uOpacity.value = Math.sin(t * Math.PI) * 0.95;
+        }
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 9. Character-Signature Meteor Ultimate 3D VFX Pool (All 6 Fighters!)
+//    - Gohan:   Father-Son Kamehameha (golden spirit surge pillar + twin-core giant beam!)
+//    - Cell:    Solar System Kamehameha (emerald-solar colossal beam + orbiting plasma arcs!)
+//    - Frieza:  Planet Breaker Supernova (colossal void-black & molten-crimson supernova sphere!)
+//    - Goku:    Warp Kamehameha (cyan-gold double-core beam + warp ring burst!)
+//    - Vegeta:  Final Atomic Flash (blinding gold-cobalt beam + triple electric torus rings!)
+//    - Piccolo: Hellzone Makankosappo (converging emerald orbs + hyper double-helix drill!)
+// ---------------------------------------------------------------------------
+export function createMeteorUltimatePool(scene, softTex, flareTex) {
+  const slots = [];
+  const beamCoreGeo = new THREE.CylinderGeometry(0.45, 0.45, 1.0, 22, 1, true);
+  beamCoreGeo.rotateX(Math.PI * 0.5);
+  beamCoreGeo.translate(0, 0, 0.5);
+
+  const beamSheathGeo = new THREE.CylinderGeometry(1.35, 1.15, 1.0, 28, 14, true);
+  beamSheathGeo.rotateX(Math.PI * 0.5);
+  beamSheathGeo.translate(0, 0, 0.5);
+
+  const spiritPillarGeo = new THREE.CylinderGeometry(0.95, 1.55, 11.5, 22, 12, true);
+  spiritPillarGeo.translate(0, 5.75, 0);
+
+  const supernovaCoreGeo = new THREE.SphereGeometry(1.65, 24, 18);
+  const supernovaShellGeo = new THREE.SphereGeometry(2.45, 28, 20);
+  const ringGeo = new THREE.TorusGeometry(2.1, 0.14, 10, 32);
+  const orbGeo = new THREE.SphereGeometry(0.42, 14, 10);
+
+  const _lookVec = new THREE.Vector3();
+
+  for (let s = 0; s < 2; s++) {
+    const root = new THREE.Group();
+    root.name = `DBZ_MeteorUltimate_${s}`;
+
+    const beamGrp = new THREE.Group();
+    const coreMatA = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const coreMatB = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const coreA = new THREE.Mesh(beamCoreGeo, coreMatA);
+    const coreB = new THREE.Mesh(beamCoreGeo, coreMatB);
+    coreB.position.set(0.32, 0.18, 0);
+
+    const sheathMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uColorA: { value: new THREE.Color('#38bdf8') },
+        uColorB: { value: new THREE.Color('#fde047') },
+        uOpacity: { value: 0.85 },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec2 vUv;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          vUv = uv;
+          vec3 p = position;
+          float w = sin(uv.y * 24.0 - uTime * 34.0 + uv.x * 12.566) * 0.16;
+          p.x += normal.x * w;
+          p.y += normal.y * w;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          float fres = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.45);
+          float helix = 0.5 + 0.5 * sin(vUv.y * 30.0 - uTime * 40.0 + vUv.x * 12.566);
+          vec3 col = mix(uColorA, uColorB, smoothstep(0.28, 0.82, helix));
+          float a = clamp((0.28 + fres * 0.52) * (0.48 + helix * 0.52) * uOpacity, 0.0, 0.78);
+          gl_FragColor = vec4(col, a);
+        }
+      `,
+    });
+    const sheath = new THREE.Mesh(beamSheathGeo, sheathMat);
+
+    const rings = [];
+    for (let r = 0; r < 3; r++) {
+      const rm = new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const rMesh = new THREE.Mesh(ringGeo, rm);
+      beamGrp.add(rMesh);
+      rings.push({ mesh: rMesh, mat: rm, phase: r / 3 });
+    }
+
+    const muzzleFlareMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      map: flareTex,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const muzzleFlare = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), muzzleFlareMat);
+    beamGrp.add(coreA, coreB, sheath, muzzleFlare);
+
+    // Gohan Father-Son Golden Spirit Pillar (visible behind Gohan on Father-Son Kamehameha!)
+    const spiritMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.0 } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float streak = 0.5 + 0.5 * sin(vUv.x * 25.13 + vUv.y * 16.0 - uTime * 18.0);
+          float fade = smoothstep(0.0, 0.14, vUv.y) * smoothstep(1.0, 0.28, vUv.y);
+          vec3 col = mix(vec3(0.98, 0.72, 0.10), vec3(1.0, 0.97, 0.62), streak);
+          gl_FragColor = vec4(col, fade * (0.28 + streak * 0.42) * uOpacity);
+        }
+      `,
+    });
+    const spiritPillar = new THREE.Mesh(spiritPillarGeo, spiritMat);
+    spiritPillar.visible = false;
+
+    // Frieza Planet Breaker Supernova Sphere
+    const supernovaGrp = new THREE.Group();
+    const snCore = new THREE.Mesh(
+      supernovaCoreGeo,
+      new THREE.MeshBasicMaterial({ color: 0x09020e, transparent: false, depthWrite: true })
+    );
+    const snShellMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.9 } },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying vec3 vL;
+        void main() {
+          vL = normalize(position);
+          float p = sin(vL.x * 12.0 + uTime * 12.0) * cos(vL.y * 10.0 - uTime * 14.0) * 0.18;
+          vec4 mv = modelViewMatrix * vec4(position + normal * p, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying vec3 vL;
+        void main() {
+          float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), 1.5);
+          float fl = 0.5 + 0.5 * sin(atan(vL.z, vL.x) * 14.0 + vL.y * 9.0 - uTime * 16.0);
+          vec3 col = mix(vec3(0.95, 0.14, 0.24), vec3(1.0, 0.65, 0.12), fl * rim);
+          gl_FragColor = vec4(col, clamp((0.25 + rim * 0.72) * uOpacity, 0.0, 0.92));
+        }
+      `,
+    });
+    const snShell = new THREE.Mesh(supernovaShellGeo, snShellMat);
+    const snRing = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    snRing.rotation.set(1.2, 0.3, 0);
+    snRing.scale.setScalar(1.65);
+    supernovaGrp.add(snCore, snShell, snRing);
+    supernovaGrp.visible = false;
+
+    // Piccolo Hellzone Converging Orbs
+    const piccoloOrbsGrp = new THREE.Group();
+    const piccoloOrbs = [];
+    const pOrbMat = new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      map: softTex,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let k = 0; k < 6; k++) {
+      const om = new THREE.Mesh(orbGeo, pOrbMat);
+      piccoloOrbsGrp.add(om);
+      piccoloOrbs.push({ mesh: om, ang: (k / 6) * Math.PI * 2 });
+    }
+    piccoloOrbsGrp.visible = false;
+
+    root.add(beamGrp, spiritPillar, supernovaGrp, piccoloOrbsGrp);
+    tagVfxTree(root);
+    root.visible = false;
+    scene.add(root);
+
+    slots.push({
+      root,
+      beamGrp,
+      coreA,
+      coreB,
+      coreMatB,
+      sheath,
+      sheathMat,
+      rings,
+      muzzleFlare,
+      muzzleFlareMat,
+      spiritPillar,
+      spiritMat,
+      supernovaGrp,
+      snShellMat,
+      snRing,
+      piccoloOrbsGrp,
+      piccoloOrbs,
+      fighterId: 'goku',
+      origin: new THREE.Vector3(),
+      dir: new THREE.Vector3(0, 0, 1),
+      age: 0,
+      maxAge: 1.65,
+      active: false,
+    });
+  }
+
+  let elapsed = 0;
+  return {
+    slots,
+    trigger(slotIdx, { fighterId = 'goku', pos, dir, durationSec = 1.65 } = {}) {
+      const s = slots[slotIdx === 1 ? 1 : 0];
+      if (!s || !pos) return;
+      s.active = true;
+      s.age = 0;
+      s.maxAge = Math.max(0.8, durationSec);
+      s.fighterId = fighterId;
+      s.origin.set(pos.x, pos.y + 1.15, pos.z);
+      if (dir && Math.hypot(dir.x || 0, dir.y || 0, dir.z || 0) > 1e-4) {
+        s.dir.set(dir.x, dir.y, dir.z).normalize();
+      } else {
+        s.dir.set(0, 0, 1);
+      }
+
+      const palette = {
+        gohan: { a: '#38bdf8', b: '#fde047', flare: '#fde047' },
+        cell: { a: '#22c55e', b: '#bef264', flare: '#fde047' },
+        frieza: { a: '#f43f5e', b: '#f97316', flare: '#fb7185' },
+        goku: { a: '#38bdf8', b: '#fde047', flare: '#7dd3fc' },
+        vegeta: { a: '#2563eb', b: '#facc15', flare: '#fde047' },
+        piccolo: { a: '#d946ef', b: '#facc15', flare: '#34d399' },
+      }[fighterId] || { a: '#38bdf8', b: '#fde047', flare: '#fde047' };
+
+      s.sheathMat.uniforms.uColorA.value.set(palette.a);
+      s.sheathMat.uniforms.uColorB.value.set(palette.b);
+      s.coreMatB.color.set(palette.b);
+      s.muzzleFlareMat.color.set(palette.flare);
+      for (const r of s.rings) r.mat.color.set(palette.b);
+
+      const isFrieza = fighterId === 'frieza';
+      s.beamGrp.visible = !isFrieza;
+      s.supernovaGrp.visible = isFrieza;
+      s.spiritPillar.visible = fighterId === 'gohan';
+      s.coreB.visible = fighterId === 'gohan' || fighterId === 'goku' || fighterId === 'vegeta';
+      s.piccoloOrbsGrp.visible = fighterId === 'piccolo';
+      s.root.visible = true;
+    },
+    clear() {
+      for (const s of slots) {
+        s.active = false;
+        s.root.visible = false;
+      }
+    },
+    update(dt, camera = null) {
+      elapsed += dt;
+      for (const s of slots) {
+        if (!s.active) continue;
+        s.age += dt;
+        if (s.age >= s.maxAge) {
+          s.active = false;
+          s.root.visible = false;
+          continue;
+        }
+        const t = s.age / s.maxAge;
+        const fade = t < 0.14 ? t / 0.14 : (t > 0.76 ? (1.0 - t) / 0.24 : 1.0);
+        const pulse = 1.0 + Math.sin(elapsed * 38.0) * 0.14;
+
+        s.root.position.copy(s.origin);
+        _lookVec.copy(s.origin).addScaledVector(s.dir, 60.0);
+
+        if (s.fighterId === 'frieza') {
+          const travel = Math.min(1.0, t * 1.15) * 34.0;
+          s.supernovaGrp.position.copy(s.dir).multiplyScalar(travel);
+          s.supernovaGrp.position.y += (1.0 - t) * 4.2;
+          const sc = (0.75 + Math.sin(t * Math.PI) * 1.45) * pulse;
+          s.supernovaGrp.scale.setScalar(sc);
+          s.snShellMat.uniforms.uTime.value = elapsed;
+          s.snShellMat.uniforms.uOpacity.value = fade;
+          s.snRing.rotation.z = elapsed * 5.8;
+        } else {
+          const beamLen = 14.0 + Math.min(1.0, t * 2.8) * 76.0;
+          s.beamGrp.lookAt(_lookVec);
+          const radScale = (s.fighterId === 'gohan' || s.fighterId === 'cell' ? 1.55 : 1.25) * fade * pulse;
+          s.coreA.scale.set(radScale * 0.85, radScale * 0.85, beamLen);
+          s.coreB.scale.set(radScale * 0.65, radScale * 0.65, beamLen);
+          s.coreB.position.set(Math.cos(elapsed * 18.0) * 0.42, Math.sin(elapsed * 18.0) * 0.42, 0);
+          s.sheath.scale.set(radScale * 1.45, radScale * 1.45, beamLen);
+          s.sheathMat.uniforms.uTime.value = elapsed;
+          s.sheathMat.uniforms.uOpacity.value = fade;
+          s.muzzleFlare.scale.setScalar(radScale * 1.3);
+          s.muzzleFlare.rotation.z = elapsed * 10.0;
+          if (camera) s.muzzleFlare.lookAt(camera.position);
+
+          for (const r of s.rings) {
+            const prog = (elapsed * 2.6 + r.phase) % 1.0;
+            r.mesh.position.set(0, 0, prog * beamLen * 0.85);
+            const rs = (0.8 + Math.sin(prog * Math.PI) * 1.3) * radScale;
+            r.mesh.scale.set(rs, rs, 1.0);
+            r.mat.opacity = Math.sin(prog * Math.PI) * 0.85 * fade;
+          }
+
+          if (s.spiritPillar.visible) {
+            s.spiritPillar.position.set(-s.dir.x * 1.1, -1.15, -s.dir.z * 1.1);
+            s.spiritMat.uniforms.uTime.value = elapsed;
+            s.spiritMat.uniforms.uOpacity.value = fade * 0.92;
+          }
+          if (s.piccoloOrbsGrp.visible) {
+            const conv = Math.max(0.15, 1.0 - t * 1.4);
+            for (const o of s.piccoloOrbs) {
+              const a = o.ang + elapsed * 7.5;
+              o.mesh.position.set(Math.cos(a) * 3.2 * conv, Math.sin(a) * 2.4 * conv, (1.0 - conv) * 18.0);
+            }
+          }
+        }
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 10. 2v2 Squad Tag-Switch Dual High-Speed Warp Trails (48-Segment Ribbons!)
+// ---------------------------------------------------------------------------
+export function createTagSwitchTrailPool(scene, count = 2) {
+  const trails = [];
+  const ribbonTrails = [];
+  const _b = new THREE.Vector3();
+  const _t = new THREE.Vector3();
+
+  for (let i = 0; i < count; i++) {
+    const outRibbon = new SlashRibbonTrail(scene, { controlPoints: 14, renderSegments: 48, hex: '#38bdf8', edgeHex: '#ffffff' });
+    const inRibbon = new SlashRibbonTrail(scene, { controlPoints: 14, renderSegments: 48, hex: '#fde047', edgeHex: '#ffffff' });
+    ribbonTrails.push(outRibbon, inRibbon);
+    trails.push({
+      outRibbon,
+      inRibbon,
+      origin: new THREE.Vector3(),
+      dir: new THREE.Vector3(0, 0, 1),
+      age: 0,
+      maxAge: 0.42,
+      active: false,
+    });
+  }
+
+  return {
+    ribbonTrails,
+    trigger(slotIdx, { pos, dir, outHex = '#38bdf8', inHex = '#fde047' } = {}) {
+      const tr = trails[slotIdx === 1 ? 1 : 0];
+      if (!tr || !pos) return;
+      tr.active = true;
+      tr.age = 0;
+      tr.maxAge = 0.42;
+      tr.origin.set(pos.x, pos.y + 1.1, pos.z);
+      if (dir && Math.hypot(dir.x || 0, dir.y || 0, dir.z || 0) > 1e-4) {
+        tr.dir.set(dir.x, dir.y, dir.z).normalize();
+      } else {
+        tr.dir.set(0, 0, 1);
+      }
+      tr.outRibbon.mesh.material.color.set(outHex);
+      tr.inRibbon.mesh.material.color.set(inHex);
+      tr.outRibbon.mesh.visible = true;
+      tr.inRibbon.mesh.visible = true;
+      tr.outRibbon.pushSample(_b.set(0, -999, 0), _t.set(0, -999, 0), false);
+      tr.inRibbon.pushSample(_b.set(0, -999, 0), _t.set(0, -999, 0), false);
+    },
+    clear() {
+      for (const tr of trails) {
+        tr.active = false;
+        tr.outRibbon.mesh.visible = false;
+        tr.inRibbon.mesh.visible = false;
+        tr.outRibbon.pushSample(_b.set(0, -999, 0), _t.set(0, -999, 0), false);
+        tr.inRibbon.pushSample(_b.set(0, -999, 0), _t.set(0, -999, 0), false);
+      }
+    },
+    update(dt) {
+      for (const tr of trails) {
+        if (!tr.active) continue;
+        tr.age += dt;
+        if (tr.age >= tr.maxAge) {
+          tr.active = false;
+          tr.outRibbon.pushSample(_b.set(0, -999, 0), _t.set(0, -999, 0), false);
+          tr.inRibbon.pushSample(_b.set(0, -999, 0), _t.set(0, -999, 0), false);
+          tr.outRibbon.mesh.visible = false;
+          tr.inRibbon.mesh.visible = false;
+          continue;
+        }
+        const t = tr.age / tr.maxAge;
+        // Outgoing warrior streaks upward-back, incoming partner dives diagonally into battle!
+        const outDist = t * 14.0;
+        const ox = tr.origin.x - tr.dir.x * outDist;
+        const oy = tr.origin.y + outDist * 0.48;
+        const oz = tr.origin.z - tr.dir.z * outDist;
+        _b.set(ox, oy - 0.35, oz);
+        _t.set(ox, oy + 0.35, oz);
+        tr.outRibbon.pushSample(_b, _t, true);
+
+        const inDist = (1.0 - t) * 14.0;
+        const ix = tr.origin.x - tr.dir.x * inDist + tr.dir.z * 2.2 * (1.0 - t);
+        const iy = tr.origin.y + inDist * 0.55;
+        const iz = tr.origin.z - tr.dir.z * inDist - tr.dir.x * 2.2 * (1.0 - t);
+        _b.set(ix, iy - 0.38, iz);
+        _t.set(ix, iy + 0.38, iz);
+        tr.inRibbon.pushSample(_b, _t, true);
+      }
+    },
+  };
+}
+

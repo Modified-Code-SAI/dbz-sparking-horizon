@@ -2,12 +2,36 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { DBZBattleSimulation, createEmptyInput, PHYSICS } from '../src/sim/battleSim.mjs';
-import { FIGHTERS_DATA } from '../src/sim/fightersData.mjs';
+import { FIGHTERS_DATA, FIGHTER_IDS, ZONES_DATA, ZONE_IDS } from '../src/sim/fightersData.mjs';
 import { MELEE_CLASH_DURATION_TICKS } from '../src/sim/meleeClash.mjs';
 import { computeCpuBotInput, resolveBotProfile } from '../src/sim/cpuBot.mjs';
 import { DynamicDifficultyDirector, DEFAULT_PLAYER_SKILL, MIN_SKILL, MAX_SKILL } from '../src/sim/dynamicDifficulty.mjs';
+import { SAGA_ARCS, SAGA_NODES, getSagaNode, createTournamentBracket, advanceTournamentBracket } from '../src/sim/campaignData.mjs';
+import {
+  LEGACY_SAVE_KEY,
+  SAVE_KEY,
+  Z_CAPSULES,
+  SHENRON_WISHES,
+  loadProgression,
+  saveProgression,
+  grantDragonBall,
+  canSummonShenron,
+  applyShenronWish,
+  buyCapsule,
+  equipCapsule,
+  computeCapsulePerks,
+} from '../src/sim/progression.mjs';
+import { DOJO_STEPS, COMBO_TRIALS, DojoEvaluator } from '../src/sim/dojoTrials.mjs';
 import { createSeededRng } from '../src/sim/prng.mjs';
-import { ARENA_HALF_SPAN, vLen, vDist, sampleTerrainHeight, sampleFloorOrWaterY, getWaterLevel } from '../src/sim/math3d.mjs';
+import {
+  ARENA_HALF_SPAN,
+  vLen,
+  vDist,
+  sampleTerrainHeight,
+  sampleFloorOrWaterY,
+  getWaterLevel,
+  isOutsideTournamentRing,
+} from '../src/sim/math3d.mjs';
 
 test('1. Deterministic seed replay produces bit-identical snapshots across 900 ticks', () => {
   const runSim = () => {
@@ -1345,4 +1369,448 @@ test('43. DDA-scaled CPU bot reacts cleanly to melee clash, grab tech, revenge c
     sim.step([createEmptyInput(), cpuIn]);
   }
   assert.ok(cpuMashes >= 1, 'Master CPU must mash during active Melee Clash');
+});
+
+test('44. 6-warrior roster contract (Teen Gohan & Perfect Cell + all 6 meteorUltimateName) & signature specials', () => {
+  assert.equal(FIGHTER_IDS.length, 6);
+  for (const id of ['goku', 'vegeta', 'piccolo', 'frieza', 'gohan', 'cell']) {
+    const f = FIGHTERS_DATA[id];
+    assert.ok(f, `Missing fighter ${id}`);
+    assert.ok(typeof f.meteorUltimateName === 'string' && f.meteorUltimateName.length > 5, `${id} must define meteorUltimateName`);
+  }
+  assert.equal(FIGHTERS_DATA.gohan.awakenedName, 'SUPER SAIYAN 2 GOHAN');
+  assert.equal(FIGHTERS_DATA.gohan.aiStyle, 'explosive_prodigy');
+  assert.equal(FIGHTERS_DATA.cell.awakenedName, 'SUPER PERFECT CELL');
+  assert.equal(FIGHTERS_DATA.cell.aiStyle, 'perfect_apex');
+
+  const simG = new DBZBattleSimulation({ fighter0: 'gohan', fighter1: 'cell', seed: 1401 });
+  simG.fighters[0].ki = 3.0;
+  const spIn = createEmptyInput();
+  spIn.specialPressed = true;
+  simG.step([spIn, createEmptyInput()]);
+  assert.equal(simG.kiProjectiles.filter((p) => p.kind === 'masenko_orb').length, 3, 'Gohan KeyG must launch 3 Masenko Barrage orbs');
+
+  const simC = new DBZBattleSimulation({ fighter0: 'cell', fighter1: 'gohan', seed: 1402 });
+  simC.fighters[0].ki = 3.0;
+  simC.fighters[0].pos = { x: 0, y: 18, z: 3.5 };
+  simC.fighters[1].pos = { x: 0, y: 18, z: 0 };
+  const cEvs = simC.step([spIn, createEmptyInput()]);
+  assert.ok(cEvs.some((e) => e.type === 'special_exploded' && e.kind === 'perfect_barrier'), 'Cell KeyG must trigger Perfect Barrier shockwave');
+  // At mid-range, Cell's Perfect Barrier also launches the traveling bio-plasma wave!
+  const simC2 = new DBZBattleSimulation({ fighter0: 'cell', fighter1: 'gohan', seed: 1403 });
+  simC2.fighters[0].ki = 3.0;
+  simC2.fighters[0].pos = { x: 0, y: 18, z: 16 };
+  simC2.fighters[1].pos = { x: 0, y: 18, z: 0 };
+  simC2.step([spIn, createEmptyInput()]);
+  assert.ok(simC2.kiProjectiles.some((p) => p.kind === 'perfect_barrier_wave'), 'Cell KeyG must launch bio-plasma wave');
+});
+
+test('45. All 5 arena zones heightfields, Tournament ring-out predicate, and deterministic formations', () => {
+  assert.equal(ZONE_IDS.length, 5);
+  assert.equal(ZONES_DATA.dying_namek.hazardsEnabled, true);
+  assert.equal(ZONES_DATA.tournament.ringOutEnabled, true);
+
+  assert.equal(sampleTerrainHeight('tournament', 0, 0), 2.4);
+  assert.equal(sampleTerrainHeight('tournament', 18, 18), 2.4);
+  assert.equal(sampleTerrainHeight('tournament', 20, 0), 0.0);
+  assert.equal(isOutsideTournamentRing(18.0, 18.0), false);
+  assert.equal(isOutsideTournamentRing(18.3, 0.0), true);
+  assert.equal(sampleTerrainHeight('time_chamber', 45, -70), 0.0);
+  assert.equal(sampleTerrainHeight('dying_namek', 12, -8), sampleTerrainHeight('namek', 12, -8));
+
+  for (const z of ZONE_IDS) {
+    const sim = new DBZBattleSimulation({ zoneId: z, seed: 1450 });
+    assert.ok(sim.destruction.formations.length >= 16, `Zone ${z} must spawn deterministic destructible formations`);
+  }
+});
+
+test('46. Multi-stock health (stocks=3) emits stock_break, refills HP, grants 24f invuln, and ends only on final stock', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', stocks: 3, seed: 1460 });
+  assert.equal(sim.fighters[1].hpStocks, 3);
+  assert.equal(sim.fighters[1].maxHpStocks, 3);
+
+  sim.fighters[1].hp = 10;
+  sim.fighters[0].pos = { x: 0, y: 18, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  let stockBreakEv = null;
+  for (let t = 0; t < 15; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    const sb = evs.find((e) => e.type === 'stock_break' && e.slot === 1);
+    if (sb) {
+      stockBreakEv = sb;
+      break;
+    }
+  }
+  assert.ok(stockBreakEv, 'Depleting stock 3->2 must emit stock_break');
+  assert.equal(stockBreakEv.stocksLeft, 2);
+  assert.equal(sim.fighters[1].hpStocks, 2);
+  assert.equal(sim.fighters[1].hp, sim.fighters[1].maxHp);
+  assert.equal(sim.fighters[1].invulnTicks, 24);
+  assert.equal(sim.matchOver, false);
+});
+
+test('47. True Sparking! Overdrive: 45f charge consumes 1 stock -> 720t, 0 dash Ki cost, auto-deflect, 8-hit Rush & Meteor Ultimate', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'gohan', fighter1: 'cell', stocks: 2, seed: 1470 });
+  sim.fighters[0].ki = 5.0;
+  sim.fighters[0].skillStocks = 2;
+
+  let sparked = false;
+  for (let t = 0; t < 46; t++) {
+    const in0 = createEmptyInput();
+    in0.chargeHold = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'sparking_overdrive' && e.slot === 0)) sparked = true;
+  }
+  assert.ok(sparked, 'Holding chargeHold 45f at maxKi must ignite Sparking! Overdrive');
+  assert.equal(sim.fighters[0].sparkingMode, true);
+  assert.equal(sim.fighters[0].skillStocks, 1, 'Entering Sparking! must consume 1 skill stock');
+  assert.ok(sim.fighters[0].sparkingTicks >= 700, 'Sparking! Overdrive must last 720 ticks');
+
+  // 0 Dragon Dash Ki cost in Sparking!
+  const kiBeforeDash = sim.fighters[0].ki;
+  for (let t = 0; t < 15; t++) {
+    const in0 = createEmptyInput();
+    in0.dash = true;
+    in0.moveZ = 1;
+    sim.step([in0, createEmptyInput()]);
+  }
+  assert.equal(sim.fighters[0].ki, kiBeforeDash, 'Dragon Dash must cost 0 Ki during Sparking! Overdrive');
+
+  // Light Ki auto-deflect in Sparking!
+  sim.fighters[0].pos = { x: 0, y: 20, z: 4.5 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0 };
+  const fireKi = createEmptyInput();
+  fireKi.kiBlastTap = true;
+  sim.fighters[1].fighterId = 'goku';
+  let autoDeflected = false;
+  for (let t = 0; t < 20; t++) {
+    const evs = sim.step([createEmptyInput(), t === 0 ? fireKi : createEmptyInput()]);
+    if (evs.some((e) => e.type === 'ki_deflected' && e.sparkingAutoDeflect)) autoDeflected = true;
+  }
+  assert.ok(autoDeflected, 'Sparking! Overdrive must auto-deflect incoming light Ki blasts');
+
+  // Extended 8-hit Hyper-Rush in Sparking!
+  sim.fighters[0].pos = { x: 0, y: 20, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0.0 };
+  let maxComboSeen = 0;
+  for (let t = 0; t < 110; t++) {
+    const in0 = createEmptyInput();
+    if (t % 8 === 0) in0.attackPressed = true;
+    sim.step([in0, createEmptyInput()]);
+    maxComboSeen = Math.max(maxComboSeen, sim.fighters[0].comboStep);
+  }
+  assert.ok(maxComboSeen >= 7, `Sparking! Hyper-Rush must extend beyond 5 hits up to 8 (saw ${maxComboSeen})`);
+
+  // beamPressed in Sparking! upgrades to Meteor Ultimate
+  sim.fighters[0].state = 'idle';
+  sim.fighters[0].beamCooldownTicks = 0;
+  sim.fighters[0].ki = 3.0;
+  const ultIn = createEmptyInput();
+  ultIn.beamPressed = true;
+  const ultEvs = sim.step([ultIn, createEmptyInput()]);
+  const mu = ultEvs.find((e) => e.type === 'meteor_ultimate' && e.slot === 0);
+  assert.ok(mu, 'Pressing beamPressed during Sparking! must emit meteor_ultimate');
+  assert.equal(mu.fighterId, 'gohan');
+});
+
+test('48. Planet Namek Cataclysm triggers on Meteor Ultimate and ticks seeded 45f-warned hazards', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'namek', fighter0: 'goku', fighter1: 'frieza', seed: 1480 });
+  assert.equal(sim.cataclysmActive, false);
+  sim.fighters[0].sparkingMode = true;
+  sim.fighters[0].sparkingTicks = 300;
+  sim.fighters[0].ki = 4.0;
+
+  const ultIn = createEmptyInput();
+  ultIn.beamPressed = true;
+  const evs = sim.step([ultIn, createEmptyInput()]);
+  assert.ok(evs.some((e) => e.type === 'planet_cataclysm' && e.zoneId === 'dying_namek'));
+  assert.equal(sim.cataclysmActive, true);
+  assert.equal(sim.zoneId, 'dying_namek');
+
+  let sawWarn = false;
+  let sawErupt = false;
+  for (let t = 0; t < 140; t++) {
+    const stepEvs = sim.step([createEmptyInput(), createEmptyInput()]);
+    if (stepEvs.some((e) => e.type === 'hazard_warn' && e.warnTicks === 45)) sawWarn = true;
+    if (stepEvs.some((e) => e.type === 'hazard_erupt')) sawErupt = true;
+  }
+  assert.ok(sawWarn, 'Cataclysm must spawn 45f-warned deterministic hazards');
+  assert.ok(sawErupt, 'Warned hazard must erupt cleanly after 45 ticks');
+});
+
+test('49. World Tournament Ring-Out ends match cleanly when fighter touches floor outside ring after tick 60', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'tournament', fighter0: 'gohan', fighter1: 'cell', stocks: 3, seed: 1490 });
+  for (let t = 0; t < 62; t++) sim.step([createEmptyInput(), createEmptyInput()]);
+  sim.fighters[1].pos = { x: 22.0, y: 0.1, z: 0.0 };
+  sim.fighters[1].vel = { x: 0, y: -1.0, z: 0 };
+  const evs = sim.step([createEmptyInput(), createEmptyInput()]);
+  const ro = evs.find((e) => e.type === 'ring_out');
+  assert.ok(ro, 'Touching outer floor outside |x|>18.2 after tick 60 must emit ring_out');
+  assert.equal(ro.loserSlot, 1);
+  assert.equal(ro.winnerSlot, 0);
+  assert.equal(sim.matchOver, true);
+  assert.equal(sim.winnerSlot, 0);
+});
+
+test('50. Directional Rush Branching, Super Perception 12f parry (melee & beam), and Wall-Splat bounce stun', () => {
+  // Directional Rush: Lift Strike on ascend at comboStep 2
+  const simLift = new DBZBattleSimulation({ zoneId: 'time_chamber', fighter0: 'goku', fighter1: 'vegeta', seed: 1501 });
+  simLift.fighters[0].pos = { x: 0, y: 12, z: 2.0 };
+  simLift.fighters[1].pos = { x: 0, y: 12, z: 0.0 };
+  let sawLift = false;
+  for (let t = 0; t < 35; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0 || t === 9) in0.attackPressed = true;
+    if (t >= 8) in0.ascend = true;
+    const evs = simLift.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'melee_hit' && e.rushBranch === 'lift_strike')) sawLift = true;
+  }
+  assert.ok(sawLift, 'Holding ascend during Rush must execute Lift Strike branch');
+
+  // Super Perception parry against Heavy Smash
+  const simSp = new DBZBattleSimulation({ zoneId: 'time_chamber', fighter0: 'vegeta', fighter1: 'cell', seed: 1502 });
+  simSp.fighters[0].pos = { x: 0, y: 15, z: 2.0 };
+  simSp.fighters[1].pos = { x: 0, y: 15, z: 0.0 };
+  let parriedMelee = false;
+  for (let t = 0; t < 20; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) {
+      in0.heavyHold = true;
+      in0.heavyRelease = true;
+    }
+    if (t === 2) in1.perceptionHold = true;
+    const evs = simSp.step([in0, in1]);
+    if (evs.some((e) => e.type === 'super_perception' && e.slot === 1 && e.kind === 'melee_parry')) {
+      parriedMelee = true;
+    }
+  }
+  assert.ok(parriedMelee, 'Super Perception must parry incoming Heavy Smash with air-warp counter');
+
+  // Wall-Splat bounce stun after pin on intact formation hit at >= 20 m/s
+  const simWs = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1503 });
+  const form = simWs.destruction.formations[0];
+  simWs.fighters[1].pos = { x: form.pos.x - form.radius - 0.9, y: form.pos.y + 4.0, z: form.pos.z };
+  simWs.fighters[1].vel = { x: 20.8, y: 0, z: 0 };
+  simWs.fighters[1].hitstunTicks = 24;
+  simWs.fighters[1].state = 'hitstun';
+  let sawBounce = false;
+  for (let t = 0; t < 30; t++) {
+    const evs = simWs.step([createEmptyInput(), createEmptyInput()]);
+    if (evs.some((e) => e.type === 'wall_splat_bounce' && e.slot === 1)) sawBounce = true;
+  }
+  assert.ok(sawBounce, 'Wall-Splat >= 20 m/s on intact rock must rebound in bounce-stun');
+});
+
+test('51. 2v2 Squad Tag-Switch (240t CD, grey-HP bench recovery) & Tag-Assist (50t cameo, blocked during guard)', () => {
+  const sim = new DBZBattleSimulation({
+    zoneId: 'time_chamber',
+    team0: ['goku', 'gohan'],
+    team1: ['cell', 'frieza'],
+    stocks: 2,
+    seed: 1510,
+  });
+  assert.equal(sim.fighters[0].fighterId, 'goku');
+  assert.equal(sim.bench[0].fighterId, 'gohan');
+
+  // Assist blocked when rival is actively guarding
+  const astIn = createEmptyInput();
+  astIn.assistPressed = true;
+  const guardIn = createEmptyInput();
+  guardIn.guardHold = true;
+  sim.step([createEmptyInput(), guardIn]);
+  const blockedEvs = sim.step([astIn, guardIn]);
+  assert.equal(blockedEvs.some((e) => e.type === 'tag_assist'), false, 'Tag-Assist must pause while rival is guarding');
+
+  // Assist fires cleanly when rival is open
+  sim.step([createEmptyInput(), createEmptyInput()]);
+  const openEvs = sim.step([astIn, createEmptyInput()]);
+  assert.ok(openEvs.some((e) => e.type === 'tag_assist' && e.partnerId === 'gohan'), 'Tag-Assist must trigger partner cameo');
+  assert.equal(sim.bench[0].assistCooldownTicks, 420);
+
+  // Damage Goku, then Tag-Switch to Gohan -> bench recovers grey HP!
+  sim._applyFighterDamage(sim.fighters[0], 300);
+  const gokuHpBeforeTag = sim.fighters[0].hp;
+  const tagIn = createEmptyInput();
+  tagIn.tagPressed = true;
+  const tagEvs = sim.step([tagIn, createEmptyInput()]);
+  const ts = tagEvs.find((e) => e.type === 'tag_switch' && e.slot === 0);
+  assert.ok(ts && ts.inFighterId === 'gohan' && ts.outFighterId === 'goku');
+  assert.equal(sim.fighters[0].fighterId, 'gohan');
+  assert.equal(sim.bench[0].fighterId, 'goku');
+  assert.equal(sim.bench[0].tagCooldownTicks, 240);
+
+  for (let t = 0; t < 180; t++) sim.step([createEmptyInput(), createEmptyInput()]);
+  assert.ok(sim.bench[0].hp > gokuHpBeforeTag + 20, 'Bench partner must passively recover grey HP');
+});
+
+test('52. 2-Phase Saga Boss: poise super-armor, Phase 2 transformation + Cell regen + 50f unblockable telegraph', () => {
+  const sim = new DBZBattleSimulation({
+    zoneId: 'tournament',
+    fighter0: 'gohan',
+    fighter1: 'cell',
+    stocks: 2,
+    bossConfig: { twoPhase: true, superArmorHits: 2, phase2TriggerStocks: 1, name: 'SUPER PERFECT CELL', cellRegen: true },
+    seed: 1520,
+  });
+  sim.fighters[0].pos = { x: 0, y: 2.5, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 2.5, z: 0.0 };
+
+  // Light jab absorbed by poise super-armor (boss does not enter hitstun!)
+  let armorAbsorbed = false;
+  for (let t = 0; t < 10; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'melee_hit' && e.armorAbsorbed)) armorAbsorbed = true;
+  }
+  assert.ok(armorAbsorbed, 'Boss poise super-armor must absorb light melee stagger');
+
+  // Deplete stock 2 -> stock 1 triggers Phase 2 burst transformation + Cell regen
+  sim.fighters[1].hp = 10;
+  let sawPhase2 = false;
+  for (let t = 0; t < 15; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    const evs = sim.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'boss_phase_2' && e.slot === 1)) sawPhase2 = true;
+  }
+  assert.ok(sawPhase2, 'Breaking boss stock to phase2TriggerStocks must emit boss_phase_2');
+  assert.equal(sim.bossPhase, 2);
+  assert.equal(sim.fighters[1].isAwakened, true);
+
+  // Advance until 50f telegraphed unblockable triggers
+  let sawTelegraph = false;
+  for (let t = 0; t < 160; t++) {
+    const evs = sim.step([createEmptyInput(), createEmptyInput()]);
+    if (evs.some((e) => e.type === 'unblockable_telegraph' && e.ticks === 50)) {
+      sawTelegraph = true;
+      break;
+    }
+  }
+  assert.ok(sawTelegraph, 'Boss Phase 2 must emit 50f unblockable_telegraph');
+});
+
+test('53. Campaign SAGA_ARCS (3 arcs, 6 main + 3 What-If) and 8-Competitor World Tournament Bracket', () => {
+  assert.equal(SAGA_ARCS.length, 3);
+  assert.equal(SAGA_NODES.length, 9);
+  assert.equal(SAGA_NODES.filter((n) => !n.isWhatIf).length, 6);
+  assert.equal(SAGA_NODES.filter((n) => n.isWhatIf).length, 3);
+  assert.equal(getSagaNode('saga_3_2').zoneId, 'tournament');
+
+  const br = createTournamentBracket('gohan', 777);
+  assert.equal(br.rounds[0].length, 4);
+  assert.equal(br.status, 'active');
+  advanceTournamentBracket(br, true); // Win QF
+  assert.equal(br.roundIndex, 1);
+  assert.equal(br.status, 'active');
+  advanceTournamentBracket(br, true); // Win SF
+  assert.equal(br.roundIndex, 2);
+  advanceTournamentBracket(br, true); // Win Final
+  assert.equal(br.status, 'champion');
+  assert.equal(br.championId, 'gohan');
+});
+
+test('54. Progression: 12 Z-Capsules, 4 Repeatable Shenron Wishes, and v1->v2 save migration', () => {
+  assert.equal(Z_CAPSULES.length, 12);
+  assert.equal(SHENRON_WISHES.length, 4);
+
+  // Mock localStorage with legacy v1 save
+  const mem = new Map();
+  const mockStore = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  mockStore.setItem(
+    LEGACY_SAVE_KEY,
+    JSON.stringify({ zeni: 4200, wins: 7, perks: { kiOverdriveLvl: 2, saiyanZenkaiLvl: 1, vanishMasteryLvl: 0 } })
+  );
+
+  const prog = loadProgression(mockStore);
+  assert.equal(prog.version, 2);
+  assert.equal(prog.zeni, 4200);
+  assert.equal(prog.wins, 7);
+  assert.ok(prog.ownedCapsules.includes('fighting_spirit'), 'Legacy kiOverdriveLvl must migrate into owned capsule');
+  assert.ok(mem.has(SAVE_KEY), 'Migration must persist v2 save key');
+
+  // Collect all 7 Dragon Balls & summon Shenron
+  for (let s = 1; s <= 7; s++) grantDragonBall(prog, s);
+  assert.equal(canSummonShenron(prog), true);
+  const wishRes = applyShenronWish(prog, 'wish_capsules');
+  assert.equal(wishRes.ok, true);
+  assert.equal(prog.dragonBalls.length, 0, 'Summoning Shenron must disperse all 7 Dragon Balls for repeatability');
+  assert.equal(prog.ownedCapsules.length, 12, 'wish_capsules must unlock all 12 Z-Capsules');
+
+  const eqRes = equipCapsule(prog, 2, 'namekian_vitality');
+  assert.equal(eqRes.ok, true);
+  const perks = computeCapsulePerks(prog);
+  assert.equal(perks.maxHpBonus, 120);
+  saveProgression(prog, mockStore);
+  assert.equal(loadProgression(mockStore).wishesGranted, 1);
+});
+
+test('55. Dojo Bootcamp (5 steps) & Character Combo Trials (6 trials) auto-advance via DojoEvaluator', () => {
+  assert.equal(DOJO_STEPS.length, 5);
+  assert.equal(COMBO_TRIALS.length, 6);
+
+  const sim = new DBZBattleSimulation({ zoneId: 'time_chamber', team0: ['goku', 'vegeta'], team1: ['piccolo', 'gohan'], seed: 1550 });
+  const evalBoot = new DojoEvaluator({ mode: 'bootcamp', playerSlot: 0 });
+  assert.equal(evalBoot.stepIndex, 0);
+
+  // Step 1: Dragon Dash
+  let res = evalBoot.observe(sim, [{ type: 'dragon_dash_start', slot: 0 }]);
+  assert.equal(res.advanced, true);
+  assert.equal(evalBoot.stepIndex, 1);
+  // Step 2: Heavy melee hit
+  res = evalBoot.observe(sim, [{ type: 'melee_hit', attackerSlot: 0, isHeavy: true }]);
+  assert.equal(evalBoot.stepIndex, 2);
+  // Step 3: Super Perception
+  res = evalBoot.observe(sim, [{ type: 'super_perception', slot: 0 }]);
+  assert.equal(evalBoot.stepIndex, 3);
+  // Step 4: Meteor Ultimate
+  res = evalBoot.observe(sim, [{ type: 'meteor_ultimate', slot: 0 }]);
+  assert.equal(evalBoot.stepIndex, 4);
+  // Step 5: Tag Switch
+  res = evalBoot.observe(sim, [{ type: 'tag_switch', slot: 0 }]);
+  assert.equal(res.allCompleted, true);
+});
+
+test('56. Upgraded CPU Bot (2v2 smart tag-out, ring-edge & hazard avoidance) + expanded snapshot round-trip', () => {
+  // Smart 2v2 AI tag-out when active HP < 30% & bench alive
+  const sim = new DBZBattleSimulation({
+    zoneId: 'dying_namek',
+    team0: ['goku', 'gohan'],
+    team1: ['cell', 'frieza'],
+    stocks: 3,
+    bossConfig: { twoPhase: true, superArmorHits: 2, phase2TriggerStocks: 1, name: 'SUPER PERFECT CELL' },
+    seed: 1560,
+  });
+  sim.fighters[1].hp = 200; // < 30% of 1080
+  const rng = createSeededRng(42);
+  const botIn = computeCpuBotInput(sim, 1, 'super_warrior', rng);
+  assert.equal(botIn.tagPressed, true, '2v2 AI must tag out when active HP < 30% and healthy bench is off cooldown');
+
+  // Full snapshot round-trip including hpStocks, bench, cataclysmActive, hazards, bossPhase, hitstopTicks
+  sim.bossPhase = 2;
+  sim.hitstopTicks = 4;
+  sim.hazards.push({ id: 'haz_1', kind: 'lava_geyser', pos: { x: 5, y: 1, z: -4 }, radius: 4.2, warnTicks: 30, activeTicks: 24, hitSlots: [] });
+  const snap = JSON.parse(JSON.stringify(sim.exportSnapshot()));
+
+  const client = new DBZBattleSimulation({
+    zoneId: 'namek',
+    team0: ['goku', 'gohan'],
+    team1: ['cell', 'frieza'],
+    stocks: 3,
+    seed: 1560,
+  });
+  client.applyAuthoritativeSnapshot(snap, 1.0);
+  assert.equal(client.fighters[0].hpStocks, 3);
+  assert.equal(client.bench[1].fighterId, 'frieza');
+  assert.equal(client.cataclysmActive, true);
+  assert.equal(client.bossPhase, 2);
+  assert.equal(client.hitstopTicks, 4);
+  assert.equal(client.hazards.length, 1);
+  assert.equal(client.hazards[0].kind, 'lava_geyser');
 });

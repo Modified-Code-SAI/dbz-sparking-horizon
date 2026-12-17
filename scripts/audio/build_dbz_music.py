@@ -756,27 +756,356 @@ def build_stinger_defeat():
     return add_stereo_reverb(buf, 0.32)
 
 
+# ---------------------------------------------------------------------------
+# Track 4: World Tournament Arena Suite (164 BPM, 16 Bars, D Mixolydian / Heroic Brass)
+# ---------------------------------------------------------------------------
+def build_tournament_stems():
+    bpm = 164.0
+    bars = 16
+    spb = 60.0 / bpm
+    step_s = spb / 4.0
+    exact_len = int(round(bars * 4 * spb * SR))
+    pad_len = exact_len + int(2.0 * SR)
+    rng = np.random.default_rng(206)
+
+    drums = np.zeros((pad_len, 2))
+    bass = np.zeros((pad_len, 2))
+    rhythm_gtr = np.zeros((pad_len, 2))
+    lead_gtr = np.zeros((pad_len, 2))
+    brass = np.zeros((pad_len, 2))
+    choir = np.zeros((pad_len, 2))
+
+    kick_clip = synth_kick(0.20)
+    snare_clip = synth_snare(0.22, rng=rng)
+    ch_clip = synth_hihat(False, rng=rng)
+    oh_clip = synth_hihat(True, rng=rng)
+    crash_clip = synth_crash(1.3, rng=rng)
+
+    # Sunny heroic martial-arts tournament chord cycle (D - C - G - A | D - F - G - A)
+    prog = [38, 38, 36, 43, 38, 38, 41, 45, 43, 45, 47, 47, 43, 41, 43, 45]
+    kick_samps = []
+
+    for bar in range(bars):
+        root = prog[bar]
+        bar_t = bar * 16 * step_s
+        if bar in (0, 4, 8, 12):
+            place(drums, crash_clip, int(bar_t * SR), 0.44)
+        for ts in (0, 8):
+            place(drums, synth_timpani(root, 0.40), int(round((bar_t + ts * step_s) * SR)), 0.42)
+        for st in range(16):
+            pos = int(round((bar_t + st * step_s) * SR))
+            if st in (0, 6, 8, 10) or (bar >= 8 and st == 14):
+                place(drums, kick_clip, pos, 0.90 if st in (0, 8) else 0.74)
+                kick_samps.append(pos)
+            if st in (4, 12) or (bar in (7, 15) and st in (14, 15)):
+                place(drums, snare_clip, pos, 0.84 if st in (4, 12) else 0.60)
+            if st % 2 == 0:
+                place(drums, oh_clip if st == 14 else ch_clip, pos, 0.27 if st % 4 == 0 else 0.19, pan=0.60)
+            if st % 2 == 0:
+                bn = root + (12 if st in (6, 14) else 7 if st == 10 else 0)
+                place(bass, synth_rock_bass_note(bn, step_s * 1.85), pos, 0.72)
+            if st in (0, 3, 6, 10, 12):
+                pm = st in (3, 10)
+                place(rhythm_gtr, synth_power_chord_guitar(root + 12, step_s * (1.0 if pm else 2.4), palm_mute=pm), pos, 0.46)
+        triad = [root + 12, root + 16, root + 19]
+        place(choir, synth_choir_pad(triad, 16 * step_s), int(bar_t * SR), 0.28 if bar >= 8 else 0.18)
+
+    phrases = [
+        (0, 0, 74, 3, "brass", 0), (0, 3, 78, 3, "brass", 0), (0, 6, 81, 4, "lead", 0), (0, 10, 79, 6, "lead", 0),
+        (1, 0, 78, 4, "lead", 0), (1, 4, 76, 4, "lead", 0), (1, 8, 74, 4, "brass", 0), (1, 12, 76, 4, "brass", 0),
+        (2, 0, 72, 4, "brass", 0), (2, 4, 76, 4, "lead", 0), (2, 8, 79, 8, "both", 1),
+        (3, 0, 81, 4, "both", 0), (3, 4, 79, 4, "lead", 0), (3, 8, 78, 4, "brass", 0), (3, 12, 76, 4, "brass", 0),
+        (4, 0, 74, 3, "lead", 0), (4, 3, 78, 3, "lead", 0), (4, 6, 81, 4, "lead", 0), (4, 10, 86, 6, "both", 1),
+        (5, 0, 85, 4, "both", 0), (5, 4, 83, 4, "lead", 0), (5, 8, 81, 8, "brass", 0),
+        (6, 0, 81, 4, "brass", 0), (6, 4, 84, 4, "lead", 0), (6, 8, 86, 8, "both", 1),
+        (7, 0, 88, 6, "both", 1), (7, 6, 85, 4, "brass", 0), (7, 10, 81, 6, "brass", 0),
+        (8, 0, 83, 4, "both", 0), (8, 4, 86, 4, "lead", 0), (8, 8, 88, 8, "both", 1),
+        (9, 0, 85, 4, "both", 0), (9, 4, 88, 4, "lead", 0), (9, 8, 90, 8, "both", 1),
+        (10, 0, 91, 6, "both", 1), (10, 6, 88, 4, "lead", 0), (10, 10, 86, 6, "brass", 0),
+        (11, 0, 83, 4, "lead", 0), (11, 4, 86, 4, "lead", 0), (11, 8, 88, 8, "both", 0),
+        (12, 0, 86, 4, "both", 0), (12, 4, 83, 4, "lead", 0), (12, 8, 81, 4, "lead", 0), (12, 12, 79, 4, "brass", 0),
+        (13, 0, 81, 4, "both", 0), (13, 4, 84, 4, "lead", 0), (13, 8, 86, 8, "both", 1),
+        (14, 0, 83, 4, "both", 0), (14, 4, 86, 4, "both", 0), (14, 8, 88, 8, "both", 1),
+        (15, 0, 88, 6, "both", 0), (15, 6, 85, 4, "brass", 0), (15, 10, 86, 6, "both", 1),
+    ]
+    for bar, st, midi, ln, who, bend in phrases:
+        pos = int(round(((bar * 16 + st) * step_s) * SR))
+        dur = ln * step_s
+        if who in ("lead", "both"):
+            place(lead_gtr, synth_lead_guitar_note(midi, dur * 1.04, vibrato=(ln >= 4), bend_semi=bend * 0.5), pos, 0.54)
+        if who in ("brass", "both"):
+            place(brass, synth_brass_note(midi - 12, dur * 1.02, bright=1.18), pos, 0.50)
+            place(brass, synth_brass_note(midi - 24, dur * 1.02, bright=0.88), pos, 0.30)
+
+    bass = apply_kick_sidechain(bass, kick_samps, bpm, -3.6)
+    rhythm_gtr = apply_kick_sidechain(rhythm_gtr, kick_samps, bpm, -1.8)
+    rhythm_stem = drums * 0.95 + bass * 0.92 + add_stereo_reverb(rhythm_gtr, 0.09) * 0.84
+    lead_stem = (
+        add_stereo_delay(add_stereo_reverb(lead_gtr, 0.16), bpm, 0.75, 0.24, 0.20) * 0.90
+        + add_stereo_reverb(brass, 0.22) * 0.90
+        + add_stereo_reverb(choir, 0.24) * 0.60
+    )
+    return cyclic_loop_fade(rhythm_stem, exact_len), cyclic_loop_fade(lead_stem, exact_len)
+
+
+# ---------------------------------------------------------------------------
+# Track 5: Hyperbolic Time Chamber Suite (156 BPM, 16 Bars, B Minor / Ethereal Prog)
+# ---------------------------------------------------------------------------
+def build_time_chamber_stems():
+    bpm = 156.0
+    bars = 16
+    spb = 60.0 / bpm
+    step_s = spb / 4.0
+    exact_len = int(round(bars * 4 * spb * SR))
+    pad_len = exact_len + int(2.0 * SR)
+    rng = np.random.default_rng(207)
+
+    drums = np.zeros((pad_len, 2))
+    bass = np.zeros((pad_len, 2))
+    strings = np.zeros((pad_len, 2))
+    rhythm_gtr = np.zeros((pad_len, 2))
+    lead_gtr = np.zeros((pad_len, 2))
+    choir = np.zeros((pad_len, 2))
+
+    kick_clip = synth_kick(0.21)
+    snare_clip = synth_snare(0.22, rng=rng)
+    ch_clip = synth_hihat(False, rng=rng)
+    oh_clip = synth_hihat(True, rng=rng)
+    crash_clip = synth_crash(1.35, rng=rng)
+
+    # Focused, ethereal B Minor / D Lydian martial training progression
+    prog = [35, 35, 38, 40, 35, 35, 43, 42, 43, 45, 47, 47, 40, 42, 43, 42]
+    kick_samps = []
+
+    for bar in range(bars):
+        root = prog[bar]
+        bar_t = bar * 16 * step_s
+        if bar in (0, 8):
+            place(drums, crash_clip, int(bar_t * SR), 0.40)
+        arp = [12, 15, 19, 24, 19, 15, 19, 26] if root in (35, 40, 47) else [12, 16, 19, 24, 19, 16, 19, 24]
+        for st in range(16):
+            pos = int(round((bar_t + st * step_s) * SR))
+            if st in (0, 6, 8, 14):
+                place(drums, kick_clip, pos, 0.86 if st in (0, 8) else 0.70)
+                kick_samps.append(pos)
+            if st in (4, 12):
+                place(drums, snare_clip, pos, 0.78)
+            if st % 2 == 0:
+                place(drums, oh_clip if st == 14 else ch_clip, pos, 0.24, pan=0.42)
+                place(bass, synth_rock_bass_note(root + (12 if st == 14 else 0), step_s * 1.9), pos, 0.68)
+                iv = arp[(st // 2) % len(arp)]
+                place(strings, synth_staccato_string(root + iv + 12, step_s * 1.6), pos, 0.36)
+            if st in (0, 8):
+                place(rhythm_gtr, synth_power_chord_guitar(root + 12, step_s * 3.2, palm_mute=False), pos, 0.36)
+        triad = [root + 12, root + 15 if root in (35, 40, 47) else root + 16, root + 19, root + 24]
+        place(choir, synth_choir_pad(triad, 16 * step_s), int(bar_t * SR), 0.42)
+
+    phrases = [
+        (0, 0, 71, 6, "lead", 0), (0, 6, 74, 4, "lead", 0), (0, 10, 78, 6, "lead", 1),
+        (1, 0, 76, 4, "lead", 0), (1, 4, 74, 4, "lead", 0), (1, 8, 73, 8, "lead", 0),
+        (2, 0, 74, 4, "lead", 0), (2, 4, 78, 4, "lead", 0), (2, 8, 81, 8, "lead", 1),
+        (3, 0, 79, 4, "lead", 0), (3, 4, 78, 4, "lead", 0), (3, 8, 76, 8, "lead", 0),
+        (4, 0, 71, 4, "lead", 0), (4, 4, 74, 4, "lead", 0), (4, 8, 83, 8, "lead", 1),
+        (5, 0, 81, 4, "lead", 0), (5, 4, 78, 4, "lead", 0), (5, 8, 76, 8, "lead", 0),
+        (6, 0, 79, 6, "lead", 0), (6, 6, 81, 4, "lead", 0), (6, 10, 83, 6, "lead", 0),
+        (7, 0, 85, 8, "lead", 1), (7, 8, 82, 8, "lead", 0),
+        (8, 0, 83, 4, "lead", 0), (8, 4, 86, 4, "lead", 0), (8, 8, 90, 8, "lead", 1),
+        (9, 0, 88, 4, "lead", 0), (9, 4, 86, 4, "lead", 0), (9, 8, 85, 8, "lead", 0),
+        (10, 0, 83, 6, "lead", 0), (10, 6, 86, 4, "lead", 0), (10, 10, 90, 6, "lead", 1),
+        (11, 0, 88, 4, "lead", 0), (11, 4, 85, 4, "lead", 0), (11, 8, 83, 8, "lead", 0),
+        (12, 0, 88, 6, "lead", 1), (12, 6, 86, 4, "lead", 0), (12, 10, 83, 6, "lead", 0),
+        (13, 0, 85, 4, "lead", 0), (13, 4, 88, 4, "lead", 0), (13, 8, 90, 8, "lead", 1),
+        (14, 0, 91, 6, "lead", 1), (14, 6, 88, 4, "lead", 0), (14, 10, 86, 6, "lead", 0),
+        (15, 0, 85, 8, "lead", 1), (15, 8, 82, 8, "lead", 0),
+    ]
+    for bar, st, midi, ln, _who, bend in phrases:
+        pos = int(round(((bar * 16 + st) * step_s) * SR))
+        dur = ln * step_s
+        place(lead_gtr, synth_lead_guitar_note(midi, dur * 1.08, vibrato=(ln >= 4), bend_semi=bend * 0.5), pos, 0.56)
+
+    bass = apply_kick_sidechain(bass, kick_samps, bpm, -3.2)
+    rhythm_stem = drums * 0.90 + bass * 0.88 + add_stereo_reverb(strings, 0.24) * 0.86 + add_stereo_reverb(rhythm_gtr, 0.16) * 0.68
+    lead_stem = (
+        add_stereo_delay(add_stereo_reverb(lead_gtr, 0.26), bpm, 0.75, 0.30, 0.26) * 0.92
+        + add_stereo_reverb(choir, 0.34) * 0.82
+    )
+    return cyclic_loop_fade(rhythm_stem, exact_len), cyclic_loop_fade(lead_stem, exact_len)
+
+
+# ---------------------------------------------------------------------------
+# Track 6: Dying Volcanic Namek Suite (180 BPM, 16 Bars, F# Phrygian Thrash)
+# ---------------------------------------------------------------------------
+def build_dying_namek_stems():
+    bpm = 180.0
+    bars = 16
+    spb = 60.0 / bpm
+    step_s = spb / 4.0
+    exact_len = int(round(bars * 4 * spb * SR))
+    pad_len = exact_len + int(2.0 * SR)
+    rng = np.random.default_rng(208)
+
+    drums = np.zeros((pad_len, 2))
+    bass = np.zeros((pad_len, 2))
+    strings = np.zeros((pad_len, 2))
+    rhythm_gtr = np.zeros((pad_len, 2))
+    lead_gtr = np.zeros((pad_len, 2))
+    brass = np.zeros((pad_len, 2))
+    choir = np.zeros((pad_len, 2))
+
+    kick_clip = synth_kick(0.18)
+    snare_clip = synth_snare(0.20, rng=rng)
+    ch_clip = synth_hihat(False, rng=rng)
+    oh_clip = synth_hihat(True, rng=rng)
+    crash_clip = synth_crash(1.2, rng=rng)
+
+    # Apocalyptic 180 BPM F# Phrygian Dominant thrash progression (F# - G - F# - E | D - C#7)
+    prog = [42, 43, 42, 40, 42, 43, 45, 37, 38, 40, 42, 43, 38, 43, 40, 37]
+    kick_samps = []
+
+    for bar in range(bars):
+        root = prog[bar]
+        bar_t = bar * 16 * step_s
+        if bar in (0, 4, 8, 12):
+            place(drums, crash_clip, int(bar_t * SR), 0.50)
+        for ts in (0, 4, 8, 12):
+            place(drums, synth_timpani(root, 0.36), int(round((bar_t + ts * step_s) * SR)), 0.44)
+        for st in range(16):
+            pos = int(round((bar_t + st * step_s) * SR))
+            # Relentless apocalyptic double-kick thrash!
+            if st in (0, 2, 4, 6, 8, 10, 12, 14):
+                place(drums, kick_clip, pos, 0.92 if st % 4 == 0 else 0.72)
+                kick_samps.append(pos)
+            if st in (4, 12) or (bar in (7, 15) and st in (13, 14, 15)):
+                place(drums, snare_clip, pos, 0.88 if st in (4, 12) else 0.65)
+            if st % 2 == 0:
+                place(drums, oh_clip if st in (6, 14) else ch_clip, pos, 0.28, pan=0.62)
+                place(bass, synth_rock_bass_note(root, step_s * 1.6), pos, 0.74)
+                place(strings, synth_staccato_string(root + 24 + (0 if st % 4 == 0 else 7), step_s * 1.2), pos, 0.32)
+            if st in (0, 6, 12):
+                place(rhythm_gtr, synth_power_chord_guitar(root + 12, step_s * 2.1, palm_mute=False), pos, 0.50)
+            elif st in (2, 3, 4, 8, 9, 10, 14, 15):
+                place(rhythm_gtr, synth_power_chord_guitar(root + 12, step_s * 0.85, palm_mute=True), pos, 0.38)
+        triad = [root + 12, root + 15, root + 19]
+        place(choir, synth_choir_pad(triad, 16 * step_s), int(bar_t * SR), 0.40)
+
+    phrases = [
+        (0, 0, 78, 4, "both", 0), (0, 4, 79, 4, "brass", 0), (0, 8, 82, 4, "lead", 0), (0, 12, 79, 4, "lead", 0),
+        (1, 0, 79, 6, "both", 1), (1, 6, 78, 4, "lead", 0), (1, 10, 73, 6, "brass", 0),
+        (2, 0, 78, 3, "lead", 0), (2, 3, 81, 3, "lead", 0), (2, 6, 85, 4, "both", 0), (2, 10, 86, 6, "both", 1),
+        (3, 0, 85, 4, "brass", 0), (3, 4, 83, 4, "lead", 0), (3, 8, 81, 4, "lead", 0), (3, 12, 79, 4, "brass", 0),
+        (4, 0, 78, 4, "both", 0), (4, 4, 85, 4, "lead", 0), (4, 8, 86, 4, "both", 0), (4, 12, 90, 4, "both", 1),
+        (5, 0, 91, 6, "both", 1), (5, 6, 90, 4, "lead", 0), (5, 10, 86, 6, "brass", 0),
+        (6, 0, 85, 4, "lead", 0), (6, 4, 83, 4, "lead", 0), (6, 8, 81, 4, "brass", 0), (6, 12, 85, 4, "both", 0),
+        (7, 0, 89, 8, "both", 1), (7, 8, 85, 4, "brass", 0), (7, 12, 89, 4, "both", 0),
+        (8, 0, 86, 4, "both", 0), (8, 4, 85, 2, "lead", 0), (8, 6, 86, 2, "lead", 0), (8, 8, 90, 8, "both", 1),
+        (9, 0, 88, 4, "both", 0), (9, 4, 86, 2, "lead", 0), (9, 6, 88, 2, "lead", 0), (9, 8, 92, 8, "both", 1),
+        (10, 0, 93, 6, "both", 1), (10, 6, 90, 4, "lead", 0), (10, 10, 85, 6, "brass", 0),
+        (11, 0, 91, 4, "both", 0), (11, 4, 90, 4, "lead", 0), (11, 8, 86, 8, "both", 0),
+        (12, 0, 86, 4, "both", 0), (12, 4, 90, 4, "lead", 0), (12, 8, 93, 8, "both", 1),
+        (13, 0, 91, 4, "both", 0), (13, 4, 90, 4, "lead", 0), (13, 8, 88, 8, "brass", 0),
+        (14, 0, 88, 4, "both", 0), (14, 4, 90, 4, "both", 0), (14, 8, 93, 8, "both", 1),
+        (15, 0, 89, 8, "both", 1), (15, 8, 85, 4, "brass", 0), (15, 12, 89, 4, "both", 1),
+    ]
+    for bar, st, midi, ln, who, bend in phrases:
+        pos = int(round(((bar * 16 + st) * step_s) * SR))
+        dur = ln * step_s
+        if who in ("lead", "both"):
+            place(lead_gtr, synth_lead_guitar_note(midi, dur * 1.05, vibrato=(ln >= 4), bend_semi=bend * 0.5), pos, 0.56)
+        if who in ("brass", "both"):
+            place(brass, synth_brass_note(midi - 12, dur * 1.02, bright=1.22), pos, 0.54)
+            place(brass, synth_brass_note(midi - 24, dur * 1.02, bright=0.90), pos, 0.34)
+
+    bass = apply_kick_sidechain(bass, kick_samps, bpm, -4.0)
+    rhythm_gtr = apply_kick_sidechain(rhythm_gtr, kick_samps, bpm, -2.2)
+    rhythm_stem = drums * 0.96 + bass * 0.92 + add_stereo_reverb(strings, 0.12) * 0.78 + add_stereo_reverb(rhythm_gtr, 0.08) * 0.88
+    lead_stem = (
+        add_stereo_delay(add_stereo_reverb(lead_gtr, 0.16), bpm, 0.75, 0.25, 0.22) * 0.94
+        + add_stereo_reverb(brass, 0.22) * 0.92
+        + add_stereo_reverb(choir, 0.26) * 0.75
+    )
+    return cyclic_loop_fade(rhythm_stem, exact_len), cyclic_loop_fade(lead_stem, exact_len)
+
+
+# ---------------------------------------------------------------------------
+# Track 7: Sparking! Overdrive Climax Stem (168 BPM, 16 Bars, High-Octane Shred + Choir)
+# ---------------------------------------------------------------------------
+def build_sparking_overdrive_stem():
+    bpm = 168.0
+    bars = 16
+    spb = 60.0 / bpm
+    step_s = spb / 4.0
+    exact_len = int(round(bars * 4 * spb * SR))
+    pad_len = exact_len + int(2.0 * SR)
+    rng = np.random.default_rng(209)
+
+    drums = np.zeros((pad_len, 2))
+    lead_gtr = np.zeros((pad_len, 2))
+    brass = np.zeros((pad_len, 2))
+    choir = np.zeros((pad_len, 2))
+
+    crash_clip = synth_crash(1.25, rng=rng)
+    prog = [40, 40, 36, 38, 40, 41, 43, 35, 36, 38, 40, 40, 45, 36, 38, 35]
+
+    for bar in range(bars):
+        root = prog[bar]
+        bar_t = bar * 16 * step_s
+        if bar % 2 == 0:
+            place(drums, crash_clip, int(bar_t * SR), 0.36)
+        triad = [root + 24, root + 27 if root in (40, 45) else root + 28, root + 31]
+        place(choir, synth_choir_pad(triad, 16 * step_s), int(bar_t * SR), 0.48)
+        # Blistering 8th-note neo-classical shred arpeggios soaring over the battle mix!
+        shred_iv = [24, 28, 31, 36, 31, 28, 31, 36] if root not in (40, 45) else [24, 27, 31, 36, 31, 27, 31, 36]
+        for k in range(8):
+            pos = int(round((bar_t + k * 2 * step_s) * SR))
+            note = root + shred_iv[k] + (12 if bar >= 8 and k >= 4 else 0)
+            place(lead_gtr, synth_lead_guitar_note(note, step_s * 1.95, vibrato=(k == 7), bend_semi=(0.5 if k == 7 else 0)), pos, 0.44)
+        # Triumphant octave brass stabs on beats 1 and 3
+        for st in (0, 8):
+            pos = int(round((bar_t + st * step_s) * SR))
+            place(brass, synth_brass_note(root + 24, step_s * 4.5, bright=1.28), pos, 0.46)
+            place(brass, synth_brass_note(root + 31, step_s * 4.5, bright=1.20), pos, 0.36)
+
+    climax = (
+        drums * 0.45
+        + add_stereo_delay(add_stereo_reverb(lead_gtr, 0.18), bpm, 0.75, 0.28, 0.24) * 0.92
+        + add_stereo_reverb(brass, 0.22) * 0.90
+        + add_stereo_reverb(choir, 0.28) * 0.86
+    )
+    return cyclic_loop_fade(climax, exact_len)
+
+
 def build_all():
     lobby = build_lobby_theme()
     w_rhy, w_lead = build_wasteland_stems()
     n_rhy, n_lead = build_namek_stems()
+    t_rhy, t_lead = build_tournament_stems()
+    tc_rhy, tc_lead = build_time_chamber_stems()
+    dn_rhy, dn_lead = build_dying_namek_stems()
+    sp_climax = build_sparking_overdrive_stem()
     st_fight = build_stinger_fight()
     st_win = build_stinger_victory()
     st_lose = build_stinger_defeat()
 
     outputs = [
-        ("lobby_theme", lobby, -12.0),
-        ("wasteland_rhythm", w_rhy, -11.5),
-        ("wasteland_lead", w_lead, -12.0),
-        ("namek_rhythm", n_rhy, -11.5),
-        ("namek_lead", n_lead, -12.0),
-        ("stinger_fight", st_fight, -10.5),
-        ("stinger_victory", st_win, -11.0),
-        ("stinger_defeat", st_lose, -13.5),
+        ("lobby_theme", lobby, -12.0, 4),
+        ("wasteland_rhythm", w_rhy, -11.5, 4),
+        ("wasteland_lead", w_lead, -12.0, 4),
+        ("namek_rhythm", n_rhy, -11.5, 4),
+        ("namek_lead", n_lead, -12.0, 4),
+        ("tournament_rhythm", t_rhy, -11.5, 4),
+        ("tournament_lead", t_lead, -12.0, 4),
+        ("time_chamber_rhythm", tc_rhy, -11.5, 4),
+        ("time_chamber_lead", tc_lead, -12.0, 4),
+        ("dying_namek_rhythm", dn_rhy, -11.5, 4),
+        ("dying_namek_lead", dn_lead, -12.0, 4),
+        ("sparking_overdrive", sp_climax, -11.0, 4),
+        ("stinger_fight", st_fight, -10.5, 5),
+        ("stinger_victory", st_win, -11.0, 5),
+        ("stinger_defeat", st_lose, -13.5, 5),
     ]
     total_bytes = 0
-    for name, sig, rms_db in outputs:
-        p = master_music_ogg(name, sig, target_rms_db=rms_db)
+    for name, sig, rms_db, qual in outputs:
+        p = master_music_ogg(name, sig, target_rms_db=rms_db, quality=qual)
         sz = os.path.getsize(p)
         total_bytes += sz
         print(f"  {name}.ogg: {len(sig)/SR:.3f}s, {sz/1024:.1f} KB")

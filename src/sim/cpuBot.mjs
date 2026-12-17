@@ -4,15 +4,15 @@
  * Accepts either a continuous `skill01` rating (`0.00..1.00`, driven by `DynamicDifficultyDirector`)
  * or a preset string (`'dynamic'`, `'z_fighter'`, `'super_warrior'`, `'sparking_master'`).
  *
- * Key Fairness Upgrades:
- *  - Evaluates defensive reactions (Guard, Z-Vanish, Beam Counter) ONCE per incoming attack/beam
- *    window after a human-realistic reaction delay instead of re-rolling 60 times/sec!
- *  - Inserts natural post-combo / post-launch breathing pauses so struggling players get clear
- *    windows to recover, charge Ki, land combos, and mount comebacks.
+ * Key Upgrades:
+ *  - Archetypes for all 6 warriors: rushdown_saiyan (Goku), tactical_zoner (Vegeta/Piccolo),
+ *    emperor_overwhelming (Frieza), explosive_prodigy (Gohan), perfect_apex (Cell).
+ *  - Boss Phase 2 aggression patterns, Dying Namek hazard evasion, World Tournament ring-edge
+ *    awareness, Super Perception counters, and smart 2v2 Tag-Switch (<30% HP) + periodic Assists.
  *  - 100% deterministic (uses only `sim.tick`, `sim._cpuState`, and the injected seeded `rng`).
  */
 
-import { vDist, clamp, sampleTerrainHeight, getWaterLevel } from './math3d.mjs';
+import { vDist, clamp, sampleTerrainHeight, getWaterLevel, isOutsideTournamentRing } from './math3d.mjs';
 import { createEmptyInput } from './battleSim.mjs';
 import { getFighterDef } from './fightersData.mjs';
 
@@ -51,6 +51,7 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     // Evaluated ONCE per incoming player melee attack window (no 60Hz compounding!)
     guardChance: lerp(0.08, 0.58, skill01),
     vanishChance: lerp(0.02, 0.48, skill01),
+    perceptionChance: lerp(0.03, 0.34, skill01),
     // Evaluated ONCE per incoming player Super Beam
     beamCounterChance: lerp(0.12, 0.78, skill01),
     // Beam Clash tug-of-war mash frequency per tick (~2.1/s novice -> ~6.3/s master)
@@ -69,7 +70,7 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     awakenHpThreshold: lerp(0.45, 1.0, skill01),
     awakenChance: lerp(0.18, 0.62, skill01),
     offensiveVanishChance: lerp(0.04, 0.36, skill01),
-    // New Sparking combat mechanics scaled smoothly by DDA skill01
+    // Sparking combat mechanics scaled smoothly by DDA skill01
     pursuitChance: lerp(0.14, 0.74, skill01),
     swayChance: lerp(0.05, 0.34, skill01),
     reflectChance: lerp(0.06, 0.50, skill01),
@@ -77,6 +78,7 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     throwTechChance: lerp(0.08, 0.58, skill01),
     ukemiChance: lerp(0.15, 0.82, skill01),
     revengeCounterChance: lerp(0.10, 0.56, skill01),
+    assistCallChance: lerp(0.08, 0.32, skill01),
   };
 }
 
@@ -97,6 +99,7 @@ function getCpuSlotState(sim, slotIdx) {
     st.lastUkemiTick = -999;
     st.lastReflectProjId = '';
     st.lastPursuitStamp = -999;
+    st.lastAssistTryTick = -999;
   }
   return st;
 }
@@ -107,12 +110,32 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
   const rival = sim.fighters[1 - slotIdx];
   if (!me || !rival || sim.matchOver) return inp;
 
-  const cfg = resolveBotProfile(difficultyOrSkill);
+  const baseCfg = resolveBotProfile(difficultyOrSkill);
   const st = getCpuSlotState(sim, slotIdx);
   const def = getFighterDef(me.fighterId);
   const dist = vDist(me.pos, rival.pos);
   const tick = sim.tick;
   const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
+
+  // Apply fighter archetype & Boss Phase 2 behavioral tuning cleanly
+  const isBossPhase2 = slotIdx === 1 && Boolean(sim.bossConfig) && sim.bossPhase >= 2;
+  const cfg = { ...baseCfg };
+  if (def.aiStyle === 'explosive_prodigy') {
+    // Teen Gohan: explosive rushdown bursts, fast dashes, eager awakening
+    cfg.meleeAttackChance = clamp(cfg.meleeAttackChance + 0.08, 0, 0.96);
+    cfg.dashPursuitChance = clamp(cfg.dashPursuitChance + 0.10, 0, 0.96);
+    cfg.awakenHpThreshold = Math.max(cfg.awakenHpThreshold, 0.72);
+  } else if (def.aiStyle === 'perfect_apex') {
+    // Perfect Cell: surgical barrier/beam control, sharper perception & vanish counters
+    cfg.beamFireChance = clamp(cfg.beamFireChance + 0.06, 0, 0.45);
+    cfg.perceptionChance = clamp(cfg.perceptionChance + 0.10, 0, 0.55);
+    cfg.vanishChance = clamp(cfg.vanishChance + 0.06, 0, 0.65);
+  }
+  if (isBossPhase2) {
+    cfg.decisionCadenceTicks = Math.max(4, Math.round(cfg.decisionCadenceTicks * 0.75));
+    cfg.beamFireChance = clamp(cfg.beamFireChance + 0.10, 0, 0.50);
+    cfg.breatherTicks = Math.max(10, Math.round(cfg.breatherTicks * 0.65));
+  }
 
   // 0. FREE ROAM SANDBOX or SMART FREE-FLY EXPLORATION LEASH (let the player fly & blast landmarks in peace!)
   const inFreeRoam = Boolean(sim.freeRoam) || difficultyOrSkill === 'free_roam';
@@ -140,6 +163,21 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       inp.attackPressed = true;
     }
     if (rng() < cfg.clashSurgeProb && me.ki >= 0.45) inp.clashSurge = true;
+    return inp;
+  }
+
+  // 1a. Smart 2v2 Squad Tag-Switch when active HP < 30% and bench partner is healthy & off cooldown!
+  const bench = sim.bench?.[slotIdx];
+  const benchAlive = bench && (bench.hp > 0 || bench.hpStocks > 1);
+  if (
+    benchAlive &&
+    bench.tagCooldownTicks === 0 &&
+    me.hitstunTicks === 0 &&
+    me.state !== 'thrown' &&
+    me.hp < me.maxHp * 0.30 &&
+    (bench.hp > me.hp + 120 || bench.hpStocks > me.hpStocks)
+  ) {
+    inp.tagPressed = true;
     return inp;
   }
 
@@ -178,6 +216,35 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
           inp.ukemiPressed = true;
           return inp;
         }
+      }
+    }
+  }
+
+  // 1c2. World Tournament Ring-Edge Awareness: fly back toward ring center if pushed near/outside ring!
+  if (sim.zoneId === 'tournament') {
+    const nearRingEdge = Math.abs(me.pos.x) > 14.5 || Math.abs(me.pos.z) > 14.5 || isOutsideTournamentRing(me.pos.x, me.pos.z);
+    if (nearRingEdge) {
+      inp.ascend = me.pos.y < 6.0;
+      const toCenterDot = -(me.pos.x * me.facingDir.x + me.pos.z * me.facingDir.z);
+      inp.moveZ = toCenterDot >= 0 ? 1.0 : -1.0;
+      inp.moveX = orbitSign * 0.5;
+      if (isOutsideTournamentRing(me.pos.x, me.pos.z) && me.ki > 0.35) {
+        inp.dash = true;
+      }
+      return inp;
+    }
+  }
+
+  // 1c3. Dying Namek Environmental Hazard Evasion (steer away from imminent lava geysers & lightning!)
+  if (Array.isArray(sim.hazards) && sim.hazards.length > 0) {
+    for (const h of sim.hazards) {
+      const dXZ = Math.hypot(me.pos.x - h.pos.x, me.pos.z - h.pos.z);
+      if (dXZ <= h.radius + 3.2 && (h.warnTicks <= 28 || h.activeTicks > 0)) {
+        inp.ascend = h.kind === 'lava_geyser' && me.pos.y < h.pos.y + 16.0;
+        inp.moveX = orbitSign * 1.0;
+        inp.moveZ = -0.65;
+        if (me.ki >= 0.35 && dXZ <= h.radius + 1.2) inp.dashTap = true;
+        return inp;
       }
     }
   }
@@ -244,6 +311,10 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.vanishPressed = true;
         return inp;
       }
+      if (roll < cfg.beamCounterChance + cfg.vanishChance * 0.5 + cfg.perceptionChance * 0.4 && me.perceptionCooldownTicks === 0) {
+        inp.perceptionHold = true;
+        return inp;
+      }
       if (roll < cfg.beamCounterChance + cfg.vanishChance * 0.5 + cfg.guardChance) {
         st.guardUntilTick = tick + 22;
       }
@@ -254,7 +325,7 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     }
   }
 
-  // 3. Per-Attack Defensive Reaction (Z-Vanish / Guard) — evaluated ONCE per attack step after reaction delay!
+  // 3. Per-Attack Defensive Reaction (Z-Vanish / Super Perception / Sonic Sway / Guard) — evaluated ONCE per attack step!
   const rivalAttacking =
     rival.state === 'attack_rush' || rival.state === 'attack_heavy' || rival.state === 'z_vanish_strike';
   if ((rivalAttacking && dist < 4.5) || me.vanishWindowTicks > 0) {
@@ -269,6 +340,10 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       const roll = rng();
       if ((me.ki >= 0.75 || me.skillStocks >= 1) && roll < cfg.vanishChance) {
         inp.vanishPressed = true;
+        return inp;
+      }
+      if (rival.state === 'attack_heavy' && me.perceptionCooldownTicks === 0 && roll < cfg.vanishChance + cfg.perceptionChance) {
+        inp.perceptionHold = true;
         return inp;
       }
       if (me.swayCooldownTicks === 0 && roll < cfg.vanishChance + cfg.swayChance) {
@@ -325,10 +400,26 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
 
   const isDecisionTick = tick % Math.max(2, cfg.decisionCadenceTicks) === 0;
 
+  // 7b. Periodic 2v2 Tag-Assist call-in at mid-range when target isn't blocking!
+  if (
+    benchAlive &&
+    bench.assistCooldownTicks === 0 &&
+    rival.state !== 'guard' &&
+    dist >= 5.0 &&
+    dist <= 24.0 &&
+    isDecisionTick &&
+    tick - st.lastAssistTryTick > 90
+  ) {
+    st.lastAssistTryTick = tick;
+    if (rng() < cfg.assistCallChance) {
+      inp.assistPressed = true;
+    }
+  }
+
   // 8. Distance-band tactical decisions (paced on decision cadence!)
   if (dist > 22.0) {
     if (isDecisionTick) {
-      if (me.ki >= 2.1 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance) {
+      if ((me.ki >= 2.1 || me.sparkingMode) && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance) {
         inp.beamPressed = true;
         return inp;
       }
@@ -336,18 +427,18 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.specialPressed = true;
         return inp;
       }
-      if (me.ki > 0.7 && rng() < cfg.dashPursuitChance) {
+      if ((me.ki > 0.7 || me.sparkingMode) && rng() < cfg.dashPursuitChance) {
         st.dashUntilTick = tick + Math.round(lerp(18, 42, cfg.skill01));
-      } else if (def.aiStyle === 'tactical_zoner' && me.ki >= 0.8 && rng() < cfg.kiPokeChance) {
+      } else if ((def.aiStyle === 'tactical_zoner' || def.aiStyle === 'perfect_apex') && me.ki >= 0.8 && rng() < cfg.kiPokeChance) {
         inp.kiBlastTap = true;
       }
     }
-    inp.dash = tick < st.dashUntilTick && me.ki > 0.55;
+    inp.dash = tick < st.dashUntilTick && (me.ki > 0.55 || me.sparkingMode);
     inp.moveZ = 1.0;
     inp.moveX = orbitSign * 0.42;
   } else if (dist > 5.0) {
     if (isDecisionTick) {
-      if (me.ki >= 1.8 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.75) {
+      if ((me.ki >= 1.8 || me.sparkingMode) && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.75) {
         inp.beamPressed = true;
         return inp;
       }
@@ -361,13 +452,13 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       }
       if (me.ki >= 0.4 && rng() < cfg.kiPokeChance) {
         inp.kiBlastTap = true;
-      } else if (dist > 11.5 && me.ki > 0.8 && rng() < cfg.dashPursuitChance * 0.75) {
+      } else if (dist > 11.5 && (me.ki > 0.8 || me.sparkingMode) && rng() < cfg.dashPursuitChance * 0.75) {
         st.dashUntilTick = tick + Math.round(lerp(14, 32, cfg.skill01));
       } else if (me.ki > 0.5 && rng() < 0.16 * cfg.skill01) {
         inp.dashTap = true;
       }
     }
-    inp.dash = tick < st.dashUntilTick && me.ki > 0.6;
+    inp.dash = tick < st.dashUntilTick && (me.ki > 0.6 || me.sparkingMode);
     inp.moveZ = 1.0;
     inp.moveX = orbitSign * 0.55;
   } else {
@@ -382,7 +473,7 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       const r = rng();
       if (r < cfg.meleeAttackChance) {
         inp.attackPressed = true;
-        if (me.comboStep >= 4 && cfg.breatherTicks > 18) {
+        if (me.comboStep >= 4 && !me.sparkingMode && cfg.breatherTicks > 18) {
           st.breatherUntilTick = tick + Math.round(cfg.breatherTicks * 0.65);
         }
       } else if (r < cfg.meleeAttackChance + cfg.heavySmashChance) {

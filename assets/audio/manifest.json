@@ -2,12 +2,17 @@
   "version": 2,
   "sampleRate": 44100,
   "sfx": {
+    "ambience_dying_namek": "./assets/audio/sfx/ambience_dying_namek.ogg",
+    "ambience_time_chamber": "./assets/audio/sfx/ambience_time_chamber.ogg",
+    "ambience_tournament": "./assets/audio/sfx/ambience_tournament.ogg",
     "aura_base_loop": "./assets/audio/sfx/aura_base_loop.ogg",
     "aura_ssj_loop": "./assets/audio/sfx/aura_ssj_loop.ogg",
     "beam_charge_deathwave": "./assets/audio/sfx/beam_charge_deathwave.ogg",
     "beam_charge_galick": "./assets/audio/sfx/beam_charge_galick.ogg",
     "beam_charge_kamehameha": "./assets/audio/sfx/beam_charge_kamehameha.ogg",
     "beam_charge_makankosappo": "./assets/audio/sfx/beam_charge_makankosappo.ogg",
+    "beam_charge_masenko": "./assets/audio/sfx/beam_charge_masenko.ogg",
+    "beam_charge_solarkame": "./assets/audio/sfx/beam_charge_solarkame.ogg",
     "beam_clash_cataclysm": "./assets/audio/sfx/beam_clash_cataclysm.ogg",
     "beam_clash_lock": "./assets/audio/sfx/beam_clash_lock.ogg",
     "beam_clash_loop": "./assets/audio/sfx/beam_clash_loop.ogg",
@@ -17,6 +22,8 @@
     "beam_fire_galick": "./assets/audio/sfx/beam_fire_galick.ogg",
     "beam_fire_kamehameha": "./assets/audio/sfx/beam_fire_kamehameha.ogg",
     "beam_fire_makankosappo": "./assets/audio/sfx/beam_fire_makankosappo.ogg",
+    "beam_fire_masenko": "./assets/audio/sfx/beam_fire_masenko.ogg",
+    "beam_fire_solarkame": "./assets/audio/sfx/beam_fire_solarkame.ogg",
     "death_beam_fire": "./assets/audio/sfx/death_beam_fire.ogg",
     "dragon_dash_loop": "./assets/audio/sfx/dragon_dash_loop.ogg",
     "dragon_dash_start": "./assets/audio/sfx/dragon_dash_start.ogg",
@@ -43,6 +50,7 @@
     "ki_hit_explode": "./assets/audio/sfx/ki_hit_explode.ogg",
     "ki_reflect_ping": "./assets/audio/sfx/ki_reflect_ping.ogg",
     "ko_finish_impact": "./assets/audio/sfx/ko_finish_impact.ogg",
+    "lava_geyser": "./assets/audio/sfx/lava_geyser.ogg",
     "melee_clash_cataclysm": "./assets/audio/sfx/melee_clash_cataclysm.ogg",
     "melee_clash_hit": "./assets/audio/sfx/melee_clash_hit.ogg",
     "melee_clash_hit_1": "./assets/audio/sfx/melee_clash_hit_1.ogg",
@@ -63,13 +71,16 @@
     "melee_hit_kick": "./assets/audio/sfx/melee_hit_kick.ogg",
     "melee_whiff_heavy": "./assets/audio/sfx/melee_whiff_heavy.ogg",
     "melee_whiff_light": "./assets/audio/sfx/melee_whiff_light.ogg",
+    "meteor_ultimate": "./assets/audio/sfx/meteor_ultimate.ogg",
     "negative_space_vacuum": "./assets/audio/sfx/negative_space_vacuum.ogg",
     "piccolo_arm_stretch": "./assets/audio/sfx/piccolo_arm_stretch.ogg",
     "projectile_whizby_beam": "./assets/audio/sfx/projectile_whizby_beam.ogg",
     "projectile_whizby_ki": "./assets/audio/sfx/projectile_whizby_ki.ogg",
     "revenge_counter_burst": "./assets/audio/sfx/revenge_counter_burst.ogg",
+    "ring_out": "./assets/audio/sfx/ring_out.ogg",
     "rock_chip": "./assets/audio/sfx/rock_chip.ogg",
     "rock_shatter": "./assets/audio/sfx/rock_shatter.ogg",
+    "shenron_summon": "./assets/audio/sfx/shenron_summon.ogg",
     "sonic_sway_whoosh": "./assets/audio/sfx/sonic_sway_whoosh.ogg",
     "sparking_overdrive": "./assets/audio/sfx/sparking_overdrive.ogg",
     "special_big_bang": "./assets/audio/sfx/special_big_bang.ogg",
@@ -77,7 +88,11 @@
     "special_hellzone_converge": "./assets/audio/sfx/special_hellzone_converge.ogg",
     "special_hellzone_scatter": "./assets/audio/sfx/special_hellzone_scatter.ogg",
     "special_spirit_sphere": "./assets/audio/sfx/special_spirit_sphere.ogg",
+    "stock_break": "./assets/audio/sfx/stock_break.ogg",
+    "super_perception": "./assets/audio/sfx/super_perception.ogg",
     "super_saiyan_transform": "./assets/audio/sfx/super_saiyan_transform.ogg",
+    "tag_assist": "./assets/audio/sfx/tag_assist.ogg",
+    "tag_switch": "./assets/audio/sfx/tag_switch.ogg",
     "terrain_skid": "./assets/audio/sfx/terrain_skid.ogg",
     "terrain_skid_loop": "./assets/audio/sfx/terrain_skid_loop.ogg",
     "throw_launch": "./assets/audio/sfx/throw_launch.ogg",
@@ -118,6 +133,37 @@
       "tracks": {
         "rhythm": "./assets/audio/music/namek_rhythm.ogg",
         "lead": "./assets/audio/music/namek_lead.ogg"
+      }
+    },
+    "dying_namek": {
+      "bpm": 180,
+      "loop": true,
+      "tracks": {
+        "rhythm": "./assets/audio/music/dying_namek_rhythm.ogg",
+        "lead": "./assets/audio/music/dying_namek_lead.ogg"
+      }
+    },
+    "tournament": {
+      "bpm": 164,
+      "loop": true,
+      "tracks": {
+        "rhythm": "./assets/audio/music/tournament_rhythm.ogg",
+        "lead": "./assets/audio/music/tournament_lead.ogg"
+      }
+    },
+    "time_chamber": {
+      "bpm": 156,
+      "loop": true,
+      "tracks": {
+        "rhythm": "./assets/audio/music/time_chamber_rhythm.ogg",
+        "lead": "./assets/audio/music/time_chamber_lead.ogg"
+      }
+    },
+    "sparking_overdrive": {
+      "bpm": 168,
+      "loop": true,
+      "tracks": {
+        "main": "./assets/audio/music/sparking_overdrive.ogg"
       }
     },
     "stinger_fight": {
@@ -252,6 +298,64 @@
       "ukemi": "./assets/audio/voices/frieza/ukemi.ogg",
       "vanish": "./assets/audio/voices/frieza/vanish.ogg",
       "victory": "./assets/audio/voices/frieza/victory.ogg"
+    },
+    "gohan": {
+      "awaken": "./assets/audio/voices/gohan/awaken.ogg",
+      "beam_charge": "./assets/audio/voices/gohan/beam_charge.ogg",
+      "beam_fire": "./assets/audio/voices/gohan/beam_fire.ogg",
+      "deflect": "./assets/audio/voices/gohan/deflect.ogg",
+      "heavy_smash": "./assets/audio/voices/gohan/heavy_smash.ogg",
+      "hit_1": "./assets/audio/voices/gohan/hit_1.ogg",
+      "hit_2": "./assets/audio/voices/gohan/hit_2.ogg",
+      "hit_3": "./assets/audio/voices/gohan/hit_3.ogg",
+      "intro_rival": "./assets/audio/voices/gohan/intro_rival.ogg",
+      "kiai_1": "./assets/audio/voices/gohan/kiai_1.ogg",
+      "kiai_2": "./assets/audio/voices/gohan/kiai_2.ogg",
+      "kiai_3": "./assets/audio/voices/gohan/kiai_3.ogg",
+      "kiai_4": "./assets/audio/voices/gohan/kiai_4.ogg",
+      "ko": "./assets/audio/voices/gohan/ko.ogg",
+      "low_hp": "./assets/audio/voices/gohan/low_hp.ogg",
+      "melee_clash": "./assets/audio/voices/gohan/melee_clash.ogg",
+      "pursuit": "./assets/audio/voices/gohan/pursuit.ogg",
+      "revenge_counter": "./assets/audio/voices/gohan/revenge_counter.ogg",
+      "select": "./assets/audio/voices/gohan/select.ogg",
+      "special": "./assets/audio/voices/gohan/special.ogg",
+      "sway": "./assets/audio/voices/gohan/sway.ogg",
+      "throw": "./assets/audio/voices/gohan/throw.ogg",
+      "ukemi": "./assets/audio/voices/gohan/ukemi.ogg",
+      "vanish": "./assets/audio/voices/gohan/vanish.ogg",
+      "victory": "./assets/audio/voices/gohan/victory.ogg"
+    },
+    "cell": {
+      "awaken": "./assets/audio/voices/cell/awaken.ogg",
+      "beam_charge": "./assets/audio/voices/cell/beam_charge.ogg",
+      "beam_fire": "./assets/audio/voices/cell/beam_fire.ogg",
+      "deflect": "./assets/audio/voices/cell/deflect.ogg",
+      "heavy_smash": "./assets/audio/voices/cell/heavy_smash.ogg",
+      "hit_1": "./assets/audio/voices/cell/hit_1.ogg",
+      "hit_2": "./assets/audio/voices/cell/hit_2.ogg",
+      "hit_3": "./assets/audio/voices/cell/hit_3.ogg",
+      "intro_rival": "./assets/audio/voices/cell/intro_rival.ogg",
+      "kiai_1": "./assets/audio/voices/cell/kiai_1.ogg",
+      "kiai_2": "./assets/audio/voices/cell/kiai_2.ogg",
+      "kiai_3": "./assets/audio/voices/cell/kiai_3.ogg",
+      "kiai_4": "./assets/audio/voices/cell/kiai_4.ogg",
+      "ko": "./assets/audio/voices/cell/ko.ogg",
+      "low_hp": "./assets/audio/voices/cell/low_hp.ogg",
+      "melee_clash": "./assets/audio/voices/cell/melee_clash.ogg",
+      "pursuit": "./assets/audio/voices/cell/pursuit.ogg",
+      "revenge_counter": "./assets/audio/voices/cell/revenge_counter.ogg",
+      "select": "./assets/audio/voices/cell/select.ogg",
+      "special": "./assets/audio/voices/cell/special.ogg",
+      "sway": "./assets/audio/voices/cell/sway.ogg",
+      "throw": "./assets/audio/voices/cell/throw.ogg",
+      "ukemi": "./assets/audio/voices/cell/ukemi.ogg",
+      "vanish": "./assets/audio/voices/cell/vanish.ogg",
+      "victory": "./assets/audio/voices/cell/victory.ogg"
+    },
+    "shenron": {
+      "summon": "./assets/audio/voices/shenron/summon.ogg",
+      "wish_granted": "./assets/audio/voices/shenron/wish_granted.ogg"
     },
     "announcer": {
       "beam_clash": "./assets/audio/voices/announcer/beam_clash.ogg",

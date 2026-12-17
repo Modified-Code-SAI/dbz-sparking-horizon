@@ -5,3 +5,13 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+# AAA Game Studio — Clean GitHub Release Hygiene
+*.blend
+*.blend1
+raw_*.glb
+raw_*.obj
+*.tmp
+.env
+.env.*
+.agents/qa_captures/*.webm
+.agents/qa_captures/motion_frame_*.png

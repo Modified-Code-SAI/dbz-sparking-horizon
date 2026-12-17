@@ -1,11 +1,14 @@
 /**
- * Pure 3D Vector Math, Swept Collision Helpers & Deterministic Dual-Zone
- * Analytical Terrain Heightfields (`wasteland` & `namek`).
+ * Pure 3D Vector Math, Swept Collision Helpers & Deterministic 5-Zone
+ * Analytical Terrain Heightfields (`wasteland`, `namek`, `dying_namek`, `tournament`, `time_chamber`).
  * Shared identically by `src/sim/` physics and Three.js `createOpenWorldTerrain()`.
  */
 
 export const ARENA_HALF_SPAN = 220.0;
 export const SKY_CEILING_Y = 145.0;
+export const TOURNAMENT_RING_HALF_SPAN = 18.0;
+export const TOURNAMENT_RING_OUT_SPAN = 18.2;
+export const TOURNAMENT_RING_DECK_Y = 2.4;
 
 export function v3(x = 0, y = 0, z = 0) {
   return { x, y, z };
@@ -130,21 +133,52 @@ export function pointToSegmentDistance(p, a, b) {
   return { distance: vDist(p, closest), closest, t };
 }
 
+/**
+ * World Tournament Ring-Out boundary predicate.
+ * Returns true whenever (x, z) is outside the 36.4m x 36.4m ring deck perimeter.
+ */
+export function isOutsideTournamentRing(x = 0, z = 0) {
+  return Math.abs(x) > TOURNAMENT_RING_OUT_SPAN || Math.abs(z) > TOURNAMENT_RING_OUT_SPAN;
+}
+
 export function getWaterLevel(zoneId = 'wasteland') {
-  return zoneId === 'namek' ? 0.4 : -1.6;
+  if (zoneId === 'namek' || zoneId === 'dying_namek') return 0.4;
+  if (zoneId === 'tournament' || zoneId === 'time_chamber') return -4.0;
+  return -1.6;
 }
 
 /**
  * Analytical deterministic terrain height shared identically between physics & WebGL terrain mesh.
  * - 'wasteland': Winding Gizard canyon river at y ~ -3.2m (water y = -1.6m),
  *   broad ochre battle plateaus (y = 0.2m..4.8m), and outer canyon rim walls (y = 14m..28m).
- * - 'namek': Luminous Namekian archipelago sea (water y = 0.4m) with 5 grassy island plateaus
- *   (y = 2.4m..9.5m) and shallow turquoise lagoon shoals.
+ * - 'namek' / 'dying_namek': Luminous Namekian archipelago sea / volcanic magma sea (y = 0.4m)
+ *   with 5 island plateaus (y = 2.4m..9.5m) and shallow shoals.
+ * - 'tournament': Flat elevated World Tournament stone ring deck (y = 2.4m inside |x|<=18 && |z|<=18)
+ *   with outer Tenkaichi grounds grass at y = 0.0m.
+ * - 'time_chamber': Infinite flat marble void at y = 0.0m.
  */
 export function sampleTerrainHeight(zoneId = 'wasteland', x = 0, z = 0) {
+  if (zoneId === 'time_chamber') {
+    return 0.0;
+  }
+
+  if (zoneId === 'tournament') {
+    const ax = Math.abs(x);
+    const az = Math.abs(z);
+    if (ax <= TOURNAMENT_RING_HALF_SPAN && az <= TOURNAMENT_RING_HALF_SPAN) {
+      return TOURNAMENT_RING_DECK_Y;
+    }
+    const edgeDist = Math.max(ax, az);
+    if (edgeDist <= TOURNAMENT_RING_OUT_SPAN) {
+      const t = (edgeDist - TOURNAMENT_RING_HALF_SPAN) / (TOURNAMENT_RING_OUT_SPAN - TOURNAMENT_RING_HALF_SPAN);
+      return TOURNAMENT_RING_DECK_Y * (1.0 - clamp(t, 0.0, 1.0));
+    }
+    return 0.0;
+  }
+
   const r = Math.hypot(x, z);
-  if (zoneId === 'namek') {
-    // 5 iconic Namek islands + outer ring islets rising out of emerald sea
+  if (zoneId === 'namek' || zoneId === 'dying_namek') {
+    // 5 iconic Namek islands + outer ring islets rising out of emerald sea (or molten lava in dying_namek)
     const islands = [
       { cx: 0, cz: 0, rx: 40, rz: 36, h: 4.2 },
       { cx: -74, cz: -46, rx: 38, rz: 34, h: 7.4 },

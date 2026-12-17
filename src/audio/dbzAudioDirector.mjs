@@ -8,7 +8,12 @@
 
 const VOICE_PRIORITY = {
   ko: 100,
+  meteor_ultimate: 96,
   fight: 95,
+  shenron_summon: 95,
+  summon: 95,
+  wish_granted: 94,
+  ring_out: 94,
   beam_clash: 94,
   awaken: 92,
   beam_fire: 92,
@@ -16,6 +21,8 @@ const VOICE_PRIORITY = {
   revenge_counter: 90,
   melee_clash: 89,
   guard_crush: 88,
+  stock_break: 88,
+  super_perception: 88,
   counter: 88,
   victory: 85,
   defeat: 85,
@@ -24,8 +31,10 @@ const VOICE_PRIORITY = {
   special: 84,
   intro_rival: 82,
   select: 80,
+  tag_switch: 80,
   throw: 78,
   low_hp: 76,
+  tag_assist: 76,
   pursuit: 74,
   deflect: 72,
   sway: 72,
@@ -34,6 +43,16 @@ const VOICE_PRIORITY = {
   ukemi: 68,
   hit: 65,
   kiai: 35,
+};
+
+const VOICE_CUE_FALLBACKS = {
+  meteor_ultimate: ['beam_fire_ssj', 'beam_fire', 'awaken'],
+  super_perception: ['deflect', 'sway', 'counter'],
+  tag_switch: ['pursuit', 'select', 'intro_rival'],
+  tag_assist: ['special', 'heavy_smash', 'kiai_1'],
+  stock_break: ['hit_1', 'low_hp'],
+  ring_out: ['ko', 'victory'],
+  shenron_summon: ['summon'],
 };
 
 const HIT_INTERRUPTABLE_CUES = new Set([
@@ -64,6 +83,9 @@ const NEGATIVE_SPACE_KEYS = new Set([
   'beam_clash_cataclysm',
   'melee_clash_cataclysm',
   'ko_finish_impact',
+  'stock_break',
+  'meteor_ultimate',
+  'ring_out',
 ]);
 
 const BASE_BUS_GAINS = {
@@ -164,7 +186,62 @@ const SFX_EVENT_TO_KEY = {
   projectile_whizby_ki: 'projectile_whizby_ki',
   projectile_whizby_beam: 'projectile_whizby_beam',
   negative_space_vacuum: 'negative_space_vacuum',
+  // Content Expansion SFX (2v2 Tag, Multi-Stock, Tournament Ring-Out, Super Perception, Meteor Ultimates, Dying Namek, Shenron)
+  tag_switch: 'tag_switch',
+  tag_assist: 'tag_assist',
+  stock_break: 'stock_break',
+  ring_out: 'ring_out',
+  super_perception: 'super_perception',
+  meteor_ultimate: 'meteor_ultimate',
+  lava_geyser: 'lava_geyser',
+  shenron_summon: 'shenron_summon',
+  beam_charge_masenko: 'beam_charge_masenko',
+  beam_fire_masenko: 'beam_fire_masenko',
+  beam_charge_solarkame: 'beam_charge_solarkame',
+  beam_fire_solarkame: 'beam_fire_solarkame',
+  ambience_tournament: 'ambience_tournament',
+  ambience_time_chamber: 'ambience_time_chamber',
+  ambience_dying_namek: 'ambience_dying_namek',
 };
+
+const BATTLE_ZONE_KEYS = new Set(['wasteland', 'namek', 'dying_namek', 'tournament', 'time_chamber']);
+
+const ZONE_BPM_MAP = {
+  lobby: 122,
+  wasteland: 168,
+  namek: 174,
+  dying_namek: 182,
+  tournament: 158,
+  time_chamber: 146,
+  stinger_victory: 136,
+  stinger_defeat: 92,
+};
+
+/**
+ * True velocity-projected Doppler pitch shift ratio: f' = f * (c - vL) / (c - vS),
+ * clamped strictly to [0.65, 1.55] for clean WebAudio playbackRate modulation.
+ */
+export function computeDopplerPitchRatio(sourcePos, sourceVel, listenerPos, listenerVel = null, speedOfSound = 160.0) {
+  const rx = (listenerPos?.x || 0) - (sourcePos?.x || 0);
+  const ry = (listenerPos?.y || 0) - (sourcePos?.y || 0);
+  const rz = (listenerPos?.z || 0) - (sourcePos?.z || 0);
+  const rLen = Math.hypot(rx, ry, rz);
+  if (rLen < 1e-4) {
+    return { approachRatio: 1.0, recedeRatio: 0.86 };
+  }
+  const ux = rx / rLen;
+  const uy = ry / rLen;
+  const uz = rz / rLen;
+  const vS = (sourceVel?.x || 0) * ux + (sourceVel?.y || 0) * uy + (sourceVel?.z || 0) * uz;
+  const vL = (listenerVel?.x || 0) * ux + (listenerVel?.y || 0) * uy + (listenerVel?.z || 0) * uz;
+  const c = Math.max(40.0, speedOfSound);
+  const rawApproach = (c - vL) / Math.max(12.0, c - vS);
+  const rawRecede = (c + vL) / Math.max(12.0, c + Math.abs(vS));
+  return {
+    approachRatio: Math.max(0.65, Math.min(1.55, rawApproach)),
+    recedeRatio: Math.max(0.65, Math.min(1.55, rawRecede)),
+  };
+}
 
 function clamp01(v) {
   return Math.max(0.0, Math.min(1.0, Number.isFinite(v) ? v : 0.0));
@@ -213,26 +290,38 @@ export class DBZAudioDirector {
     this.masterVolGain = null;
     this.masterComp = null;
 
-    // Synchronized music state
+    // Synchronized 4-stem adaptive music state (rhythm, lead, symphonic, Sparking! Overdrive)
     this.musicState = {
       mode: 'silent', // 'silent' | 'lobby' | 'battle' | 'victory' | 'defeat'
       zoneId: 'wasteland',
       bpm: 122,
       intensity: 0.25,
       freeRoam: false,
+      sparkingActive: false,
       activeKey: '',
       nodes: [], // active looping AudioBufferSourceNodes
       rhythmGain: null,
       leadGain: null,
+      symphonicGain: null,
+      overdriveGain: null,
       rhythmFilter: null,
       groupGain: null,
     };
+
+    // Per-arena acoustic reverb & crowd roar state
+    this._reverbNode = null;
+    this._reverbSend = null;
+    this._reverbIrs = new Map();
+    this._activeAcousticZone = 'wasteland';
+    this._crowdRoarEnergy = 0.0;
+    this._volcanicThunderCooldown = 4.0;
 
     // Monophonic voice channels
     this.voiceChannels = {
       slot0: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
       slot1: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
       announcer: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
+      shenron: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
     };
 
     // Continuous global loop rigs (started lazily once buffers decode)
@@ -242,6 +331,9 @@ export class DBZAudioDirector {
       meleeClash: null,
       ambienceWasteland: null,
       ambienceNamek: null,
+      ambienceDyingNamek: null,
+      ambienceTournament: null,
+      ambienceTimeChamber: null,
     };
 
     // Dedicated per-fighter 3D HRTF spatial loop rigs (kept strictly separate from 16-slot transient panner pool!)
@@ -324,26 +416,39 @@ export class DBZAudioDirector {
     this.masterVolGain = masterVol;
     this.masterComp = comp;
 
-    // Short stereo outdoor canyon reverb send for SFX & Voices
+    // Per-arena acoustic convolver reverb send for SFX & Voices (gracefully skipped in headless mocks!)
     let reverbSend = null;
     if (typeof ctx.createConvolver === 'function' && typeof ctx.createBuffer === 'function') {
       try {
         const rev = ctx.createConvolver();
-        const rate = ctx.sampleRate || 44100;
-        const len = Math.floor(rate * 1.35);
-        const ir = ctx.createBuffer(2, len, rate);
-        for (let ch = 0; ch < 2; ch++) {
-          const d = ir.getChannelData(ch);
-          for (let i = 0; i < len; i++) {
-            const t = i / len;
-            d[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 3.0) * 0.38;
+        const buildIr = (durSec, decayPow, amp, dark = false) => {
+          const rate = ctx.sampleRate || 44100;
+          const len = Math.floor(rate * durSec);
+          const ir = ctx.createBuffer(2, len, rate);
+          for (let ch = 0; ch < 2; ch++) {
+            const d = ir.getChannelData(ch);
+            let lp = 0;
+            for (let i = 0; i < len; i++) {
+              const t = i / len;
+              const raw = (Math.random() * 2 - 1) * Math.pow(1 - t, decayPow) * amp;
+              lp = dark ? lp * 0.78 + raw * 0.22 : raw;
+              d[i] = lp;
+            }
           }
-        }
-        rev.buffer = ir;
+          return ir;
+        };
+        this._reverbIrs.set('wasteland', buildIr(1.35, 3.0, 0.38, false));
+        this._reverbIrs.set('namek', buildIr(1.45, 2.8, 0.40, false));
+        this._reverbIrs.set('dying_namek', buildIr(1.85, 2.5, 0.44, true));
+        this._reverbIrs.set('tournament', buildIr(1.65, 2.6, 0.42, false));
+        this._reverbIrs.set('time_chamber', buildIr(2.55, 1.9, 0.48, false));
+        rev.buffer = this._reverbIrs.get('wasteland');
         reverbSend = ctx.createGain();
         reverbSend.gain.value = 0.20;
         reverbSend.connect(rev);
         rev.connect(masterVol);
+        this._reverbNode = rev;
+        this._reverbSend = reverbSend;
       } catch (_) {
         reverbSend = null;
       }
@@ -586,12 +691,37 @@ export class DBZAudioDirector {
     this.manifestLoaded = true;
   }
 
+  setArenaAcousticProfile(zoneId = 'wasteland') {
+    this._activeAcousticZone = zoneId;
+    if (!this.ctx || !this._reverbSend) return;
+    const now = this.ctx.currentTime;
+    const wetMap = {
+      wasteland: 0.20,
+      namek: 0.22,
+      dying_namek: 0.28,
+      tournament: 0.26,
+      time_chamber: 0.34,
+    };
+    const wet = wetMap[zoneId] ?? 0.20;
+    safeParam(this._reverbSend.gain, 'setTargetAtTime', wet, now, 0.12);
+    const ir = this._reverbIrs.get(zoneId) || this._reverbIrs.get('wasteland');
+    if (this._reverbNode && ir && this._reverbNode.buffer !== ir) {
+      try { this._reverbNode.buffer = ir; } catch (_) {}
+    }
+  }
+
+  triggerCrowdRoar(amount = 0.65) {
+    this._crowdRoarEnergy = Math.min(1.0, this._crowdRoarEnergy + Math.max(0.1, amount));
+  }
+
   resolveSfxKey(kind, opts = {}) {
     if (kind === 'beam_charge') {
       const fid = opts.fighterId || 'goku';
       if (fid === 'vegeta') return 'beam_charge_galick';
       if (fid === 'piccolo') return 'beam_charge_makankosappo';
       if (fid === 'frieza') return 'beam_charge_deathwave';
+      if (fid === 'gohan') return opts.isAwakened ? 'beam_charge_kamehameha' : 'beam_charge_masenko';
+      if (fid === 'cell') return 'beam_charge_solarkame';
       return 'beam_charge_kamehameha';
     }
     if (kind === 'beam_fire') {
@@ -599,6 +729,8 @@ export class DBZAudioDirector {
       if (fid === 'vegeta') return 'beam_fire_galick';
       if (fid === 'piccolo') return 'beam_fire_makankosappo';
       if (fid === 'frieza') return 'beam_fire_deathwave';
+      if (fid === 'gohan') return opts.isAwakened ? 'beam_fire_kamehameha' : 'beam_fire_masenko';
+      if (fid === 'cell') return 'beam_fire_solarkame';
       return 'beam_fire_kamehameha';
     }
     if (kind === 'special_fired') {
@@ -606,6 +738,8 @@ export class DBZAudioDirector {
       if (fid === 'vegeta') return 'special_big_bang';
       if (fid === 'piccolo') return 'special_hellzone_scatter';
       if (fid === 'frieza') return 'special_death_ball';
+      if (fid === 'gohan') return this.buffers.sfx.has('beam_fire_masenko') ? 'beam_fire_masenko' : 'special_spirit_sphere';
+      if (fid === 'cell') return this.buffers.sfx.has('beam_fire_solarkame') ? 'beam_fire_solarkame' : 'special_big_bang';
       return 'special_spirit_sphere';
     }
     if (kind === 'melee_whiff') {
@@ -681,8 +815,10 @@ export class DBZAudioDirector {
     src.buffer = buf;
     if (src.playbackRate) {
       if (opts.dopplerSweep) {
-        safeParam(src.playbackRate, 'setValueAtTime', rate * 1.16, now);
-        safeParam(src.playbackRate, 'exponentialRampToValueAtTime', Math.max(0.55, rate * 0.76), now + 0.24);
+        const startRate = Math.max(0.65, Math.min(1.55, opts.dopplerStartRate ?? (rate * 1.16)));
+        const endRate = Math.max(0.65, Math.min(1.55, opts.dopplerEndRate ?? (rate * 0.76)));
+        safeParam(src.playbackRate, 'setValueAtTime', startRate, now);
+        safeParam(src.playbackRate, 'exponentialRampToValueAtTime', endRate, now + 0.24);
       } else {
         src.playbackRate.value = rate;
       }
@@ -747,7 +883,7 @@ export class DBZAudioDirector {
     if (!ch) return false;
 
     const now = this.ctx.currentTime;
-    const spk = channel === 'announcer' ? 'announcer' : (speakerId || 'goku');
+    const spk = channel === 'announcer' ? 'announcer' : channel === 'shenron' ? 'shenron' : (speakerId || 'goku');
     let resolvedCue = cue;
 
     // Canonical Base Vegeta ("Galick Gun") vs Super Saiyan Vegeta ("Final Flash")!
@@ -799,8 +935,18 @@ export class DBZAudioDirector {
       ch.src = null;
     }
 
-    const mapKey = `${spk}/${resolvedCue}`;
-    const buf = this.buffers.voices.get(mapKey);
+    let mapKey = `${spk}/${resolvedCue}`;
+    let buf = this.buffers.voices.get(mapKey);
+    if (!buf && VOICE_CUE_FALLBACKS[resolvedCue]) {
+      for (const fb of VOICE_CUE_FALLBACKS[resolvedCue]) {
+        const candKey = `${spk}/${fb}`;
+        if (this.buffers.voices.has(candKey)) {
+          mapKey = candKey;
+          buf = this.buffers.voices.get(candKey);
+          break;
+        }
+      }
+    }
     if (!buf) return false;
 
     const src = this.ctx.createBufferSource();
@@ -858,35 +1004,36 @@ export class DBZAudioDirector {
   }
 
   // -------------------------------------------------------------------------
-  // Sample-Accurate Synchronized Multi-Stem Music Engine
+  // Sample-Accurate Synchronized 4-Stem Adaptive Music Engine
+  // (rhythm, lead, optional symphonic, optional Sparking! Overdrive climax stem)
   // -------------------------------------------------------------------------
-  setMusicState(mode, { zoneId, intensity, freeRoam } = {}) {
-    if (zoneId) this.musicState.zoneId = zoneId;
+  setMusicState(mode, { zoneId, intensity, freeRoam, sparkingActive } = {}) {
+    if (zoneId) {
+      this.musicState.zoneId = zoneId;
+      this.setArenaAcousticProfile(zoneId);
+    }
     if (intensity !== undefined) this.musicState.intensity = clamp01(intensity);
     if (freeRoam !== undefined) this.musicState.freeRoam = Boolean(freeRoam);
+    if (sparkingActive !== undefined) this.musicState.sparkingActive = Boolean(sparkingActive);
 
     const prevMode = this.musicState.mode;
     const prevKey = this.musicState.activeKey;
     this.musicState.mode = mode;
     this.telemetry.lastMusicMode = mode;
 
+    const zId = this.musicState.zoneId || 'wasteland';
     const targetKey =
       mode === 'lobby'
         ? 'lobby'
         : mode === 'battle'
-          ? (this.musicState.zoneId === 'namek' ? 'namek' : 'wasteland')
+          ? (BATTLE_ZONE_KEYS.has(zId) ? zId : 'wasteland')
           : mode === 'victory'
             ? 'stinger_victory'
             : mode === 'defeat'
               ? 'stinger_defeat'
               : '';
 
-    this.musicState.bpm =
-      targetKey === 'lobby' ? 122 :
-      targetKey === 'wasteland' ? 168 :
-      targetKey === 'namek' ? 174 :
-      targetKey === 'stinger_victory' ? 136 :
-      targetKey === 'stinger_defeat' ? 92 : 0;
+    this.musicState.bpm = ZONE_BPM_MAP[targetKey] || 0;
 
     if (targetKey === prevKey && mode === prevMode && this.musicState.nodes.length > 0) {
       this._updateBattleStemMix();
@@ -901,8 +1048,8 @@ export class DBZAudioDirector {
   }
 
   _onMusicBufferReady(key) {
-    if (!key || key !== this.musicState.activeKey) return;
-    if (this.musicState.nodes.length === 0) {
+    if (!key) return;
+    if (key === this.musicState.activeKey && this.musicState.nodes.length === 0) {
       this._startMusicKey(key);
     }
   }
@@ -916,6 +1063,8 @@ export class DBZAudioDirector {
     this.musicState.groupGain = null;
     this.musicState.rhythmGain = null;
     this.musicState.leadGain = null;
+    this.musicState.symphonicGain = null;
+    this.musicState.overdriveGain = null;
     this.musicState.rhythmFilter = null;
 
     if (oldGroup) {
@@ -928,15 +1077,21 @@ export class DBZAudioDirector {
 
   _startMusicKey(key) {
     if (!this.ctx || !this.buses.music) return;
-    const stems = this.buffers.music.get(key);
+    let stems = this.buffers.music.get(key);
+    // Graceful fallback if new arena stems (dying_namek/tournament/time_chamber) aren't in manifest yet
+    if ((!stems || (BATTLE_ZONE_KEYS.has(key) && (!stems.rhythm || !stems.lead))) && BATTLE_ZONE_KEYS.has(key)) {
+      const fbKey = key === 'dying_namek' ? 'namek' : 'wasteland';
+      stems = this.buffers.music.get(fbKey);
+    }
     if (!stems) return;
 
-    const isLoop = key === 'lobby' || key === 'wasteland' || key === 'namek';
+    const isBattleKey = BATTLE_ZONE_KEYS.has(key);
+    const isLoop = key === 'lobby' || isBattleKey;
     const now = this.ctx.currentTime;
     const startAt = now + 0.025;
 
-    if (key === 'wasteland' || key === 'namek') {
-      if (!stems.rhythm || !stems.lead) return; // Wait until BOTH stems decode so they stay phase-locked!
+    if (isBattleKey) {
+      if (!stems.rhythm || !stems.lead) return;
       const groupGain = this.ctx.createGain();
       groupGain.gain.setValueAtTime(0.001, now);
       safeParam(groupGain.gain, 'linearRampToValueAtTime', 1.0, startAt + 0.38);
@@ -965,15 +1120,49 @@ export class DBZAudioDirector {
       lSrc.connect(leadGain);
       leadGain.connect(groupGain);
 
-      // Start BOTH stems at identical AudioContext timestamp for 0-sample phase drift!
-      rSrc.start(startAt);
-      lSrc.start(startAt);
+      const activeNodes = [rSrc, lSrc];
+
+      // Optional Stem 3: Symphonic layer (phase-locked at identical startAt)
+      let symphonicGain = null;
+      const symBuf = stems.symphonic || null;
+      if (symBuf) {
+        symphonicGain = this.ctx.createGain();
+        symphonicGain.gain.value = 0.0001;
+        const symSrc = this.ctx.createBufferSource();
+        symSrc.buffer = symBuf;
+        symSrc.loop = true;
+        symSrc.connect(symphonicGain);
+        symphonicGain.connect(groupGain);
+        activeNodes.push(symSrc);
+      }
+
+      // Optional Stem 4: Sparking! Overdrive climax stem (phase-locked at identical startAt)
+      let overdriveGain = null;
+      const odEntry = this.buffers.music.get('sparking_overdrive');
+      const odBuf = stems.sparking_overdrive || stems.overdrive || odEntry?.main || odEntry?.overdrive || odEntry?.rhythm || null;
+      if (odBuf) {
+        overdriveGain = this.ctx.createGain();
+        overdriveGain.gain.value = 0.0001;
+        const odSrc = this.ctx.createBufferSource();
+        odSrc.buffer = odBuf;
+        odSrc.loop = true;
+        odSrc.connect(overdriveGain);
+        overdriveGain.connect(groupGain);
+        activeNodes.push(odSrc);
+      }
+
+      // Start ALL battle stems at identical AudioContext timestamp for 0-sample phase drift!
+      for (const node of activeNodes) {
+        node.start(startAt);
+      }
 
       this.musicState.groupGain = groupGain;
       this.musicState.rhythmFilter = rhythmFilter;
       this.musicState.rhythmGain = rhythmGain;
       this.musicState.leadGain = leadGain;
-      this.musicState.nodes = [rSrc, lSrc];
+      this.musicState.symphonicGain = symphonicGain;
+      this.musicState.overdriveGain = overdriveGain;
+      this.musicState.nodes = activeNodes;
       this._updateBattleStemMix();
       return;
     }
@@ -1020,22 +1209,42 @@ export class DBZAudioDirector {
     const now = this.ctx.currentTime;
     const intensity = this.musicState.intensity;
     const freeRoam = this.musicState.freeRoam;
+    const sparking = this.musicState.sparkingActive;
 
     let leadTarget = 0.72;
+    let symTarget = 0.34;
+    let overdriveTarget = 0.0001;
     let cutoffTarget = 17500;
     if (freeRoam) {
       leadTarget = 0.10;
+      symTarget = 0.0001;
+      overdriveTarget = 0.0001;
       cutoffTarget = 2400;
+    } else if (sparking) {
+      leadTarget = 1.0;
+      symTarget = 0.90;
+      overdriveTarget = 1.0;
+      cutoffTarget = 20000;
     } else if (intensity >= 0.80) {
       leadTarget = 1.0;
+      symTarget = 0.82;
+      overdriveTarget = 0.32;
       cutoffTarget = 20000;
     } else if (intensity < 0.45) {
       leadTarget = 0.34;
+      symTarget = 0.12;
+      overdriveTarget = 0.0001;
       cutoffTarget = 11000;
     }
 
     safeParam(this.musicState.leadGain.gain, 'setTargetAtTime', leadTarget, now, 0.25);
     safeParam(this.musicState.rhythmFilter.frequency, 'setTargetAtTime', cutoffTarget, now, 0.28);
+    if (this.musicState.symphonicGain) {
+      safeParam(this.musicState.symphonicGain.gain, 'setTargetAtTime', symTarget, now, 0.28);
+    }
+    if (this.musicState.overdriveGain) {
+      safeParam(this.musicState.overdriveGain.gain, 'setTargetAtTime', overdriveTarget, now, 0.22);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -1137,12 +1346,36 @@ export class DBZAudioDirector {
     const now = this.ctx.currentTime;
     const silentCombat = isAttract || sim.matchOver;
 
-    // 1. Zone Environmental Ambience (Wasteland desert canyon wind vs Planet Namek emerald sea!)
+    // 1. Per-Arena Environmental Ambience & Acoustic Reverb Profiles (all 5 arenas!)
+    const effectiveZone = (sim.zoneId === 'namek' && sim.cataclysmActive) ? 'dying_namek' : (sim.zoneId || 'wasteland');
+    if (effectiveZone !== this._activeAcousticZone) {
+      this.setArenaAcousticProfile(effectiveZone);
+    }
+    this._crowdRoarEnergy = Math.max(0.0, this._crowdRoarEnergy - dt * 0.45);
     const ambW = this._ensureLoop('ambienceWasteland', 'zone_wasteland_ambience', 'ambience');
     const ambN = this._ensureLoop('ambienceNamek', 'zone_namek_ambience', 'ambience');
+    const ambDN = this._ensureLoop('ambienceDyingNamek', 'ambience_dying_namek', 'ambience');
+    const ambT = this._ensureLoop('ambienceTournament', 'ambience_tournament', 'ambience');
+    const ambTC = this._ensureLoop('ambienceTimeChamber', 'ambience_time_chamber', 'ambience');
     const ambLevel = sim.matchOver ? 0.05 : isAttract || freeRoam ? 0.78 : 0.34;
-    if (ambW) safeParam(ambW.gain.gain, 'setTargetAtTime', sim.zoneId === 'wasteland' ? ambLevel : 0.0001, now, 0.35);
-    if (ambN) safeParam(ambN.gain.gain, 'setTargetAtTime', sim.zoneId === 'namek' ? ambLevel : 0.0001, now, 0.35);
+    if (ambW) safeParam(ambW.gain.gain, 'setTargetAtTime', effectiveZone === 'wasteland' ? ambLevel : 0.0001, now, 0.35);
+    if (ambN) safeParam(ambN.gain.gain, 'setTargetAtTime', effectiveZone === 'namek' ? ambLevel : 0.0001, now, 0.35);
+    if (ambDN) safeParam(ambDN.gain.gain, 'setTargetAtTime', effectiveZone === 'dying_namek' ? Math.min(0.88, ambLevel * 1.25) : 0.0001, now, 0.35);
+    if (ambT) {
+      const crowdBoost = effectiveZone === 'tournament' ? Math.min(0.95, ambLevel + this._crowdRoarEnergy * 0.55) : 0.0001;
+      safeParam(ambT.gain.gain, 'setTargetAtTime', crowdBoost, now, 0.22);
+    }
+    if (ambTC) safeParam(ambTC.gain.gain, 'setTargetAtTime', effectiveZone === 'time_chamber' ? ambLevel : 0.0001, now, 0.35);
+
+    if (!silentCombat && effectiveZone === 'dying_namek') {
+      this._volcanicThunderCooldown = Math.max(0, this._volcanicThunderCooldown - dt);
+      if (this._volcanicThunderCooldown <= 0) {
+        this._volcanicThunderCooldown = 4.5 + Math.random() * 5.5;
+        if (this.buffers.sfx.has('lava_geyser')) {
+          this.playSfxBuffer('lava_geyser', null, { intensity: 0.36, playbackRate: 0.78 + Math.random() * 0.16 });
+        }
+      }
+    }
 
     // 2. Per-Fighter 3D HRTF Spatialized Loop Rigs (slot 0 & slot 1 isolated in 3D space!)
     const f0 = sim.fighters[0];
@@ -1286,9 +1519,15 @@ export class DBZAudioDirector {
             if (dist <= 4.5) {
               if (pid) this._obs.whizbyIds.add(pid);
               else this._obs.whizbyObjs.add(p);
-              const spd = p.vel ? Math.hypot(p.vel.x || 0, p.vel.y || 0, p.vel.z || 0) : 38.0;
-              const rate = 0.92 + clamp01(spd / 72.0) * 0.28;
-              if (this.playSfxBuffer('projectile_whizby_ki', p.pos, { intensity: 0.80, playbackRate: rate, dopplerSweep: true })) {
+              // True velocity-projected Doppler formula: f' = f * (c - vL) / (c - vS), clamped [0.65, 1.55]
+              const doppler = computeDopplerPitchRatio(p.pos, p.vel, lp, localF.vel, 160.0);
+              if (this.playSfxBuffer('projectile_whizby_ki', p.pos, {
+                intensity: 0.80,
+                playbackRate: doppler.approachRatio,
+                dopplerSweep: true,
+                dopplerStartRate: doppler.approachRatio,
+                dopplerEndRate: doppler.recedeRatio,
+              })) {
                 this.telemetry.whizbyPlayed++;
               }
             }
@@ -1320,7 +1559,15 @@ export class DBZAudioDirector {
             if (dist <= 4.5) {
               if (bid) this._obs.whizbyIds.add(bid);
               else this._obs.whizbyObjs.add(b);
-              if (this.playSfxBuffer('projectile_whizby_beam', { x: cx, y: cy, z: cz }, { intensity: 0.88, playbackRate: 1.04, dopplerSweep: true })) {
+              const beamVel = { x: ux * 70.0, y: uy * 70.0, z: uz * 70.0 };
+              const doppler = computeDopplerPitchRatio({ x: cx, y: cy, z: cz }, beamVel, lp, localF.vel, 160.0);
+              if (this.playSfxBuffer('projectile_whizby_beam', { x: cx, y: cy, z: cz }, {
+                intensity: 0.88,
+                playbackRate: doppler.approachRatio,
+                dopplerSweep: true,
+                dopplerStartRate: doppler.approachRatio,
+                dopplerEndRate: doppler.recedeRatio,
+              })) {
                 this.telemetry.whizbyPlayed++;
               }
             }
@@ -1403,17 +1650,24 @@ export class DBZAudioDirector {
       this.playSfxBuffer(zKey, sparkPos || localF?.pos || null, { intensity: 0.42 });
     }
 
-    // 8. Adaptive Music Intensity Update
+    // 8. Adaptive 4-Stem Music Intensity & Sparking! Overdrive Escalation Update
     if (this.musicState.mode === 'battle') {
-      const heat = (clashOn || meleeClashOn)
+      const sparkingNow = Boolean(
+        f0?.sparkingMode ||
+        f1?.sparkingMode ||
+        f0?.state === 'meteor_ultimate' ||
+        f1?.state === 'meteor_ultimate'
+      );
+      const heat = (clashOn || meleeClashOn || sparkingNow)
         ? 1.0
-        : (f0?.isAwakened || f1?.isAwakened || f0?.sparkingMode || f1?.sparkingMode)
+        : (f0?.isAwakened || f1?.isAwakened)
           ? 0.88
           : freeRoam
             ? 0.22
             : 0.66;
       this.musicState.intensity = heat;
       this.musicState.freeRoam = Boolean(freeRoam);
+      this.musicState.sparkingActive = sparkingNow;
       this._updateBattleStemMix();
     }
   }

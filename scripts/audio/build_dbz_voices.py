@@ -251,6 +251,117 @@ CHARACTER_SPECS = {
             "victory": ("polished mocking triumph", "Ho ho ho! Truly a pathetic display."),
         },
     },
+    "gohan": {
+        "voice_design": "Fierce determined teenage male anime martial artist, youthful bright passionate tenor voice, courageous and intense, clear studio recording",
+        "anchor_text": "I won't let you hurt anyone else! I am going to unleash all of my hidden power right now!",
+        "edge_voice": "en-US-AndrewNeural",
+        "kokoro_voice": "am_michael",
+        "edge_rate": "+20%",
+        "edge_pitch": "+14Hz",
+        "pitch_shift_st": 1.4,
+        "formant_scale": 1.04,
+        "roar_profile": {
+            "f0_start": 285.0,
+            "f0_peak": 405.0,
+            "f0_end": 320.0,
+            "f1": (790.0, 920.0),
+            "f2": (1320.0, 1540.0),
+            "f3": (2820.0, 3120.0),
+            "growl": 0.20,
+            "breath": 0.22,
+            "drive": 2.1,
+        },
+        "lines": {
+            "select": ("determined heroic youth tone", "I'll protect everyone! Let's go!"),
+            "intro_rival": ("fierce righteous resolve", "I don't want to fight, but I won't let you destroy this world!"),
+            "kiai_1": ("sharp youthful martial shout", "Ha!"),
+            "kiai_2": ("crisp martial shout", "Yah!"),
+            "kiai_3": ("fierce martial shout", "Hiya!"),
+            "kiai_4": ("determined martial shout", "Rah!"),
+            "heavy_smash": ("explosive youthful shout", "Take this!"),
+            "vanish": ("fast agile shout", "Right here!"),
+            "pursuit": ("fierce determined shout", "I won't hold back!"),
+            "melee_clash": ("intense strained shout", "I won't lose!"),
+            "sway": ("focused calm tone", "I saw that!"),
+            "deflect": ("sharp determined bark", "Not a chance!"),
+            "throw": ("intense effort shout", "Out of my way!"),
+            "revenge_counter": ("explosive fierce shout", "Enough!"),
+            "ukemi": ("quick agile recovery", "I'm okay!"),
+            "special": ("heroic fierce callout", "Soaring Dragon Strike!"),
+            "beam_charge": ("intense rising callout", "Ma, sen, ko!"),
+            "beam_fire": ("explosive youthful shout", "Ha!"),
+            "awaken": ("explosive emotional shout", "I won't watch this anymore! Super Saiyan Two!"),
+            "hit_1": ("sharp pain grunt", "Ugh!"),
+            "hit_2": ("impact pain grunt", "Gah!"),
+            "hit_3": ("strained pain grunt", "Nngh!"),
+            "low_hp": ("gritty defiant youth tone", "Dad... lend me your strength!"),
+            "ko": ("defeated anguished shout", "No... I failed!"),
+            "victory": ("relieved warm heroic tone", "It's finally over. Everyone is safe now!"),
+        },
+    },
+    "cell": {
+        "voice_design": "Smooth aristocratic resonant male supervillain, confident deep baritone voice with cold perfectionist menace, clear studio recording",
+        "anchor_text": "Behold the pinnacle of evolution. I am Perfect Cell, and no warrior in the universe can rival me.",
+        "edge_voice": "en-US-SteffanNeural",
+        "kokoro_voice": "am_fenrir",
+        "edge_rate": "+8%",
+        "edge_pitch": "-12Hz",
+        "pitch_shift_st": -1.4,
+        "formant_scale": 0.94,
+        "roar_profile": {
+            "f0_start": 148.0,
+            "f0_peak": 228.0,
+            "f0_end": 168.0,
+            "f1": (600.0, 740.0),
+            "f2": (1060.0, 1240.0),
+            "f3": (2350.0, 2600.0),
+            "growl": 0.34,
+            "breath": 0.20,
+            "drive": 2.3,
+        },
+        "lines": {
+            "select": ("smooth arrogant perfection", "Behold perfection! Shall we begin the Cell Games?"),
+            "intro_rival": ("cold confident menace", "Let us test your limits against the ultimate life form."),
+            "kiai_1": ("sharp arrogant bark", "Hah!"),
+            "kiai_2": ("cold sharp command", "Fool!"),
+            "kiai_3": ("fierce commanding shout", "Die!"),
+            "kiai_4": ("sharp mocking shout", "Weak!"),
+            "heavy_smash": ("brutal arrogant shout", "Know perfection!"),
+            "vanish": ("smooth mocking tone", "Too slow!"),
+            "pursuit": ("delighted menacing tone", "Allow me to finish this!"),
+            "melee_clash": ("fierce resonant shout", "Show me everything!"),
+            "sway": ("smooth mocking chuckle", "How disappointing."),
+            "deflect": ("cold dismissive bark", "Pathetic!"),
+            "throw": ("commanding cruel shout", "Shatter!"),
+            "revenge_counter": ("explosive resonant shout", "Perfect Barrier!"),
+            "ukemi": ("composed arrogant recovery", "Impressive."),
+            "special": ("commanding menacing callout", "Psycho Crash!"),
+            "beam_charge": ("dramatic sinister callout", "Solar Ka, me, ha, me!"),
+            "beam_fire": ("explosive deep shout", "Ha!"),
+            "awaken": ("triumphant sinister shout", "Super Perfect Cell! The entire solar system is mine!"),
+            "hit_1": ("annoyed sharp grunt", "Tch!"),
+            "hit_2": ("harsh impact grunt", "Ghh!"),
+            "hit_3": ("furious pain grunt", "Impossible!"),
+            "low_hp": ("seething arrogant rage", "How dare you push perfection this far!"),
+            "ko": ("shocked anguished roar", "No! I am perfection!"),
+            "victory": ("smooth triumphant menace", "Heh. As expected, perfection always prevails."),
+        },
+    },
+    "shenron": {
+        "voice_design": "Ancient colossal mythical dragon deity, booming cavernous bass voice, majestic and echoing, clear studio recording",
+        "anchor_text": "I am the Eternal Dragon Shenron. Speak your wish now, and it shall be granted.",
+        "edge_voice": "en-US-ChristopherNeural",
+        "kokoro_voice": "am_fenrir",
+        "edge_rate": "-12%",
+        "edge_pitch": "-22Hz",
+        "pitch_shift_st": -3.2,
+        "formant_scale": 0.84,
+        "roar_profile": None,
+        "lines": {
+            "summon": ("booming majestic deity command", "I am the Eternal Dragon! State your wish!"),
+            "wish_granted": ("booming solemn pronouncement", "Your wish has been granted! Farewell!"),
+        },
+    },
     "announcer": {
         "voice_design": "Commanding stadium tournament announcer, booming resonant broadcast baritone voice, dramatic and crystal clear",
         "anchor_text": "Welcome fighters to the World Martial Arts Arena! Prepare for an explosive battle!",
@@ -764,7 +875,7 @@ async def synth_fallback(text, spec, edge_state):
     return raw_y, "kokoro_82m"
 
 
-async def generate_all_voices(fast_fallback=False):
+async def generate_all_voices(fast_fallback=False, speakers_filter=None):
     rng = np.random.default_rng(777)
     edge_state = {"ok": True}
     total_files = 0
@@ -781,6 +892,8 @@ async def generate_all_voices(fast_fallback=False):
 
     with tempfile.TemporaryDirectory(prefix="dbz_vox_anchors_") as anchor_dir:
         for speaker, spec in CHARACTER_SPECS.items():
+            if speakers_filter and speaker not in speakers_filter:
+                continue
             spk_dir = os.path.join(VOICES_DIR, speaker)
             os.makedirs(spk_dir, exist_ok=True)
 
@@ -846,6 +959,37 @@ def write_manifest():
                 "lead": "./assets/audio/music/namek_lead.ogg",
             },
         },
+        "dying_namek": {
+            "bpm": 180,
+            "loop": True,
+            "tracks": {
+                "rhythm": "./assets/audio/music/dying_namek_rhythm.ogg",
+                "lead": "./assets/audio/music/dying_namek_lead.ogg",
+            },
+        },
+        "tournament": {
+            "bpm": 164,
+            "loop": True,
+            "tracks": {
+                "rhythm": "./assets/audio/music/tournament_rhythm.ogg",
+                "lead": "./assets/audio/music/tournament_lead.ogg",
+            },
+        },
+        "time_chamber": {
+            "bpm": 156,
+            "loop": True,
+            "tracks": {
+                "rhythm": "./assets/audio/music/time_chamber_rhythm.ogg",
+                "lead": "./assets/audio/music/time_chamber_lead.ogg",
+            },
+        },
+        "sparking_overdrive": {
+            "bpm": 168,
+            "loop": True,
+            "tracks": {
+                "main": "./assets/audio/music/sparking_overdrive.ogg",
+            },
+        },
         "stinger_fight": {"bpm": 168, "loop": False, "tracks": {"main": "./assets/audio/music/stinger_fight.ogg"}},
         "stinger_victory": {"bpm": 136, "loop": False, "tracks": {"main": "./assets/audio/music/stinger_victory.ogg"}},
         "stinger_defeat": {"bpm": 92, "loop": False, "tracks": {"main": "./assets/audio/music/stinger_defeat.ogg"}},
@@ -884,6 +1028,12 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip VoxCPM2 CUDA synthesis and use edge_tts / Kokoro-82M fallback directly",
     )
+    parser.add_argument(
+        "--speakers",
+        default="",
+        help="Optional comma-separated subset of speakers to synthesize (e.g. gohan,cell,shenron)",
+    )
     args = parser.parse_args()
-    asyncio.run(generate_all_voices(fast_fallback=args.fast_fallback))
+    spk_filter = {s.strip() for s in args.speakers.split(",") if s.strip()} if args.speakers else None
+    asyncio.run(generate_all_voices(fast_fallback=args.fast_fallback, speakers_filter=spk_filter))
     write_manifest()

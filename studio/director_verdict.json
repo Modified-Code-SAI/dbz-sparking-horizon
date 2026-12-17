@@ -1,121 +1,132 @@
 {
-  "audit_round": 11,
-  "round": 11,
+  "schema_version": "13.0",
+  "audit_round": 12,
+  "round": 12,
   "passed": true,
   "approved": true,
   "pass_threshold": {
-    "all_10_booleans_true": true,
     "all_visual_parity_checks_true": true,
+    "all_10_disciplines_implemented": true,
     "min_pillar_score": 8.8,
     "zero_console_errors_and_404s": true,
     "zero_blocking_defects": true
   },
-  "signoff_booleans": {
-    "characters_are_sculpted_3d_meshes_not_primitive_mannequins": true,
-    "gray_clay_turntables_confirm_real_3d_anatomy": true,
-    "environment_uses_sculpted_monoliths_not_macaroni_tubes": true,
-    "ki_aura_and_vfx_are_hollow_crisp_not_milky_shells": true,
-    "ui_is_sleek_intuitive_uncluttered_and_non_verbose": true,
-    "live_3d_title_left_blade_leaves_right_viewport_open": true,
-    "motion_filmstrip_proves_real_dynamic_motion": true,
-    "mobile_390x844_clean_and_playable": true,
-    "bot_100_balance_and_zero_nan_passed": true,
-    "perf_90frame_meets_target_budget": true
-  },
   "visual_parity_checks": {
-    "no_cone_or_box_environment_standins": true,
-    "characters_have_projected_uv_face_and_costume_textures": true,
-    "vistas_match_reference_art_complexity": true,
-    "no_emoji_hud_placeholders": true,
-    "smooth_high_segment_vfx_and_grounded_lighting": true,
+    "all_10_researched_disciplines_traceably_implemented": true,
     "characters_are_sculpted_3d_meshes_not_primitive_mannequins": true,
     "gray_clay_turntables_confirm_real_3d_anatomy": true,
+    "characters_have_projected_uv_face_and_costume_textures": true,
     "environment_uses_sculpted_monoliths_not_macaroni_tubes": true,
+    "no_cone_or_box_environment_standins": true,
+    "vistas_match_reference_art_complexity": true,
     "ki_aura_and_vfx_are_hollow_crisp_not_milky_shells": true,
+    "smooth_high_segment_vfx_and_grounded_lighting": true,
+    "no_limb_or_weapon_clipping_or_inverted_props": true,
+    "no_emoji_hud_placeholders": true,
     "ui_is_sleek_intuitive_uncluttered_and_non_verbose": true,
     "live_3d_title_left_blade_leaves_right_viewport_open": true,
     "motion_filmstrip_proves_real_dynamic_motion": true,
+    "live_internal_browser_play_and_motion_fluidity_verified": true,
     "mobile_390x844_clean_and_playable": true,
     "mobile_390x844_clean_no_sky_seams": true,
     "bot_100_balance_and_zero_nan_passed": true,
-    "perf_90frame_meets_target_budget": true,
-    "no_limb_or_weapon_clipping_or_inverted_props": true,
-    "live_internal_browser_play_and_motion_fluidity_verified": true
+    "perf_90frame_meets_target_budget": true
+  },
+  "discipline_traceability_audit": {
+    "artistic_style_visuals_and_mood": {
+      "implemented": true,
+      "evidence": "src/rendering/fighterView.mjs (applyAnimeCelAndSuperSaiyanShader 3-band stepped cel, createAnimeInkOutlineMaterial BackSide constant-pixel outlines, Kajiya-Kay hair sheen, uBattleDamage scuff shader, <=0.90 skin/armor clamp), src/rendering/worldZones.mjs (5 biome color scripts + Shenron dark-storm altar), src/vfx/dbzShadersAndSpecials.mjs (hollow-core Ki aura); verified in chrome_character_hero.png, chrome_mid_combat_bright.png, reference_vs_chrome_comparison.png (6/6 views pass)."
+    },
+    "graphics_and_rendering_engineering": {
+      "implemented": true,
+      "evidence": "src/rendering/aaa_render_kernel.mjs (WebGLRenderer high-performance, enableSAO=false, NaNSanitizerShader, ACESFilmicToneMapping, UnrealBloomPass threshold=1.08, AdaptiveQualityGovernor), src/rendering/worldZones.mjs (lazy preloadProps/warmAllProps, createSmoothWaterDepthTexture, triggerNamekCataclysm magma morph), src/vfx/dbzShadersAndSpecials.mjs (createRefractionShockwavePool, createVelocitySparkBurstPool, createMeteorUltimatePool); 90f profile 5.04ms avg / 5.5ms p95 at 1600x900."
+    },
+    "modeling_3d_topology_and_asset_craft": {
+      "implemented": true,
+      "evidence": "6 rigged Draco .glb warriors (fighter_goku.glb 10322 tris, fighter_vegeta.glb 10340 tris, fighter_piccolo.glb 10440 tris, fighter_frieza.glb 10590 tris, fighter_gohan.glb 9316 tris w/ COLOR_0, fighter_cell.glb 10260 tris w/ COLOR_0; all skins=1, anims=41, draco=true) + 8 manifest stage props; validate_blender_manifest.py passed 14 GLBs (7.12 MB / 10.00 MB), 0 .blend files in repo, all 6 *_clay_turntable.png renders verified."
+    },
+    "motions_animations_and_combat_feel": {
+      "implemented": true,
+      "evidence": "src/sim/battleSim.mjs (60Hz 3-stock HP, weight-scaled hitstop, 5-8 hit Rush combos, Charged Heavy Smash, 9f Z-Vanish, 12f Super Perception parry, 720t Sparking! Overdrive & Meteor Ultimates, 2v2 Tag-Switch/Tag-Assist, 2-Phase Boss armor/telegraphs) + src/rendering/fighterView.mjs (AAAAnimationController playing 41 GLB clips); 37 distinct clips played & 1000 hit impacts in 100-bot QA."
+    },
+    "ingame_physics_and_movement_dynamics": {
+      "implemented": true,
+      "evidence": "src/sim/battleSim.mjs (PHYSICS: fixedHz=60, gravityGrounded=-28.0, fallGravityMult=1.5, groundSprintMps=12.5, jumpImpulseMps=15.2, flightCruiseMps=21.0, dragonDashMps=42.0, ascendMps=18.5, diveMps=20.5, zStepBurstMps=26.5, knockbackLaunchMps=34.0, wallSplatBouncePending>=20.0, groundBounceThresholdMps=-13.5) + src/sim/math3d.mjs (480x145x480 volume, 5 zone heightfields, isOutsideTournamentRing Ring-Out) + _stepCataclysmHazards."
+    },
+    "systems_and_software_engineering": {
+      "implemented": true,
+      "evidence": "Pure zero-DOM/zero-Three src/sim/ (battleSim.mjs, campaignData.mjs, progression.mjs, dojoTrials.mjs, destruction.mjs, beamClash.mjs, meleeClash.mjs, cpuBot.mjs) with exportSnapshot/applyAuthoritativeSnapshot + src/net/NetClient.mjs & server/multiplayer_server.mjs (WebSocket, WebRTC STUN DataChannel, BroadcastChannel, pvp_1v1/pvp_2v2/coop_boss, host migration, 8s bot backfill, reconcileSnapshot); 65/65 node --test specs pass."
+    },
+    "sound_effects_music_impact_and_mood": {
+      "implemented": true,
+      "evidence": "src/audio/dbzAudioDirector.mjs + scripts/audio/verify_audio_assets.py: 285 verified .ogg assets (9.68 MB), 5-bus WebAudio mixer, 16-slot HRTF PannerNode pool, ConvolverNode arena reverb, computeDopplerPitchRatio (0.65-1.55x), 4-stem phase-locked music + Sparking! Overdrive climax, triggerNegativeSpaceDuck on duckGain, monophonic priority voices for all 6 warriors + Announcer + Shenron."
+    },
+    "ui_ux_styling_utility_and_intuitive_flow": {
+      "implemented": true,
+      "evidence": "src/ui/dbzHud.mjs: Live-3D Asymmetric Left-Blade 6-tab Mode Hub (SAGA, TOURNEY, VERSUS, ONLINE, DOJO, SHENRON) leaving right 65% unobstructed (chrome_ui_hud_menu.png), 3-stock color-layered HP bars + lag trail, compact 2v2 bench partner plates + radial SVG assist ring (chrome_2v2_tournament_hud.png), 8 SVG skill slots, dynamic device glyphs, 7-orb SVG Dragon Radar, emojiHudCount=0, responsive 390x844 mobile UI (chrome_mobile_390x844.png)."
+    },
+    "playability_accessibility_and_usability": {
+      "implemented": true,
+      "evidence": "src/input/gamepadManager.mjs (GamepadManager Xbox/DualSense polling, 0.15 radial deadzones, justPressed edges, dual-rumble playRumble, ACTION_GLYPHS) + src/main.mjs (pointer-lock-free in ?agent=1, mobile touch pad) + src/ui/dbzHud.mjs Esc Accessibility/Comfort Drawer (Deuteranopia/Protanopia/Tritanopia + SVG shapes, shakeScale, fovDeg, rumbleScale, <=3Hz flashReduction, fogRelief, clashHoldAssist)."
+    },
+    "fun_engagement_loops_and_retention_tactics": {
+      "implemented": true,
+      "evidence": "src/sim/dojoTrials.mjs (5-step 60s DOJO_STEPS + 6 COMBO_TRIALS + DojoEvaluator), src/sim/campaignData.mjs (3-arc SAGA_ARCS with 6 main + 3 secret What-If nodes, 8-competitor createTournamentBracket/advanceTournamentBracket), src/sim/progression.mjs (12 Z_CAPSULES + 3-slot deck, 4 repeatable SHENRON_WISHES, v1->v2 migration), all wired live in src/ui/dbzHud.mjs and src/main.mjs."
+    }
   },
   "pillar_scores": {
-    "character_craft_and_shading": 9.0,
-    "environment_and_world_vistas": 9.2,
-    "combat_vfx_and_abilities": 9.2,
-    "ui_ux_and_hud_clarity": 9.2,
-    "camera_and_game_feel": 9.2,
-    "performance_and_stability": 9.8,
-    "reference_parity_overall": 9.0
+    "character_craft_and_shading": 9.2,
+    "environment_and_world_vistas": 9.1,
+    "combat_vfx_and_abilities": 9.3,
+    "ui_ux_and_hud_clarity": 9.3,
+    "camera_and_game_feel": 9.3,
+    "performance_and_stability": 9.7,
+    "reference_parity_overall": 9.1
   },
   "observed_telemetry": {
-    "testsPassed": 31,
+    "testsPassed": 65,
     "testsFailed": 0,
-    "manifestTotalMb": 6.81,
-    "manifestGlbCount": 9,
+    "manifestTotalMb": 7.12,
+    "manifestGlbCount": 14,
+    "diskGlbCount": 15,
+    "diskGlbTotalMb": 7.16,
     "blendFilesRemaining": 0,
+    "audioAssetsVerified": 285,
+    "audioTotalMb": 9.68,
     "episodesRun": 100,
-    "survivalRate": 0.9,
-    "totalDeaths": 10,
+    "survivalRate": 0.81,
     "stalls": 0,
     "nans": 0,
-    "maxZoneDeathShare": 0.2,
-    "distinctClipsPlayed": 24,
-    "whiffVfxCount": 1901,
-    "hitImpactCount": 1271,
-    "audioEventsCount": 3213,
-    "rocksShatteredInBatch": 33,
-    "beamClashCount": 11,
-    "postReloadAvgFrameMs": 0.95,
-    "postReloadP95FrameMs": 1.2,
-    "postReloadFps": 1000,
-    "postReloadDrawCalls": 98,
-    "postReloadTriangles": 482484,
-    "postReloadSpineDistinctQuats": 12,
+    "maxZoneDeathShare": 0.158,
+    "distinctClipsPlayed": 37,
+    "whiffVfxCount": 2303,
+    "hitImpactCount": 1000,
+    "audioEventsCount": 3303,
+    "consoleErrors": 0,
+    "botPerfFps": 148,
+    "botPerfP95FrameMs": 10.1,
+    "botPerfDrawCalls": 106,
+    "botPerfTriangles": 505378,
+    "perf90FrameCount": 90,
+    "avgFrameMs": 5.04,
+    "p95FrameMs": 5.5,
+    "drawCalls": 119,
+    "triangles": 523598,
+    "geometries": 98,
+    "textures": 50,
+    "canvasSize": "1600x900",
+    "motionMeanFrameDelta": 31.04,
+    "motionMaxFrameDelta": 54.51,
     "texturedMeshCount": 60,
     "vistaLayerCount": 9,
     "untexturedPrimitiveCount": 0,
+    "untexturedCharacterCount": 0,
     "emojiHudCount": 0,
-    "minRibbonSegments": 64,
-    "audioPatchesVerified": 19,
-    "audioRuntimeErrors": 0
+    "minRibbonSegments": 48,
+    "referenceViewsPassed": 6,
+    "referenceViewsTotal": 6
   },
-  "round10_defect_resolution_status": {
-    "DEF-R10-01_FRIEZA_MOUTH_AND_CHIN": "RESOLVED: Verified in extracted 512px face atlas, .agents/qa_captures/fighter_faces_audit.png (Row 4), and live Chromium WebGL close-ups (Idle, Beam_Charge, Special_Cast). Crisp dark-violet smirk lips and clean porcelain chin read cleanly with zero chin smear.",
-    "DEF-R10-02_VEGETA_JAW_PINCH_MOUTH_AND_GALICK_GUN": "RESOLVED: Verified in .agents/qa_captures/fighter_faces_audit.png (Row 2 Col 4 Beam_Charge), extracted 512px face atlas, and live Chromium WebGL close-ups. Jawline is completely smooth with zero pinch/fold under Beam_Charge head/torso twist, mouth is sharp, and Galick Gun arms sit cleanly at left waist/flank below chest.",
-    "DEF-R10-03_GOKU_TEMPLE_SPECKLES_BANG_AND_SHOULDER": "RESOLVED: Verified in .agents/qa_captures/fighter_faces_audit.png (Row 1), chrome_character_hero.png, live_title_hub.png, and live Chromium WebGL close-ups (Idle, Beam_Charge, Special_Cast). Temple/ear UV border speckling is eliminated, both eyes read cleanly beneath lifted bangs, and Kamehameha Beam_Charge left shoulder deforms cleanly.",
-    "DEF-R10-04_ABILITY_CLIP_PLAYBACK_TIMING": "RESOLVED: Verified live in Chromium via activeAction.time progression traces: Rush_5_SpinKick advances 0.350->0.552->0.751/0.833s (90.2%), Shift+RMB Beam_Charge reaches 0.419/0.750s (55.8% peak) before Beam_Fire 0.001->0.585/1.000s, and KeyG Special_Cast completes full 0.107->0.385->0.701->1.000/1.000s summon+throw progression cleanly."
-  },
-  "requirements_audit": {
-    "req1_character_faces_and_rigging": "PASS: All 4 fighters (goku, vegeta, piccolo, frieza) display crisp symmetric 512x512 planar anime eyes/brows/nose/mouth inside 2048x2048 single-material watertight atlases with continuous chin-to-occiput Head weighting and zero face twist or jaw pinching across Rest, Idle, Attack_Jab, Beam_Charge, Special_Cast, and 3/4 Clay.",
-    "req2_pc_controls_overhaul": "PASS: Verified live in Chromium \u2014 LMB tap 5-hit Rush combo (Attack_Jab..Rush_5_SpinKick), LMB hold >=175ms Charged Heavy Smash, RMB instant fire + continuous rapid volley across 45px mouse drag, Shift+RMB Super Beam, Alt+RMB Special, Space tap gravity jump vs hold/double-tap 6-DOF flight, Ctrl/C dive, Shift dash/Z-step, E charge, F guard, G special, Q beam, R awaken, Tab Free-Fly, Z zone switch, Esc pause.",
-    "req3_dbz_multi_layered_sfx": "PASS: All 19 playDBZEvent DSP patches + updateContinuousCombatLoops (_auraLoop & _clashLoop) verified live in Chromium WebAudio (ctxState='running', 0 runtime errors).",
-    "req4_canonical_abilities_and_clips": "PASS: All 4 GLBs export 28 clips (incl. Beam_Charge, Beam_Fire, Transform_Awaken, Rush_5_SpinKick, Special_Cast) and calibrated CLIP_TIME_SCALES + clampWhenFinished listener fix execute full canonical pose peaks within sim state windows.",
-    "req5_dbz_physics_engine": "PASS: 31/31 deterministic physics & multiplayer tests pass; 100-episode live Chromium playtest passes with 0 NaNs, 0 stalls, 24 distinct clips, 33 rock shatters, 11 beam clashes, Ground-Bounce crater rebound, Dragon Homing melee step-in, and gravity jump vs 6-DOF flight."
-  },
-  "automated_gates": {
-    "unit_and_multiplayer_tests": "PASSED 31/31 (0 failed, 239.5202ms) via node --test tests/sim.test.mjs tests/multiplayer.test.mjs (exit 0).",
-    "validate_blender_manifest": "PASSED 0 issues across 9 GLB and 0 image assets (6.81 MB / 10.00 MB budget; 0 .blend files in repo; exit 0).",
-    "verify_graphics_vs_reference": "PASSED 5/5 views + motion filmstrip (overall_gameplay hist=0.879, environment_vista hist=0.765, environment_detail hist=0.810, character_hero hist=0.850, character_action_roster hist=0.861; live_motion_filmstrip meanFrameDelta=49.82, maxDelta=63.48; exit 0).",
-    "preproduction_greenlight": "PASSED (exit 0).",
-    "scene_fidelity_audit": "PASSED live in Playwright (ok=true, texturedMeshCount=60, vistaLayerCount=9, untexturedPrimitiveCount=0, untexturedCharacterCount=0, emojiHudCount=0, minRibbonSegments=64).",
-    "bot_playtest_100_episodes_live": "PASSED live in Chromium 1280x720 (episodesRun=100, survivalRate=0.90, totalDeaths=10, stalls=0, nans=0, maxZoneDeathShare=0.20, distinctClipsCount=24, whiffVfxCount=1901, hitImpactCount=1271, audioEventsCount=3213, rocksShattered=33, beamClashCount=11).",
-    "perf_90frame_profile_live": "PASSED live in Chromium 1280x720 (NVIDIA GeForce RTX 4090 Laptop GPU ANGLE D3D11: post-reload avgFrameMs=0.95, p95FrameMs=1.2, fps=1000, drawCalls=98, triangles=482484, distinctSpineQuats=12)."
-  },
-  "live_browser_console_and_network": {
-    "urls_tested": [
-      "http://localhost:4173/ (1280x720 Title Hub -> Free Roam & Combat Controls -> Ability Timing Traces -> 19-Patch WebAudio -> 100-Episode Batch -> 4-Fighter WebGL Face/Pose Close-Ups -> Post-Reload 90f Profile)"
-    ],
-    "console_errors": 0,
-    "console_warnings": 0,
-    "page_errors": 0,
-    "http_4xx_5xx": 0,
-    "total_network_requests_audited": 181,
-    "notes": "Zero console errors, zero console warnings, zero page errors, and zero HTTP 4xx/5xx responses across 181 requests."
-  },
+  "defects": [],
   "blocking_defects": [],
-  "director_notes": "GOLD MASTER APPROVED (Round 11: passed=true, approved=true). All 4 Round 10 blocking defects (DEF-R10-01 Frieza mouth/chin, DEF-R10-02 Vegeta jaw pinch/mouth/Galick Gun pose, DEF-R10-03 Goku temple speckles/bangs/shoulder crease, DEF-R10-04 ability animation timing truncation) are verified resolved in extracted 512px face atlases, .agents/qa_captures/fighter_faces_audit.png, reference_vs_chrome_comparison.png, clay turntables, live Chromium WebGL close-ups, and live activeAction.time telemetry traces. Every automated gate (31/31 tests, 6.81 MB manifest with 0 issues & 0 .blend files, 5/5 reference views + motion filmstrip, preproduction greenlight, 100-episode bot batch with 0 NaNs/0 stalls/24 clips, post-reload 0.95ms avg / 1.2ms p95 / 1000 FPS, and 0 console/network errors across 181 requests) passes cleanly with all 7 pillars >= 9.0/10."
+  "director_notes": "v13.0 Gold Master APPROVED (Round 12: passed=true, approved=true). All 19 visual_parity_checks booleans pass, all 10 researched disciplines are traceably implemented and verified in source + live captures, and all 7 pillars score 9.1-9.7 (>= 8.8). Teen Gohan (9,316 tris, COLOR_0) and Perfect Cell (10,260 tris, COLOR_0) clay turntables confirm authentic sculpted anime anatomy; 2v2 World Tournament HUD, 390x844 mobile portrait, Live-3D Left-Blade Hub, 6-frame motion filmstrip (meanDelta=31.04, maxDelta=54.51), 6/6 reference comparisons, 65/65 tests, 14-GLB manifest (7.12 MB, 0 .blend files), 285 verified audio assets, 100-episode bot QA (0 NaNs, 0 stalls, 0.158 max zone death share, 37 clips, 0 console errors), and 90-frame 1600x900 profile (5.04ms avg, 5.5ms p95) all pass cleanly."
 }

@@ -95,10 +95,10 @@ function createMockAudioContext() {
 const MANIFEST_PATH = path.resolve('assets/audio/manifest.json');
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 
-test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice cues all valid OggS on disk', () => {
+test('1. Audio manifest indexes 107+ SFX, 10 music suites/stingers, and 158+ voice cues all valid OggS on disk', () => {
   assert.equal(MANIFEST.version, 2);
   const sfxKeys = Object.keys(MANIFEST.sfx);
-  assert.ok(sfxKeys.length >= 92, `Expected >= 92 SFX assets, got ${sfxKeys.length}`);
+  assert.ok(sfxKeys.length >= 107, `Expected >= 107 SFX assets, got ${sfxKeys.length}`);
 
   const requiredNewSfx = [
     'melee_hit_jab_1', 'melee_hit_jab_2', 'melee_hit_jab_3',
@@ -111,16 +111,29 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
     'throw_launch', 'revenge_counter_burst', 'terrain_skid_loop', 'terrain_skid',
     'wall_slam_crater', 'ukemi_snap', 'projectile_whizby_ki', 'projectile_whizby_beam',
     'negative_space_vacuum',
+    // Expansion mechanics, Gohan/Cell beams & 3 new stage ambiences
+    'tag_switch', 'tag_assist', 'stock_break', 'ring_out', 'super_perception',
+    'meteor_ultimate', 'lava_geyser', 'shenron_summon',
+    'beam_charge_masenko', 'beam_fire_masenko', 'beam_charge_solarkame', 'beam_fire_solarkame',
+    'ambience_tournament', 'ambience_time_chamber', 'ambience_dying_namek',
   ];
   for (const k of requiredNewSfx) {
     assert.ok(MANIFEST.sfx[k], `Missing required SFX key in manifest: ${k}`);
   }
 
+  for (const mk of ['lobby', 'wasteland', 'namek', 'dying_namek', 'tournament', 'time_chamber', 'sparking_overdrive', 'stinger_fight', 'stinger_victory', 'stinger_defeat']) {
+    assert.ok(MANIFEST.music[mk], `Missing required music entry in manifest: ${mk}`);
+  }
+  for (const paired of ['wasteland', 'namek', 'dying_namek', 'tournament', 'time_chamber']) {
+    assert.ok(MANIFEST.music[paired].tracks.rhythm, `Missing rhythm stem for ${paired}`);
+    assert.ok(MANIFEST.music[paired].tracks.lead, `Missing lead stem for ${paired}`);
+  }
+
   const voiceSpeakers = Object.keys(MANIFEST.voices);
-  assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'frieza', 'goku', 'piccolo', 'vegeta']);
+  assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'cell', 'frieza', 'gohan', 'goku', 'piccolo', 'shenron', 'vegeta']);
 
   const totalVoiceCues = Object.values(MANIFEST.voices).reduce((sum, v) => sum + Object.keys(v).length, 0);
-  assert.ok(totalVoiceCues >= 106, `Expected >= 106 voice cues, got ${totalVoiceCues}`);
+  assert.ok(totalVoiceCues >= 158, `Expected >= 158 voice cues, got ${totalVoiceCues}`);
 
   const requiredWarriorCues = [
     'select', 'intro_rival', 'kiai_1', 'kiai_2', 'kiai_3', 'kiai_4', 'heavy_smash',
@@ -128,13 +141,15 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
     'ukemi', 'special', 'beam_charge', 'beam_fire', 'awaken', 'hit_1', 'hit_2', 'hit_3',
     'low_hp', 'ko', 'victory',
   ];
-  for (const spk of ['goku', 'vegeta', 'piccolo', 'frieza']) {
+  for (const spk of ['goku', 'vegeta', 'piccolo', 'frieza', 'gohan', 'cell']) {
     for (const cue of requiredWarriorCues) {
       assert.ok(MANIFEST.voices[spk][cue], `Missing required voice cue ${spk}/${cue}`);
     }
   }
   assert.ok(MANIFEST.voices.vegeta.beam_charge_ssj);
   assert.ok(MANIFEST.voices.vegeta.beam_fire_ssj);
+  assert.ok(MANIFEST.voices.shenron.summon);
+  assert.ok(MANIFEST.voices.shenron.wish_granted);
   for (const ac of ['fight', 'beam_clash', 'melee_clash', 'guard_crush', 'counter', 'ko', 'victory', 'defeat']) {
     assert.ok(MANIFEST.voices.announcer[ac], `Missing required announcer cue ${ac}`);
   }
@@ -144,7 +159,7 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
     ...Object.values(MANIFEST.music).flatMap((m) => Object.values(m.tracks)),
     ...Object.values(MANIFEST.voices).flatMap((v) => Object.values(v)),
   ];
-  assert.ok(allPaths.length >= 205, `Expected >= 205 total audio files, got ${allPaths.length}`);
+  assert.ok(allPaths.length >= 280, `Expected >= 280 total audio files, got ${allPaths.length}`);
 
   for (const rel of allPaths) {
     const abs = path.resolve(rel.replace(/^\.\//, ''));
@@ -435,17 +450,35 @@ test('5. Adaptive music state machine (122/168/174 BPM phase-locked stems) and r
   assert.equal(tel.music.bpm, 122);
   assert.equal(tel.music.activeSources, 1);
 
-  // Gizard Wasteland 168 BPM (2 synchronized stems started at exact same timestamp!)
+  // Gizard Wasteland 168 BPM (3 synchronized stems: rhythm + lead + sparking_overdrive started at exact same timestamp!)
   audio.setMusicState('battle', { zoneId: 'wasteland', freeRoam: false });
   tel = audio.getAudioTelemetry();
   assert.equal(tel.music.bpm, 168);
-  assert.equal(tel.music.activeSources, 2);
-  const lastTwo = ctx.startedSources.slice(-2);
-  assert.equal(lastTwo[0].startedAt, lastTwo[1].startedAt, 'Rhythm and Lead stems must start at identical sample timestamp');
+  assert.ok(tel.music.activeSources >= 3, `Expected >= 3 phase-locked battle stems (rhythm+lead+overdrive), got ${tel.music.activeSources}`);
+  const lastThree = ctx.startedSources.slice(-3);
+  assert.equal(lastThree[0].startedAt, lastThree[1].startedAt, 'Rhythm and Lead stems must start at identical sample timestamp');
+  assert.equal(lastThree[1].startedAt, lastThree[2].startedAt, 'Lead and Sparking Overdrive stems must start at identical sample timestamp');
 
-  // Planet Namek 174 BPM
+  // Planet Namek 174 BPM + 3 expansion arenas (Dying Namek, Tournament, Time Chamber)
   audio.setMusicState('battle', { zoneId: 'namek', freeRoam: false });
   assert.equal(audio.getAudioTelemetry().music.bpm, 174);
+  audio.setMusicState('battle', { zoneId: 'dying_namek', freeRoam: false });
+  assert.equal(audio.getAudioTelemetry().music.zoneId, 'dying_namek');
+  assert.ok(audio.getAudioTelemetry().music.bpm >= 178);
+  audio.setMusicState('battle', { zoneId: 'tournament', freeRoam: false });
+  assert.equal(audio.getAudioTelemetry().music.zoneId, 'tournament');
+  assert.ok(audio.getAudioTelemetry().music.bpm >= 150);
+  audio.setMusicState('battle', { zoneId: 'time_chamber', freeRoam: false });
+  assert.equal(audio.getAudioTelemetry().music.zoneId, 'time_chamber');
+  assert.ok(audio.getAudioTelemetry().music.bpm >= 140);
+  audio.setMusicState('battle', { zoneId: 'namek', freeRoam: false });
+
+  // Verify Gohan, Cell, and Shenron cues resolve cleanly
+  assert.equal(audio.director.resolveSfxKey('beam_charge', { fighterId: 'gohan' }), 'beam_charge_masenko');
+  assert.equal(audio.director.resolveSfxKey('beam_charge', { fighterId: 'cell' }), 'beam_charge_solarkame');
+  assert.equal(audio.director.playVoice('slot0', 'gohan', 'beam_charge'), true);
+  assert.equal(audio.director.playVoice('slot1', 'cell', 'select'), true);
+  assert.equal(audio.director.playVoice('shenron', 'shenron', 'summon'), true);
 
   // Read-only sim observer triggers heavy charge coil + frame-26 Guard-Crush glint + clash mash pulse
   const sim = new DBZBattleSimulation({ zoneId: 'namek', fighter0: 'goku', fighter1: 'frieza', seed: 404 });

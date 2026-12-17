@@ -178,6 +178,8 @@ def probe_head_and_neck_profile(mesh_obj, fighter_id):
         "vegeta": (0.715, 0.758),
         "piccolo": (0.850, 0.890),
         "frieza": (0.805, 0.845),
+        "gohan": (0.755, 0.805),
+        "cell": (0.765, 0.818),
     }.get(fighter_id, (0.78, 0.86))
 
     best_w = 1e9
@@ -325,6 +327,20 @@ def bake_anatomical_anime_face_all(mesh_obj, h, npf, fighter_id):
             "half_w": 0.078 * (h / 1.64),
             "z0": 0.795 * h,
             "z1": 0.880 * h,
+        },
+        "gohan": {
+            "portrait": os.path.join(gen_dir, "dbz_gohan_input_front.png"),
+            "crop_box": (0.436, 0.188, 0.564, 0.256),
+            "half_w": 0.068 * (h / 1.56),
+            "z0": 0.772 * h,
+            "z1": 0.842 * h,
+        },
+        "cell": {
+            "portrait": os.path.join(gen_dir, "dbz_cell_input_front.png"),
+            "crop_box": (0.430, 0.160, 0.570, 0.244),
+            "half_w": 0.074 * (h / 2.04),
+            "z0": 0.782 * h,
+            "z1": 0.862 * h,
         },
     }
     sp = specs.get(fighter_id)
@@ -548,7 +564,7 @@ cheek_l = bg[int(S*0.56):int(S*0.74), int(S*0.18):int(S*0.34)].reshape(-1, 3)
 cheek_r = bg[int(S*0.56):int(S*0.74), int(S*0.66):int(S*0.82)].reshape(-1, 3)
 cheek_bg = np.concatenate([cheek_l, cheek_r], axis=0)
 lums_bg = 0.299 * cheek_bg[:, 0] + 0.587 * cheek_bg[:, 1] + 0.114 * cheek_bg[:, 2]
-if fid == 'frieza':
+if fid in ('frieza', 'cell'):
     valid_bg = cheek_bg[lums_bg > 150.0]
     target_skin = np.median(valid_bg, axis=0) if len(valid_bg) > 20 else np.array([218.0, 224.0, 232.0], dtype=np.float32)
     # Clean dark Hunyuan3D under-eye & lower-chin speckle artifacts across full 512x512 face canvas!
@@ -598,7 +614,7 @@ mask = np.clip((1.0 - r2) / 0.22, 0.0, 1.0)
 
 # Clean old blurry Hunyuan3D eyes/mouth/temple smudges in bg inside face oval before blending so zero ghost lines peek through!
 bg_lum = 0.299 * bg[:, :, 0] + 0.587 * bg[:, :, 1] + 0.114 * bg[:, :, 2]
-if fid in ('goku', 'vegeta'):
+if fid in ('goku', 'vegeta', 'gohan'):
     old_ghost = (r2 < 0.98) & (yy > 0.20) & (bg_lum < 168.0)
     bg[old_ghost] = target_skin
     outer_hair = (lum_in < 70.0) & ((yy < 0.22) | (r2 > 0.76))
@@ -608,11 +624,12 @@ elif fid == 'piccolo':
     bg[old_ghost] = target_skin
     white_bg = (arr_in.min(axis=2) > 205.0) & ((yy < 0.22) | (r2 > 0.68))
     mask[white_bg] = 0.0
-elif fid == 'frieza':
+elif fid in ('frieza', 'cell'):
     old_ghost = (r2 < 1.15) & (yy > 0.16) & (bg_lum < 198.0)
     bg[old_ghost] = target_skin
     purple_top = (arr_in[:, :, 0] > arr_in[:, :, 1] + 18.0) & (arr_in[:, :, 2] > arr_in[:, :, 1] + 18.0) & (yy < 0.20)
-    mask[purple_top] = 0.0
+    green_helmet = (arr_in[:, :, 1] > arr_in[:, :, 0] + 22.0) & ((yy < 0.22) | (r2 > 0.72))
+    mask[purple_top | green_helmet] = 0.0
 
 mask_pil = Image.fromarray(np.clip(mask * 255.0, 0, 255).astype(np.uint8), mode='L').filter(ImageFilter.GaussianBlur(radius=5.0))
 m = (np.asarray(mask_pil, dtype=np.float32) / 255.0)[:, :, None]
@@ -1061,6 +1078,12 @@ def build_25bone_armature_and_geodesic_weights(mesh_obj, lm, fighter_id):
         body_cy = torso_ys[len(torso_ys) // 2] if torso_ys else 0.0
         add_bone("Tail_01", (0, body_cy + h * 0.07, h * 0.47), (0, body_cy + h * 0.23, h * 0.33), "Hips", False)
         add_bone("Tail_02", (0, body_cy + h * 0.23, h * 0.33), (0, body_cy + h * 0.40, h * 0.18), "Tail_01", True)
+    elif fighter_id == "cell":
+        h = lm["h"]
+        cy = lm["chest_cy"]
+        # 2 articulated rear beetle wing bones parented to Chest so arms NEVER stretch Cell's wings!
+        add_bone("Wing.L", (h * 0.055, cy + h * 0.075, h * 0.70), (h * 0.18, cy + h * 0.16, h * 0.52), "Chest", False)
+        add_bone("Wing.R", (-h * 0.055, cy + h * 0.075, h * 0.70), (-h * 0.18, cy + h * 0.16, h * 0.52), "Chest", False)
 
     bone_segs = {}
     for b in eb:
@@ -1228,6 +1251,17 @@ def build_25bone_armature_and_geodesic_weights(mesh_obj, lm, fighter_id):
                     w["Tail_02"] = b2
             else:
                 w["Tail_02"] = 1.0
+            w_list[i] = w
+            continue
+
+        # 0c. Perfect Cell rear beetle wings: lock cleanly to Wing.L / Wing.R / Chest so arm poses never distort wings!
+        if fighter_id == "cell" and (p.y - lm["chest_cy"]) > 0.085 * h_full and (lm["spine_z"] - 0.06 * bh) <= p.z <= (lm["sh_z"] + 0.07 * bh):
+            is_locked[i] = True
+            w_side = "L" if p.x >= 0.0 else "R"
+            w_t = smoothstep(0.085 * h_full, 0.135 * h_full, p.y - lm["chest_cy"])
+            w[f"Wing.{w_side}"] = w_t
+            if 1.0 - w_t > 0.01:
+                w["Chest"] = 1.0 - w_t
             w_list[i] = w
             continue
 
@@ -1617,6 +1651,10 @@ def author_dbz_animations(arm_obj, fighter_id):
         if "Tail_01" in arm_obj.pose.bones:
             set_pose_rot(arm_obj, "Tail_01", (4 + 6 * s2(t), 0, 10 * c2(t)))
             set_pose_rot(arm_obj, "Tail_02", (5 + 8 * c2(t), 0, 12 * s2(t)))
+        if "Wing.L" in arm_obj.pose.bones:
+            fl = 4.0 + dash * 10.0 + 3.0 * s2(t)
+            set_pose_rot(arm_obj, "Wing.L", (fl * 0.4, 0, fl))
+            set_pose_rot(arm_obj, "Wing.R", (fl * 0.4, 0, -fl))
 
     # 1. Idle (heroic grounded DBZ fighting stance — clenched full-size fists, wide athletic legs!)
     def pose_idle(t):
@@ -2016,6 +2054,16 @@ def author_dbz_animations(arm_obj, fighter_id):
             set_bone_world_dir(arm_obj, "UpperArm.L", (0.58, 0.42, -0.68))
             set_bone_world_dir(arm_obj, "Forearm.L", (0.28, 0.65, -0.70))
             curl_fist(arm_obj, "L", 0.75)
+        elif fighter_id == "gohan":
+            # Iconic Teen Gohan Masenko: both open hands stacked high above forehead!
+            set_pose_rot(arm_obj, "Spine", (-8 * c, 0, 0))
+            set_pose_rot(arm_obj, "Chest", (-6 * c, 0, 0))
+            look_head_neck(arm_obj, -4 * c, 0, 0)
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * 0.56, -0.44, 0.70 + vib))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", (-sgn * 0.48, -0.40, 0.78))
+                set_bone_world_dir(arm_obj, f"Hand.{side}", (-sgn * 0.18, -0.74, 0.64))
+                curl_fist(arm_obj, side, 0.0)
         elif fighter_id == "vegeta":
             # Iconic Galick Gun: twisted proud lean, BOTH hands flared cleanly at Vegeta's left waist/rib flank (chin & chest armor 100% unobstructed!)
             set_pose_rot(arm_obj, "Spine", (-10 * c, 0, -18 * c))
@@ -2179,6 +2227,15 @@ def author_dbz_animations(arm_obj, fighter_id):
                 set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * (0.86 * (1 - rel) + 0.16 * rel), -0.48 - 0.50 * rel, 0.22 * (1 - rel) - 0.14 * rel))
                 set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * (0.80 * (1 - rel) - 0.12 * rel), -0.58 - 0.40 * rel, 0.26 * (1 - rel) - 0.18 * rel))
                 curl_fist(arm_obj, side, 0.0)
+        elif fighter_id == "cell":
+            # Perfect Barrier: wide arrogant chest-out arms-spread energy dome expansion!
+            set_pose_rot(arm_obj, "Spine", (-10 * rel, 0, 0))
+            set_pose_rot(arm_obj, "Chest", (-8 * rel, 0, 0))
+            look_head_neck(arm_obj, 8 * rel, 0, 0)
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * (0.45 * (1 - rel) + 0.92 * rel), -0.70 * (1 - rel) + 0.18 * rel, -0.52 * (1 - rel) + 0.22 * rel))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * (-0.30 * (1 - rel) + 0.88 * rel), -0.64 * (1 - rel) + 0.10 * rel, 0.65 * (1 - rel) + 0.36 * rel))
+                curl_fist(arm_obj, side, 0.15)
         elif fighter_id == "vegeta":
             # Iconic Vegeta Big Bang Attack: rigid upright stance, single straight right arm with vertical flat open palm!
             set_pose_rot(arm_obj, "Spine", (8 * rel, 0, 22 * rel))
@@ -2945,12 +3002,53 @@ def render_4angle_clay_turntable(glb_path, out_png_path, panel_size=448):
     print(f"[RIG_FORGE] Stitched true 4-angle gray-clay QA sheet: {out_png_path}")
 
 
+def bake_vertex_ao(mesh_obj):
+    """Bake sculptural COLOR_0 vertex ambient occlusion (crevice curvature + subtle ground/under-chin AO)
+    in [0.64..1.00] so Three.js PBR/cel shaders render crisp anatomical depth without muddying faces."""
+    me = mesh_obj.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    bm.normal_update()
+
+    zs = [v.co.z for v in bm.verts]
+    lo_z = min(zs) if zs else 0.0
+    hi_z = max(zs) if zs else 1.8
+    h = max(hi_z - lo_z, 0.5)
+
+    vert_ao = {}
+    for v in bm.verts:
+        nbs = [e.other_vert(v) for e in v.link_edges]
+        if nbs:
+            avg_nb = sum((nb.co for nb in nbs), Vector((0, 0, 0))) / float(len(nbs))
+            concavity = max(0.0, (avg_nb - v.co).dot(v.normal))
+            crease_ao = max(0.72, 1.0 - concavity * 18.0)
+        else:
+            crease_ao = 1.0
+        z_t = max(0.0, min(1.0, (v.co.z - lo_z) / h))
+        hemi = 0.86 + 0.14 * (0.5 + 0.5 * v.normal.z)
+        ground = 0.88 + 0.12 * smoothstep(0.0, 0.14, z_t)
+        ao = max(0.64, min(1.0, crease_ao * hemi * ground))
+        vert_ao[v.index] = ao
+    bm.free()
+
+    while me.color_attributes:
+        me.color_attributes.remove(me.color_attributes[0])
+    col_attr = me.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
+    for li, loop in enumerate(me.loops):
+        ao = vert_ao.get(loop.vertex_index, 1.0)
+        col_attr.data[li].color = (ao, ao, ao, 1.0)
+    me.update()
+    print(f"[VERTEX_AO] Baked COLOR_0 vertex AO across {len(me.loops)} corners")
+
+
 def main():
     args = parse_args()
     mesh_obj = normalize_mesh_unwarped(args.src, args.height, args.target_tris, args.id)
     lm = probe_anatomical_landmarks(mesh_obj, args.id)
     arm_obj = build_25bone_armature_and_geodesic_weights(mesh_obj, lm, args.id)
     bake_volumetric_rest_pose(mesh_obj, arm_obj, args.id)
+    bake_vertex_ao(mesh_obj)
     author_dbz_animations(arm_obj, args.id)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -2962,10 +3060,11 @@ def main():
         export_skins=True,
         export_animations=True,
         export_nla_strips=True,
+        export_vertex_color="ACTIVE",
         export_draco_mesh_compression_enable=True,
-        export_draco_mesh_compression_level=5,
+        export_draco_mesh_compression_level=7,
         export_image_format="WEBP",
-        export_image_quality=90,
+        export_image_quality=82,
     )
     print(f"[RIG_FORGE] Exported 25-bone {len(bpy.data.actions)}-clip fighter GLB (AAA v5): {args.out}")
 

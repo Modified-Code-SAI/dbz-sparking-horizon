@@ -1,8 +1,8 @@
 {
   "schema_version": "9.0",
-  "updated_at_utc": "2026-12-16T18:01:23Z",
+  "updated_at_utc": "2026-12-17T06:27:24Z",
   "title": "Dragon Ball Z: Sparking Horizon",
-  "creative_vision": "Third-person 3D semi-open-world online multiplayer and solo VS CPU Dragon Ball Z aerial battleground across destructible Gizard Wasteland and Planet Namek zones with 6-DOF Ki flight, Dragon Dash, Z-Vanish counter chains, Super Saiyan transformations, and mid-air Beam Clashes.",
+  "creative_vision": "Third-person 3D AAA Dragon Ball Z aerial battleground with 6 neural-3D rigged warriors (Goku, Vegeta, Piccolo, Frieza, Teen Gohan, Perfect Cell), 3-stock 1v1 & 2v2 Squad Tag combat, Sparking! Overdrive & Meteor Ultimates, 5 multi-rule arenas with Planet Namek volcanic cataclysm & World Tournament Ring-Outs, 3-Arc Z-Saga Campaign with What-If branches, 8-Bracket Tournament, 7-Dragon-Ball Shenron Wishes & Z-Capsule Decks, 60s Interactive Dojo, Gamepad/KB+M/Touch controls, and Hybrid WS/WebRTC/BroadcastChannel PvP & Co-Op Boss Raids.",
   "engine": "threejs",
   "architectural_decisions": [
     "Rules-Before-Renderer: pure deterministic simulation core (`src/sim/`) verified via unit tests before 3D view layer."
@@ -29,33 +29,33 @@
     },
     "headless_simulation_and_rules_tests": {
       "status": "completed",
-      "summary": "15/15 pure-JS 3D flight, Z-Vanish, Super Saiyan, destruction, and Beam Clash simulation tests passing (131ms)",
-      "updated_at_utc": "2026-12-16T04:06:29Z"
+      "summary": "65/65 unit tests passing (sim, multiplayer, audio) across 6 fighters, 5 stages, 3-stock 2v2 tag, Saga, Tournament, Shenron, Dojo",
+      "updated_at_utc": "2026-12-17T06:23:27Z"
     },
     "external_assets_and_pbr_forge": {
       "status": "completed",
-      "summary": "Validated 9 Draco .glb assets (4 rigged Z/X>=0.82 DBZ warriors with 14 clips + 5 destructible Wasteland/Namek rock & tree formations, 9.35MB/10MB)",
-      "updated_at_utc": "2026-12-16T04:16:39Z"
+      "summary": "14 Draco GLB assets validated (7.12 MB / 10.00 MB): 6 rigged neural-3D warriors (incl. Teen Gohan & Perfect Cell) + 8 stage landmarks + 285 mastered .ogg audio assets",
+      "updated_at_utc": "2026-12-17T06:23:27Z"
     },
     "renderer_vistas_and_vfx_integration": {
       "status": "completed",
-      "summary": "Wired Three.js WebGL2 kernel, dual Wasteland/Namek zones, ReactiveWater, 64-seg ribbons, Beam Clash VFX, spatial audio, WebSocket multiplayer & zero-emoji HUD",
-      "updated_at_utc": "2026-12-16T04:16:39Z"
+      "summary": "5 multi-rule 3D arenas, mid-fight Dying Namek cataclysm, Shenron Altar showcase, cel+battle-damage shaders, Meteor Ultimates, 4-stem adaptive audio, Gamepad & <=18% HUD",
+      "updated_at_utc": "2026-12-17T06:23:27Z"
     },
     "early_internal_browser_playcheck": {
       "status": "completed",
-      "summary": "Verified live internal browser 3D flight, Online Room WebSocket sync, Beam Clash, Planet Namek, 390x844 mobile touch UI & clean post-reload skeletal animation at 196-198 FPS",
-      "updated_at_utc": "2026-12-16T04:41:49Z"
+      "summary": "Live desktop, 390x844 mobile, 2v2 Tag on Tournament Ring, 2-tab room sync (Z-5451) & post-reload verified with 0 console errors & 0 404s",
+      "updated_at_utc": "2026-12-17T06:23:28Z"
     },
     "bot_100_balance_and_perf_profile": {
       "status": "completed",
-      "summary": "100-episode bot playtest passed (survival=78%, 12 clips, 0 console/404/NaN/stall errors, p95=5.5ms)",
-      "updated_at_utc": "2026-12-16T04:41:49Z"
+      "summary": "100-episode bot playtest PASS (survival=81%, 37 clips, 0 stalls/NaNs/errors, p95=5.6 ms)",
+      "updated_at_utc": "2026-12-17T06:23:28Z"
     },
     "adversarial_visual_and_motion_signoff": {
       "status": "completed",
-      "summary": "5/5 Pass 3 visual parity + 8/8 Studio Director checks & 7/7 pillar scores (8.8-9.2) approved",
-      "updated_at_utc": "2026-12-16T05:31:11Z"
+      "summary": "v13.0 Gold Master APPROVED (audit_round=12): 6/6 visual parity, 19/19 checks true, 10/10 disciplines verified, pillars 9.1-9.7/10",
+      "updated_at_utc": "2026-12-17T06:27:24Z"
     }
   },
   "asset_provenance": [
@@ -72,6 +72,20 @@
       "license": "Original Studio Generated Asset",
       "triangles": 7472,
       "recorded_at_utc": "2026-12-16T04:16:39Z"
+    },
+    {
+      "id": "fighter_gohan",
+      "tool": "C:\\GameDev Hunyuan3D-2 + Blender 5.2 Geodesic Rig Draco L7",
+      "license": "Original Studio Generated Asset",
+      "triangles": 9316,
+      "recorded_at_utc": "2026-12-17T06:23:28Z"
+    },
+    {
+      "id": "fighter_cell",
+      "tool": "C:\\GameDev Hunyuan3D-2 + Blender 5.2 Geodesic Rig Draco L7",
+      "license": "Original Studio Generated Asset",
+      "triangles": 10260,
+      "recorded_at_utc": "2026-12-17T06:23:28Z"
     }
   ],
   "open_deficiencies": [],
@@ -108,6 +122,14 @@
       "triangles": 478810,
       "avg_ms": 1.23,
       "p95_ms": 1.6
+    },
+    {
+      "timestamp_utc": "2026-12-17T06:23:27Z",
+      "label": "v13_expansion_live_90f",
+      "draw_calls": 127,
+      "triangles": 496128,
+      "avg_ms": 5.09,
+      "p95_ms": 5.6
     }
   ],
   "reusable_lessons": [
@@ -119,5 +141,108 @@
     "Offset fighter aura PointLights behind torso (never at y+1.25 inside a 1.66m skull), clamp awakened skin/white-armor <=0.90 below HDR bloom threshold, and set uHairMinY above browline (0.838-0.848).",
     "Dynamic neck/skull profiling (probe_head_and_neck_profile) plus pre-smoothing UV-seam welding and 100% rigid Head skinning above sub-chin pivot prevents facial twisting across different character silhouettes (e.g., Frieza tail-shifted spine centroid and varied neck heights).",
     "Seamless Hold-LMB Rush-to-Heavy cancel in battleSim (checking inp.heavyHold after activeEnd) lets single LMB control both instant Rush combos and Charged Heavy Smash without dead inputs, while dedicated RMB fire+hold volley never cancels on mouse movement."
-  ]
+  ],
+  "researched_10_discipline_plan": {
+    "artistic_style_visuals_and_mood": {
+      "latest_methods_and_data": "2025-2026 stylized anime 3D art direction fuses sharp 2D cel-shaded character readability with high-contrast volumetric environments. Core methods include RGBA ILM control maps, custom smoothed/transferred vertex normals on faces to force crisp anime cheek/jaw shadow triangles, vertex-color packed outline thickness weights, dynamic emissive Ki rim-light color bleeding onto fighters and terrain, and multi-stage battle-damage shader scuffing paired with desaturated painterly environment palettes so vibrant fighters pop cleanly at hyper-velocity.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO succeeds by pairing custom anime NPR toon-ramp characters and dramatic emissive Ki rim-lighting with desaturated, atmospheric stages (World Tournament, Wastelands, apocalyptic skies) and progressive battle-damage scuffing and crater VFX. Dragon Ball FighterZ and Guilty Gear Strive set the benchmark for 2D-in-3D clarity using custom facial normals and explicit shadow-color tints, while DBZ: Kakarot anchors huge 3D arena spaces with bold biome color scripts.",
+      "concrete_implementation_plan": "Maintain a unified Sparking! ZERO hybrid cel-anime visual bible across all 6 fighters (Goku, Vegeta, Piccolo, Frieza, Teen Gohan SSJ2, Perfect Cell) and 5 arenas (Gizard Wasteland ochre canyons, Planet Namek emerald-teal sea, Dying Volcanic Namek crimson-ash magma storm, World Tournament sunlit stone stadium, Hyperbolic Time Chamber infinite pearlescent white) with 3-band cel shading, constant-pixel BackSide ink outlines, dynamic Ki Fresnel rim bleed, and progressive uBattleDamage scuffing synced to missing HP/stocks.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQH7PcyNTuGqk_2uIJ1c51q6sJeK4Uyfi6-_O16yvX-MnwtgExPAIlun0bgR50BEFkvxaEQvYiGwi5a1hgbZepxbufq8cF2tgPHpUpAaZ0o9SEjazmDKJLVXieQNk8fLfqh5",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQF7uVgJnrxe71t62ZzNwhdtD0XjLJGkvpcLNpSHaJJJJaCXYsckODhcbULQP_lfjVlArxWwaW84LnWgtmHZfaS7ouFVivipNIkDElxnty3QMP3KybJjcTJHZS47Ee9SnhCNfaJ6Uq1C0BiKukx8DfvV6alVjnq187ssNkEeAt1NiGX6gSa76ORJVA2RAbKWBMsyhoWfrfAAJhC2-os0ICW2",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHOVKjr4P_3LCmzzZ6E_WLNj9ce8xfc-hgN-U76lbVovW52GaK5bYIJdCPcHKZaW8DZ5nPB5d3gHczLwPtDn-jEok9bSEpMHAETYkWnVt7PIRo8aAkYeHZ4SOCTiJCPH8fPScTwhTtdlOGwjrKiNbOAQwhtlW1bKs1qLLYAcpW9S7pP4MHC7iKf2tvd7CqnZebGRVwTEFb2ruG68Rsbw-Uit4ap"
+      ]
+    },
+    "graphics_and_rendering_engineering": {
+      "latest_methods_and_data": "In 2025-2026 Three.js pipelines, WebGPURenderer with automatic WebGL2 fallback, ACESFilmicToneMapping, pre-bloom NaN sanitization, and quantized cel Node/ShaderMaterials paired with camera-distance-clamped BackSide inverted-hull outlines deliver razor-sharp silhouettes without shimmer. Selective HDR bloom (threshold >= 1.08), offline raytraced COLOR_0 vertex AO (0.0 ms runtime cost), texel-snapped stabilized sun shadows, and GPU instanced/pooled VFX meshes sustain locked 60 FPS across desktop and mobile browsers.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO maintains 60 FPS readability across massive destructible arenas via distance-scaled outlines, localized Ki lighting, and tightly thresholded bloom so energy beams flare dramatically without clipping character cel faces. Guilty Gear Strive and DBFZ eliminate jagged outline artifacts on camera zooms by driving extrusion weights from vertex attributes and sharing exact skeletal skinning.",
+      "concrete_implementation_plan": "Use aaa_render_kernel.mjs (WebGPU-detecting / WebGL2 high-performance fallback, enableSAO: false, NaNSanitizerShader, ACESFilmicToneMapping, UnrealBloomPass threshold >= 1.08, AdaptiveQualityGovernor) with fighterView.mjs 3-band cel + BackSide ink outlines + Kajiya-Kay hair sheen + uBattleDamage scuffing, worldZones.mjs lazy GLB prop streaming (< 4 MB initial fetch) + seamless Namek-to-Volcanic magma/sky cataclysm morph, and dbzCombatVfx.mjs pooled air-warp refraction shockwaves, Meteor Ultimates, and <=3Hz comfort-safe impact flashes.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFiTVn_G0CEbOswQGfR4ustNKYDFrf94TiRWhvJi9pYTMV7tcq0yb9s0CLKDGCO6GLbVmSMF02v8a2_tSwQ3DFanlMtdO9NneZaI8LqGF8NskkciAsmB1lbnTyt_XxqFzFZz50=",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFSAvdbAhUytRgubMcaN09Vl1tvGELgDv_aP15oNISCocrK7A6PLh8bR-J1H8S44-TJgmvbJBY_Z-Kfa_nQyLmkBS1W4jN0En-JQm-oS2FKKYR-w2-SuLi8PH6CA44ui9ZEgwxBECvlbjS6sGHzBmLT",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQES6e5Pz57281G6P_YJjmxyq_9NRSzPxIyxYrXLN0720DuLKz2zZo-CeIO_YjD6p48t_QMYgKQswJbre_LGHVXdnSf0ZtB1Bg5EgFgkJRwYInJSZNxiJw_wJmJN3MW99Hh_ohMMral-YZA="
+      ]
+    },
+    "modeling_3d_topology_and_asset_craft": {
+      "latest_methods_and_data": "2025-2026 neural-to-game-ready 3D pipelines generate volumetric base sculptures via Hunyuan3D from clean multi-view sheets, retopologize and geodesic-skin in Blender 5.2 with deformation-ready limb loops and rigid sub-chin facial skinning, bake unified single-material UV atlases + offline raytraced COLOR_0 vertex AO, attach gameplay sockets and UCX convex collision proxies, and compress to binary Draco .glb (level 6-7, 11-14 bit position/normal quantization) with optimized 1024px atlases to fit strict <10 MB web delivery caps.",
+      "successful_genre_examples_and_why": "Dragon Ball FighterZ, Guilty Gear Strive, and Dragon Ball: Sparking! ZERO achieve iconic 360-degree silhouettes through intentional spiky hair geometry (SSJ2 Teen Gohan spikes, Perfect Cell winged carapace/crown), clean contour edge loops, and watertight planar face mapping that stays crisp from every camera angle without clipping during high-speed martial arts.",
+      "concrete_implementation_plan": "Forge Teen Gohan (fighter_gohan.glb) and Perfect Cell (fighter_cell.glb) plus World Tournament Ring, Hyperbolic Time Chamber Temple, and Shenron Altar landmarks via sequential C:\\GameDev RTX 4090 Hunyuan3D + Blender 5.2 rig_and_animate_dbz_fighter.py (gpu-stop.ps1 between GPU passes, Z/X >= 0.66, >= 6,500 tris, 25-bone geodesic rig, 22 martial-arts clips, COLOR_0 vertex AO, gray-clay turntables), and optimize embedded 1024px atlases across all 6 fighters + 8 props so total assets/models/*.glb stays strictly <= 9.6 MB (< 10.0 MB).",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFO0j0yVcsGIZLU7UhcEGr0JjzlVpo5sPvBTDXnupolIPyZoqRDyR5t6dLO1zouEGAUJn8rx5loKfR4SgRP_AauGtQLqY5v2HMF_--839Hc7AYMyNOJu7eZI45qSyFg9sPLAVbk6XBfsTA_xr9bP3WMVrxnAqwHv9r73heNZwT7y8YzNEIdNTprcZyZBi9kqQ==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFynOiAxHPpCZunZE8MkgBFQWulphUQ8myQNp9nhOU2VzMKpHkDBF7vepoQREaKRgxbb7PPFWyCTxy2k_KduUaro6qftgKIGsbeLu_Iu3bDxZcIUJbXTaiLvqyYfpPccgGGXWu_3A==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFzBWHi0XWUWhPF_7PuWK6dGwg3UcUYwJ8KqkuPu1ReALIsBafAScizZedLV7zM9JOEtCvTtQPZTP0ChkJRYvz3K8Wb-KI_Jq-zau4Mgs65PGXesQmgIGj3JQHTUaGbTAQd3CQy3GOIYQ=="
+      ]
+    },
+    "motions_animations_and_combat_feel": {
+      "latest_methods_and_data": "2025-2026 3D arena fighter combat feel relies on discrete 60 Hz frame-locked combat windows paired with deterministic simulation-level hitstop freezes and anti-mash defensive lockouts. Sparking! ZERO benchmarks combine 3-4 frame Super Counters, Sonic Sway Ki-drain parries, Super Perception heavy/beam counters, directional Rush branches (Lift Strike, Rolling Hammer, Leg Sweep), weight-scaled 2-14 tick hitstop, and FighterZ-style 2v2 tag/assist cooldown pacing with blockstun pause.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO modernizes Budokai Tenkaichi 3's tactile rush-step-vanish rhythm with multi-bar health stocks, Sparking! Overdrive hyper-rushes, and Meteor Ultimates, while Dragon Ball FighterZ perfected 2v2/3v3 squad pacing through explicit assist archetypes, snap-in tag chase kicks, and balanced cooldown rules preventing infinite lockdown.",
+      "concrete_implementation_plan": "Extend src/sim/battleSim.mjs at 60 Hz with 3-bar multi-stock HP (default 1 in legacy bare tests, 3 in live modes), weight-scaled hitstop (3f jabs -> 12f heavy -> 20f Meteor Ultimate), directional Rush branching (Lift Strike, Rolling Hammer spin-behind, Ground-Slash), Sparking! Overdrive (720 ticks unlocking 8-10 hit hyper-rushes & Meteor Ultimates), 12f Super Perception heavy/beam parry, and 2v2 Squad Tag-Switch & Tag-Assist cameo strikes with bench recoverable HP regen and cooldown tracking.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGe_I8OcJZOGUAhk0D-QsgpovX3q13eP_iUnGHKRNGDnsBHt4ueCnvqqy7RlRgwU6xDDn0zmFZmhNLWfdoO_gbBwCYD_GREH9OP725LG57Ub3I4AMbd4TV6Yk6H8Lru1MXdr4cWfk-eKtHU84MM8q8dQGbD5vISZf2XxLI43Mc=",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGwg5dDMBaNTQo3vzNKIEGjhcS0PupgIZi-eY-DDnytKD417AiJ-s9OK2ud1EOM7PysDjJe6BNLnX1qKtNkJ9DOjvv_VDtse8UBOjXUI4t-8wAnH4PvOww6PEsc6ANHXr-gXXD-20H72oOnZJZbmkb_fUyRYRX2cg==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHyjOy6HnvaYZ6Lt5Q0SqBWL64l7BhC26LPruFGgrwXNdkI772LLpd_54FxmOCWo-5E1TuyAIqq_zU1wWPc_NCZdo_Okc-f-r8kUxURIKndqmbxgX6Hu2ekzkPHBWIu_cS-6gwj9bkFJQjWIrboNRIlzUQMnC8rCHn4GZoytrWXAmpD495A6ZxfzjjLNf_5hm0="
+      ]
+    },
+    "ingame_physics_and_movement_dynamics": {
+      "latest_methods_and_data": "Modern 3D anime arena flight and knockback physics blend arcadey homing vectors with deterministic boundary and destructible collisions: distance-scaled Z-Burst Dash arcs curving behind opponents, Wall-Splat rock/cliff impact bounces above 20-22 m/s that open Dragon Homing pursuit windows, elevated World Tournament Ring-Out boundary checks, and seeded deterministic environmental hazards (volcanic lava geysers and lightning columns).",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO and Budokai Tenkaichi 3 excel at kinetic spatial storytelling because knockbacks physically smash fighters through rock formations with restitution bounces while the World Tournament stage turns spatial ring positioning into an electrifying Ring-Out win condition.",
+      "concrete_implementation_plan": "Extend PHYSICS in src/sim/battleSim.mjs and src/sim/math3d.mjs with Wall-Splat collision bounce stun against intact formations/arena walls (speed >= 20 m/s), distance-scaled Z-Burst flanking, elevated 36m x 36m World Tournament Ring deck (y = 2.4m) with deterministic Ring-Out floor detection outside |x| > 18.2 || |z| > 18.2, flat pearlescent Hyperbolic Time Chamber floor, and seeded Mulberry32 Dying Volcanic Namek lava geysers and lightning hazards with 45f telegraphs.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGE9LZLMO0WEt_dKvuCf_jwMfdrMpEK7Z9NjNbu6dCL12uxtoBdUA-bP0ZLyBTwtZLJ676qN6pUc5ylRn593Ml-GYWXFiaStvw6bdK367KdaUGUtChj7ZPPmczD1mJbERaxPcU7J9A2m_Rd1ei62TmlqYM8LPb1YntZYQ==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHm0y6P34cX0cpisYYo6unaZd7n3Bhg9GxFHbcawh6eD6dUw4VYv6mouvMkZfFoo3z6_lvzOWEXX_zXC6ImvrhQPnjksUZ82XeYXizCWDMTHMAr6WbTGm6dRM2pfTiTNPCBolFOIIjS6MZ4rhtkt3SaWoBSakDKOzCDssOxIfsAfGE85usQRjTaFSQUsTQ5uNJs",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEDcmLzkjI_kJhBdIxkKJvss0wzYdoc7B8fiJ8RPvSzcnTTR_DHt4TooNG-3aLRcfJqSYZu8wZ7nwcanlBl947AHofaIdUrF7L9EmSlk3n7nwk_fYWZsrykL8Af3VWUsTS9lK4hxuEPXAD5yQ3C0qcAYWWmbgiQNRsUJPJNJMnY_GMsS6EonQ2F3szx9g=="
+      ]
+    },
+    "systems_and_software_engineering": {
+      "latest_methods_and_data": "Browser fighting-game networking combines fixed 60 Hz deterministic simulation (zero DOM/Three.js imports, seeded PRNG, snapshot serialization) with hybrid multi-tier transport: WebSocket room relay primary, WebRTC RTCDataChannel with public STUN for P2P / static-host play, BroadcastChannel for zero-server multi-tab local sync, client-side input prediction + snapshot reconciliation, disconnect host-migration/CPU takeover, and automated bot backfill.",
+      "successful_genre_examples_and_why": "Dragon Ball FighterZ's rollback/prediction netcode overhaul proved that keeping simulation deterministic and strictly separated from rendering enables smooth high-speed tag/vanish play online, while resilient fallback transports guarantee players on static deployments never hit dead lobbies.",
+      "concrete_implementation_plan": "Keep 100% of 3-stock, 2v2 bench, Boss Phase, Ring-Out, and Dying Namek Cataclysm logic inside pure zero-DOM src/sim/ modules with full exportSnapshot/applyAuthoritativeSnapshot coverage. Upgrade src/net/NetClient.mjs and server/multiplayer_server.mjs for 1v1 PvP, 2v2 Squad Tag PvP, and 2P Co-Op Boss Raids over Hybrid WebSocket + WebRTC STUN DataChannel + BroadcastChannel fallback with client prediction, host-migration/CPU takeover, and 8s Quick-Match bot backfill, verified by 28+ node --test specs.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHtBeh_ySMO_TtNx1YVoJ9VpeAfFBMrBA3tNR5bRAlzqkri9ky96MpYbHFNjjcTjzcG-qn72u7tyhmjSgu8i6BU6CVE698Z0bMWL72eZmcklbkhWoTAQsGj",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEBa_Zzv2Oi-BlBkkNk4x3iP4Yr8T6mJ83MvcjaxCtpUEJd_-yd__aG3zExoMDnaIKYzm0L3Kv_-iAwn55tlxG_977xfeRQVJ7XsQ1-LWDvMHl4_8Ra6KM9mXLmAV_SNoOHksM47BokeBd-nTbzBL-xM-NztZgVbd9Gwd9eU_GCGZOK3HI",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHxbmwg3KXwWpD8x2p1BfsHSiIjn-zL4iSgvENvzGoncGnRDTRadozSnE2stvArXBluPG2CH0MpwgUkaRec1xkGCiyH6rKesTSvNWBEt3X9OZa5Lz9gwuEV_SzNzmo75T2H_iPjEfKMudBSJC1OabsCJbXyKouerIr0OZyTRuzKXagkJQ=="
+      ]
+    },
+    "sound_effects_music_impact_and_mood": {
+      "latest_methods_and_data": "Modern 2025-2026 Web Audio API 3D game architectures pair HRTF PannerNode spatialization and a shared Aux Send/Return ConvolverNode reverb bank with manual velocity-projected Doppler calculation (f' = f * (c - v_listener_proj) / (c - v_source_proj) clamped 0.65-1.55x), phase-locked vertical multi-stem music launched at identical AudioContext timestamps with click-free GainNode ramps, and event-driven sidechain ducking on dedicated music/ambience duckGain buses.",
+      "successful_genre_examples_and_why": "Hidenori Arai's classic DBZ sound design (Fizz Sound Creation) and Dragon Ball: Sparking! ZERO prove that visceral anime combat requires 4-layer impact stacking (transient crack, body thud, 40-80 Hz sub drop, electrical/ki sweetener), 50ms negative-space micro-ducking before cataclysmic blasts, and monophonic priority voice interruption so callouts cut cleanly through clashes.",
+      "concrete_implementation_plan": "Upgrade src/audio/dbzAudioDirector.mjs and scripts/audio/ to 4-stem phase-locked symphonic-rock + Sparking! Overdrive climax escalation, zone-specific reverb & ambience beds (Tournament crowd roar, Time Chamber ethereal shimmer, Dying Namek volcanic thunder), velocity-projected 3D HRTF Doppler beam/ki flybys, Tag-Switch/Ring-Out/Stock-Break/Super-Perception SFX, and monophonic sidechain-ducked .ogg voice banks for all 6 warriors (adding Gohan & Cell) plus Shenron and Announcer.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEmIJLk3pJ4EWi8Do19K29HfsXPm6y-e6m5TQjV53aIMoUhazUSkUcoIjbBzXyr7Li_AE3sWUjjo42cBybrzztbL7KEL52eYADnuE-E0eEO2JYkmj8F9GKfWtROjHCPqAPAcd44hIpN0aXIhi41dzr_sA==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGwqjiqa2ZxMzUQlEsCuQN5mN6nQAGY545axwPj5vtP2jI8ZADs0f4uYeZYD41ObzfsXsyYqrTfNnFbjcojmfAtJ34Q7K1YXm9tDvGZioXJxVlMOiruRSS4IADmfIL9rz5inMjlTku8kpFN1R1LUJL5pv3rV1khjzWqjg==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQEvcpMYgkdcQCV-vFvZ6Bp-Ews_1yoTXLEB-0x8IPN0zMYc6QsbqJj1y1Qbhm5kQY7_N9vfF4YHbWslqW7r1kOKumMGQJs9MoZb5bncvXa0a5yGB6rV2TZXwnpVg6aQ1woe6cjV3K81bgrJ_w=="
+      ]
+    },
+    "ui_ux_styling_utility_and_intuitive_flow": {
+      "latest_methods_and_data": "2025-2026 fighting-game UI benchmarks (Game UI Database, Interface In Game) enforce a strict peripheral corner hierarchy preserving >=82-85% open center viewport (<=18% HUD coverage), tight clustering of multi-stock HP/Ki/Skill gauges beside painted portraits, delayed chunk-damage trail bars, compact 2v2 bench recoverable blue-health + radial assist rings, and shallow 1-click Live-3D asymmetric left-blade mode hubs.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO anchors multi-stock HP, Ki, and Skill Count gems cleanly beside portraits for rapid peripheral reads, Street Fighter 6 sets the readability bar for high-contrast burnout/overdrive signaling, and DBFZ / 2XKO keep 2v2 tag HUDs uncluttered via compact bench sub-portrait plates.",
+      "concrete_implementation_plan": "Refactor src/ui/dbzHud.mjs into a shallow Live-3D Asymmetric Left-Blade Hub (SAGA, TOURNAMENT, VERSUS/2v2, ONLINE, DOJO, SHENRON) keeping the right 65% open for live 3D showcase, and upgrade the <=18%-coverage <=28-word combat HUD with 3-stock color-layered HP bars, compact bench Tag-Partner portrait + radial SVG assist ring, Sparking! flare, dynamic KB/M vs Gamepad glyphs, and 0 emojis.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHeb_Omp8eJU-RdJEo9qhZrusjk1PMcFZ1VDTJT9xdmFXNqhLPeb1dEjkf8mcXH1BGubXpPYe-xPop0SuCFe7r7A2uaXrSrJ44_aN9GLgzeFPTP",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFX7sCDyw2iMcNnX8hDmAnxbadeDWm7Sn8RZ6cHUVoUcubr7t_hY4A4Ut8d9Fvzz4h1fLOb0eICMZ29inTJ8cJPap9kLfHk9PkTjCSbteOODlfk3i8IKME7gxTibChZ8j_JG-z4ZxbMZk-bV5jH",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQG_qSFvExpcvz25V4Totad3vLm8s8SeIp43Y3kgdWKi64owyio1UwGLejdvQci-CioHabRBrtSwiFFP6P-JiZTxsNJ0IDee5xnzV_Y6RyiipBo-8M194kBpjA9MrlZPP098WMrIUgeYZf9oBNA="
+      ]
+    },
+    "playability_accessibility_and_usability": {
+      "latest_methods_and_data": "Xbox Accessibility Guidelines (XAG 102/103/107/118) require <=3 Hz photosensitivity-safe flash limits, 0-100% screen-shake and FOV comfort sliders, redundant shape+icon encodings paired with Protanopia/Deuteranopia/Tritanopia colorblind palettes, hold alternatives to rapid QTE mashing, and full HTML5 Gamepad API polling with radial stick deadzones, edge-trigger tracking, and feature-detected dual-rumble haptics.",
+      "successful_genre_examples_and_why": "Street Fighter 6 and Tekken 8 broaden fighting-game accessibility through dynamic control glyphs, redundant shape-plus-motion telegraphs, and granular comfort sliders that prevent visual fatigue and motor strain during high-intensity clashes.",
+      "concrete_implementation_plan": "Build src/input/gamepadManager.mjs (standard Xbox/DualSense polling, 0.15 radial deadzones, justPressed edges, dual-rumble haptics, zero requestPointerLock in ?agent=1) and persist an Esc Accessibility & Comfort Suite in src/ui/dbzHud.mjs with Colorblind palettes + shape-coded danger/stock/tag markers, Screen-Shake & FOV sliders, <=3Hz Flash/Strobe dampener, Fog/Darkness relief toggle, and Beam Clash Hold-Assist.",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQFhExId_Z8bUTauxBMTtAaXfE2oEQM7zuq6yotYKSMH-en-xopUVU-hhbh69NPP4BZ-h0xj7shMSvCClNwE0v9Nb6ki4Fcxc1tftAm0NRLLceEFp_XGstp0j9pXQgfw-Qy0ZGIKsfdCGUybxZsLCvDPir9EKVb8ZnIo3q7egHxEntvMvF7vpx0xJq43XQ==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGh2p1R3nKzt2H_Z2iOhH0gRAUu0dqXIgePqaRf3OgcUt52B87D9xB1pawgt_rDlAyYHFfksI0_AWdOuHkzVEBe1ZiFf5M7Woqwh4ud_jHzGfgVoPvyjciqwYMYAyCAoROmDno2A_qnD0PUMve2hgXhiK4Wseurc0sBKlMl6qavnUlJTB1y9qkEZ07JWA==",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQHPm_KWlx7uOax4v65SYyouk3ITmgIbUvK-LPy7X-QQ0pyw3iVTdK42I12aKQGK_yjYpz3YXRPhGRmMrUNZi39-dyRGp-036AkKaHR9Wo742lLspCU8z4c7-olToc6KEgRoXTiyJldE60dyAGRwxjaz7zpqC-S3F8nzt0kCiKmFmszrXqL7PVfIRbgyIWnb8SQLSgAeh0Nr4BlepRDqUsJGlt8IFg=="
+      ]
+    },
+    "fun_engagement_loops_and_retention_tactics": {
+      "latest_methods_and_data": "2025-2026 fighting-game retention psychology solves the genre knowledge cliff via four interlocking loops: <60-second bite-sized interactive onboarding drills with instant resets, narrative campaign episodes with skill-gated What-If branches, short 3-round Tournament ladders with distinct stage rules, and collectible milestone meta-progression + loadout deck building so every session yields tangible unlocks.",
+      "successful_genre_examples_and_why": "Dragon Ball: Sparking! ZERO unites Episode Battle What-If ('Sparking Episode') alternate timelines, World Tournament Ring-Out ladders, and 7-Dragon-Ball Shenron wishes into a cohesive PvE/PvP progression engine, while Street Fighter 6 and 2XKO convert combo practice into fast, high-dopamine trials.",
+      "concrete_implementation_plan": "Implement src/sim/campaignData.mjs, src/sim/progression.mjs, and src/sim/dojoTrials.mjs surfaced cleanly in the Left-Blade Hub: (1) 60-second 5-step Interactive Dojo + 6 Character Combo Trials awarding Zeni & a 1-Star Dragon Ball, (2) 3-Arc Z-Saga Campaign with 6 main nodes + 3 secret What-If Sparking branches, (3) 8-Competitor World Tournament bracket with Ring-Out rules, and (4) 7-Dragon-Ball Shenron Wish Ceremony + 3-Slot Z-Capsule Loadout Deck (12 distinct build capsules).",
+      "verified_source_urls": [
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGy565gAfDRQsftvLLFJV1JV43FmVNB87h8YqBt-egnWZQSGObTm3qmXNHYuiPH7HAByKviWplBuPRRm2In9d_mHlQgR4jDyU0FMJKIOeaw1m7nYo2wNs6ODY5vQwtVX-vq_oC4CDJxR91owNpiibi1gTBCTDobSAfZcojoe_XX5BjVgWs0o9vBzxcJ",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGWLI2RnJRiMbLafuaVXs0KjYePeEO2-vydo94LkkpNG8PVc2B3V-AJGeuH2JHSnTm7X6VvgWeWjczgbBPCifSwRe4k9AqnTTLj44lRukJzrzgOtFo9AAftjnv84lL5Kn1yPA-4NncQfKCeK5S2YWeSO5mOt5xZ-qZixwRyvzvGMSiEJWIOKLsFJnvO44PLLZ-HvqCkgTs=",
+        "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AUZIYQGaEpMIxQd_zgJwSTgEd-LJuIT2IUExja93IFSa4lEIqzdNGEqnMQGaqPXxLkBbkBMbKSp2KWEJdaIQr3ipXWK5SoBl_eAKijUyTwX19nVdTL5OXVFivx4R6JhuNdevaRvMGRpQN9TAe4uo1chVn2zT-AsYRW6povTXKfQw4IzJuGPLmU_ahlOiclyTlYlA7-DdGEZr"
+      ]
+    }
+  },
+  "_refresh_spec_from_dossier": true
 }

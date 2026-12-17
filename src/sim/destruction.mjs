@@ -1,10 +1,10 @@
 /**
- * Deterministic Destructible Rock Formation & Debris Physics System.
- * Spawns 18 formations per zone (`wasteland` mesas/arches, `namek` crag spires/ajisa trees).
+ * Deterministic Destructible Rock Formation & Debris Physics System across all 5 Zones:
+ * `wasteland`, `namek`, `dying_namek`, `tournament`, `time_chamber`.
  * Supports swept collision push-out AND dynamic knockback/beam shattering (`+35` crash damage).
  */
 
-import { sampleTerrainHeight, v3, vNorm, vScale, vSub, vLen } from './math3d.mjs';
+import { sampleTerrainHeight, v3, vNorm, vSub, vLen } from './math3d.mjs';
 import { createSeededRng, rngRange } from './prng.mjs';
 
 export const ROCK_SHATTER_THRESHOLD_MPS = 22.0;
@@ -20,8 +20,19 @@ export class DestructibleFormationSystem {
   reset(zoneId = this.zoneId, seed = this.seed) {
     this.zoneId = zoneId;
     this.seed = seed;
-    const rng = createSeededRng(seed + (zoneId === 'namek' ? 997 : 101));
     this.formations = [];
+
+    if (zoneId === 'tournament') {
+      this._buildTournamentFormations(seed);
+      return;
+    }
+    if (zoneId === 'time_chamber') {
+      this._buildTimeChamberFormations(seed);
+      return;
+    }
+
+    const seedOffset = zoneId === 'namek' ? 997 : zoneId === 'dying_namek' ? 1301 : 101;
+    const rng = createSeededRng(seed + seedOffset);
 
     // 1. Hero Landmark right behind central arena (100% shootable & shatterable!)
     const heroY = sampleTerrainHeight(zoneId, 0, -24);
@@ -70,6 +81,11 @@ export class DestructibleFormationSystem {
             height = rngRange(rng, 12.0, 17.5);
             maxHp = 180;
           }
+        } else if (zoneId === 'dying_namek') {
+          kind = isArchOrTree ? 'rock_arch' : 'namek_crag_spire';
+          radius = rngRange(rng, 3.6, 5.4);
+          height = rngRange(rng, 15.0, 26.0);
+          maxHp = 165;
         } else {
           kind = isArchOrTree ? 'namek_ajisa_tree' : 'namek_crag_spire';
           if (kind === 'namek_ajisa_tree') {
@@ -137,6 +153,82 @@ export class DestructibleFormationSystem {
         debrisImpulses: [],
       });
       outIdx++;
+    }
+  }
+
+  _buildTournamentFormations(seed) {
+    // Keep the 36m x 36m Tenkaichi ring deck completely unobstructed!
+    // Place 24 destructible ceremonial stone pillars & courtyard masonry monuments around the outer grounds.
+    const rng = createSeededRng(seed + 1709);
+    const rings = [
+      { count: 12, rMin: 30, rMax: 44, kind: 'mesa_pillar', hp: 140 },
+      { count: 12, rMin: 56, rMax: 92, kind: 'sandstone_outcrop', hp: 110 },
+    ];
+    let idx = 0;
+    for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+      const ring = rings[rIdx];
+      for (let k = 0; k < ring.count; k++) {
+        const ang = (k / ring.count) * Math.PI * 2 + rIdx * 0.25;
+        const dist = rngRange(rng, ring.rMin, ring.rMax);
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        const y = sampleTerrainHeight('tournament', x, z);
+        const radius = rIdx === 0 ? rngRange(rng, 2.2, 3.0) : rngRange(rng, 2.6, 3.8);
+        const height = rIdx === 0 ? rngRange(rng, 9.5, 13.5) : rngRange(rng, 5.0, 9.0);
+        this.formations.push({
+          id: `tournament_form_${idx}`,
+          kind: ring.kind,
+          pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+          yaw: +(ang + Math.PI * 0.5).toFixed(3),
+          scale: +(rIdx === 0 ? 0.72 : 0.58).toFixed(3),
+          radius: +radius.toFixed(2),
+          height: +height.toFixed(2),
+          hp: ring.hp,
+          maxHp: ring.hp,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+        idx++;
+      }
+    }
+  }
+
+  _buildTimeChamberFormations(seed) {
+    // Clean central white-void sparring deck with 18 destructible outer temple obelisks & hourglass pillars.
+    const rng = createSeededRng(seed + 2311);
+    const rings = [
+      { count: 8, rMin: 28, rMax: 46, kind: 'mesa_pillar', hp: 160 },
+      { count: 10, rMin: 60, rMax: 115, kind: 'rock_arch', hp: 185 },
+    ];
+    let idx = 0;
+    for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+      const ring = rings[rIdx];
+      for (let k = 0; k < ring.count; k++) {
+        const ang = (k / ring.count) * Math.PI * 2 + rIdx * 0.35;
+        const dist = rngRange(rng, ring.rMin, ring.rMax);
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        // Keep the Kami Lookout Temple footprint at (0, -34) uncluttered
+        if (Math.hypot(x, z + 34) < 12.0) continue;
+        const radius = rIdx === 0 ? rngRange(rng, 2.4, 3.2) : rngRange(rng, 3.8, 5.2);
+        const height = rIdx === 0 ? rngRange(rng, 11.0, 16.0) : rngRange(rng, 12.0, 18.0);
+        this.formations.push({
+          id: `time_chamber_form_${idx}`,
+          kind: ring.kind,
+          pos: v3(+x.toFixed(2), 0.0, +z.toFixed(2)),
+          yaw: +ang.toFixed(3),
+          scale: +(rIdx === 0 ? 0.80 : 0.92).toFixed(3),
+          radius: +radius.toFixed(2),
+          height: +height.toFixed(2),
+          hp: ring.hp,
+          maxHp: ring.hp,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+        idx++;
+      }
     }
   }
 

@@ -1590,6 +1590,293 @@ def synth_negative_space_vacuum(seed=166):
     return stereo_widen(tape_sat(suck * 0.95 + drop * 1.15 + shimmer, 1.7), delay_ms=5.0)
 
 
+# ---------------------------------------------------------------------------
+# 7. Content Expansion: Tag, Stock-Break, Ring-Out, Super Perception, Meteor,
+#    Lava Geyser, Shenron Summon, Gohan Masenko, Cell Solar Kame & 3 Ambiences
+# ---------------------------------------------------------------------------
+def synth_tag_switch(seed=170):
+    rng = np.random.default_rng(seed)
+    dur = 0.34
+    t = t_vec(dur)
+    n = len(t)
+    # Dual warp snap + upward energy handoff chime
+    warp1 = time_varying_svf(white_noise(n, rng), np.geomspace(3800.0, 420.0, n), q=2.8, mode="bp") * env_ad(n, 0.002, 4.0)
+    off = int(0.085 * SR)
+    warp2 = np.zeros(n)
+    wn = n - off
+    warp2[off:] = time_varying_svf(white_noise(wn, rng), np.geomspace(460.0, 4200.0, wn), q=2.8, mode="bp") * env_ad(wn, 0.003, 3.0)
+    chime = (
+        0.48 * np.sin(2 * np.pi * 880.0 * t) * np.exp(-t * 14.0)
+        + 0.42 * np.sin(2 * np.pi * 1318.5 * t) * np.exp(-t * 16.0)
+        + 0.35 * np.sin(2 * np.pi * 1760.0 * t) * np.exp(-t * 20.0)
+    )
+    thump = pitch_sweep_osc(t, 190.0, 52.0, "sine") * env_ad(n, 0.002, 3.2)
+    return stereo_widen(tape_sat(warp1 * 0.95 + warp2 * 1.05 + chime * 0.65 + thump * 0.85, 1.7), delay_ms=5.5)
+
+
+def synth_tag_assist(seed=171):
+    rng = np.random.default_rng(seed)
+    dur = 0.28
+    t = t_vec(dur)
+    n = len(t)
+    zip_in = time_varying_svf(pink_noise(n, rng), np.geomspace(520.0, 3600.0, n), q=2.4, mode="bp") * env_ad(n, 0.004, 2.8)
+    call_ping = (
+        0.52 * np.sin(2 * np.pi * 1046.5 * t) * np.exp(-t * 22.0)
+        + 0.46 * np.sin(2 * np.pi * 1567.98 * t) * np.exp(-t * 26.0)
+    )
+    pop = pitch_sweep_osc(t, 260.0, 74.0, "sine") * env_ad(n, 0.002, 3.5)
+    return stereo_widen(tape_sat(zip_in * 1.0 + call_ping * 0.72 + pop * 0.92, 1.65), delay_ms=4.5)
+
+
+def synth_stock_break(seed=172):
+    rng = np.random.default_rng(seed)
+    dur = 0.68
+    t = t_vec(dur)
+    n = len(t)
+    # Dramatic crystalline HP-stock shatter + deep anime bass shockwave
+    sub = tape_sat(pitch_sweep_osc(t, 148.0, 26.0, "sine"), 3.0) * env_ad(n, 0.002, 1.8)
+    shatter = np.zeros((n, 2))
+    for k in range(10):
+        off = int((0.005 + k * 0.032 + rng.uniform(0, 0.014)) * SR)
+        zn = min(n - off, int(0.14 * SR))
+        if zn > 0:
+            tk = np.arange(zn) / SR
+            hz = 1680.0 + k * 285.0
+            shard = (
+                0.55 * np.sin(2 * np.pi * hz * tk)
+                + 0.40 * np.sin(2 * np.pi * hz * 1.498 * tk)
+                + 0.25 * butter_filt(white_noise(zn, rng), [2800, 9200], "band", 2)
+            ) * np.exp(-tk * (18.0 + k * 1.4))
+            pan = 0.15 + 0.70 * ((k * 37 % 10) / 9.0)
+            shatter[off : off + zn, 0] += shard * (1.0 - pan) * 0.55
+            shatter[off : off + zn, 1] += shard * pan * 0.55
+    crack = butter_filt(white_noise(n, rng), [1800, 8400], "band", 2) * env_ad(n, 0.001, 5.2)
+    st = np.stack([sub * 1.2 + crack * 0.85, sub * 1.2 + crack * 0.85], axis=1) + shatter
+    return canyon_slapback(tape_sat(st, 1.85), (42, 102), (0.24, 0.11))
+
+
+def synth_ring_out(seed=173):
+    rng = np.random.default_rng(seed)
+    dur = 1.25
+    t = t_vec(dur)
+    n = len(t)
+    # Tenkaichi Budokai metallic tournament gong + referee whistle + crowd gasp
+    gong = (
+        0.58 * np.sin(2 * np.pi * 146.83 * t) * np.exp(-t * 2.0)
+        + 0.46 * np.sin(2 * np.pi * 220.0 * t) * np.exp(-t * 2.4)
+        + 0.36 * np.sin(2 * np.pi * 349.23 * t) * np.exp(-t * 3.1)
+        + 0.28 * np.sin(2 * np.pi * 554.37 * t) * np.exp(-t * 4.0)
+        + 0.18 * np.sin(2 * np.pi * 880.0 * t) * np.exp(-t * 5.2)
+    )
+    whistle_n = int(0.42 * SR)
+    whistle = np.zeros(n)
+    tw = np.arange(whistle_n) / SR
+    whistle[:whistle_n] = np.sin(2 * np.pi * (2880.0 + 95.0 * np.sin(2 * np.pi * 42.0 * tw)) * tw) * env_adsr(whistle_n, 0.012, 0.32, 0.088, 1.8) * 0.38
+    gasp_l = butter_filt(pink_noise(n, rng), [320, 2200], "band", 2) * env_adsr(n, 0.04, 0.28, dur - 0.32, 1.7) * 0.65
+    gasp_r = butter_filt(pink_noise(n, rng), [350, 2400], "band", 2) * env_adsr(n, 0.04, 0.28, dur - 0.32, 1.7) * 0.65
+    st = np.stack([gong * 0.95 + whistle + gasp_l, np.roll(gong, 260) * 0.95 + whistle + gasp_r], axis=1)
+    return canyon_slapback(tape_sat(st, 1.65), (55, 130), (0.24, 0.12))
+
+
+def synth_super_perception(seed=174):
+    rng = np.random.default_rng(seed)
+    dur = 0.48
+    t = t_vec(dur)
+    n = len(t)
+    # Ultra-crisp sonic air-warp refraction ring + crystalline parry snap + pressure drop
+    warp = time_varying_svf(pink_noise(n, rng), np.geomspace(3800.0, 240.0, n), q=3.8, mode="bp") * env_ad(n, 0.004, 2.0)
+    ring = (
+        0.56 * np.sin(2 * np.pi * 2217.5 * t) * np.exp(-t * 14.0)
+        + 0.44 * np.sin(2 * np.pi * 3322.4 * t) * np.exp(-t * 18.0)
+        + 0.32 * np.sin(2 * np.pi * 4434.9 * t) * np.exp(-t * 24.0)
+    )
+    sub = tape_sat(pitch_sweep_osc(t, 160.0, 34.0, "sine"), 2.8) * env_ad(n, 0.002, 2.2)
+    snap = butter_filt(white_noise(n, rng), [2400, 8800], "band", 3) * env_ad(n, 0.001, 5.5)
+    return canyon_slapback(stereo_widen(tape_sat(warp * 1.1 + ring * 0.82 + sub * 1.15 + snap * 0.72, 1.8), delay_ms=5.0), (36, 84), (0.22, 0.10))
+
+
+def synth_meteor_ultimate(seed=175):
+    rng = np.random.default_rng(seed)
+    dur = 1.65
+    t = t_vec(dur)
+    n = len(t)
+    # Apocalyptic Sparking! Meteor Ultimate launch: 180ms vacuum -> cosmic plasma detonation!
+    vac_n = int(0.18 * SR)
+    vac = np.zeros(n)
+    vac[:vac_n] = time_varying_svf(pink_noise(vac_n, rng), np.geomspace(2600.0, 180.0, vac_n), q=2.8, mode="bp") * (np.linspace(0.1, 1.0, vac_n) ** 1.8)
+    bo = int(0.17 * SR)
+    bn = n - bo
+    tb = np.arange(bn) / SR
+    sub = np.zeros(n)
+    sub[bo:] = tape_sat(pitch_sweep_osc(tb, 168.0, 22.0, "sine"), 3.2) * env_ad(bn, 0.003, 1.35)
+    crack = np.zeros(n)
+    crack[bo:] = butter_filt(white_noise(bn, rng), [1400, 8800], "band", 2) * env_ad(bn, 0.0015, 4.2)
+    plasma_l = np.zeros(n)
+    plasma_r = np.zeros(n)
+    osc = signal.sawtooth(2 * np.pi * (180.0 + 24.0 * np.sin(2 * np.pi * 9.0 * tb)) * tb) + 0.6 * signal.sawtooth(2 * np.pi * (271.0 - 19.0 * np.cos(2 * np.pi * 11.0 * tb)) * tb)
+    plasma_l[bo:] = (time_varying_svf(osc, np.geomspace(3600.0, 480.0, bn), q=1.8, mode="lp") * 0.8 + butter_filt(pink_noise(bn, rng), [220, 4600], "band", 2) * 0.9) * env_adsr(bn, 0.015, 0.88, max(0.1, bn / SR - 0.895), 1.7)
+    plasma_r[bo:] = np.roll(plasma_l[bo:], int(0.008 * SR))
+    core = vac * 0.78 + sub * 1.25 + crack * 0.92
+    st = np.stack([core + plasma_l * 0.95, core + plasma_r * 0.95], axis=1)
+    return canyon_slapback(tape_sat(st, 1.9), (64, 152, 275), (0.30, 0.18, 0.09))
+
+
+def synth_lava_geyser(seed=176):
+    rng = np.random.default_rng(seed)
+    dur = 1.18
+    t = t_vec(dur)
+    n = len(t)
+    # Molten tectonic magma eruption + blistering superheated steam roar
+    erupt = tape_sat(pitch_sweep_osc(t, 108.0, 28.0, "sine"), 2.8) * env_ad(n, 0.018, 1.55)
+    magma_l = time_varying_svf(brown_noise(n, rng) * 1.2 + pink_noise(n, rng) * 0.7, np.geomspace(220.0, 1450.0, n), q=1.5, mode="bp") * env_adsr(n, 0.04, 0.45, dur - 0.49, 1.6)
+    magma_r = time_varying_svf(brown_noise(n, rng) * 1.2 + pink_noise(n, rng) * 0.7, np.geomspace(240.0, 1580.0, n), q=1.5, mode="bp") * env_adsr(n, 0.04, 0.45, dur - 0.49, 1.6)
+    steam = butter_filt(white_noise(n, rng), [1400, 6400], "band", 2) * env_adsr(n, 0.06, 0.36, dur - 0.42, 1.7) * 0.58
+    st = np.stack([erupt * 1.15 + magma_l * 1.05 + steam, erupt * 1.15 + magma_r * 1.05 + np.roll(steam, 220)], axis=1)
+    return canyon_slapback(tape_sat(st, 1.8), (52, 124), (0.24, 0.12))
+
+
+def synth_shenron_summon(seed=177):
+    rng = np.random.default_rng(seed)
+    dur = 2.40
+    t = t_vec(dur)
+    n = len(t)
+    # Dark sky thunderclap + shimmering golden dragon chime chord + soaring mystical roar!
+    thunder = tape_sat(pitch_sweep_osc(t, 92.0, 24.0, "sine"), 2.9) * env_ad(n, 0.015, 1.35) + butter_filt(brown_noise(n, rng), 260, "low", 2) * env_ad(n, 0.03, 1.5) * 0.9
+    chime = np.zeros(n)
+    for idx, hz in enumerate([293.66, 440.0, 587.33, 880.0, 1174.66, 1760.0]):
+        off = int(idx * 0.075 * SR)
+        ln = n - off
+        tk = np.arange(ln) / SR
+        chime[off:] += np.sin(2 * np.pi * hz * tk) * np.exp(-tk * (1.8 + idx * 0.25)) * 0.24
+    # Deep mystical dragon roar surge (formant swept sawtooth + sub)
+    roar_t = np.maximum(0.0, t - 0.25)
+    f_roar = 96.0 + 42.0 * np.exp(-roar_t * 1.6) + 12.0 * np.sin(2 * np.pi * 6.5 * t)
+    roar_raw = signal.sawtooth(2 * np.pi * np.cumsum(f_roar) / SR) + 0.5 * pink_noise(n, rng)
+    roar = time_varying_svf(roar_raw, 420.0 + 580.0 * np.sin(np.pi * t / dur), q=2.6, mode="bp") * env_adsr(n, 0.30, 0.85, dur - 1.15, 1.5)
+    st = stereo_widen(thunder * 0.95 + chime * 0.85 + roar * 0.90, delay_ms=14.0)
+    return canyon_slapback(tape_sat(st, 1.75), (85, 195, 340), (0.30, 0.18, 0.10))
+
+
+def synth_beam_charge_masenko(seed=178):
+    rng = np.random.default_rng(seed)
+    dur = 0.48
+    t = t_vec(dur)
+    n = len(t)
+    prog = t / dur
+    env = (0.18 + 0.82 * (prog ** 1.1)) * env_adsr(n, 0.015, dur - 0.05, 0.035, 1.5)
+    # Gohan's crisp, bright high-energy golden Masenko forehead surge!
+    car = pitch_sweep_osc(t, 340.0, 1480.0, "saw") + 0.6 * pitch_sweep_osc(t, 510.0, 2220.0, "tri")
+    pulse = 0.55 + 0.45 * np.sin(2 * np.pi * (16.0 + 28.0 * prog) * t)
+    sig = time_varying_svf(car * pulse, np.geomspace(580.0, 4400.0, n), q=3.4, mode="bp")
+    spark = butter_filt(white_noise(n, rng), [2400, 8200], "band", 2) * (prog ** 1.5) * 0.48
+    sub = pitch_sweep_osc(t, 72.0, 128.0, "sine") * 0.62
+    return stereo_widen(tape_sat((sig * 1.15 + spark + sub) * env, 1.75), delay_ms=5.5)
+
+
+def synth_beam_fire_masenko(seed=179):
+    rng = np.random.default_rng(seed)
+    dur = 1.12
+    t = t_vec(dur)
+    n = len(t)
+    boom = tape_sat(pitch_sweep_osc(t, 185.0, 34.0, "sine"), 2.8) * env_ad(n, 0.003, 2.3)
+    sust = env_adsr(n, 0.012, 0.78, dur - 0.792, 1.9)
+    p1 = signal.sawtooth(2 * np.pi * (240.0 + 22.0 * np.sin(2 * np.pi * 11.0 * t)) * t)
+    p2 = signal.sawtooth(2 * np.pi * (360.0 + 26.0 * np.cos(2 * np.pi * 13.0 * t)) * t)
+    beam_l = time_varying_svf(p1 * 0.6 + p2 * 0.55, np.full(n, 3300.0) + 650 * np.sin(2 * np.pi * 9 * t), q=1.7, mode="lp")
+    beam_r = np.roll(beam_l, int(0.007 * SR))
+    jet_l = butter_filt(pink_noise(n, rng), [320, 4600], "band", 2) * 0.76
+    jet_r = butter_filt(pink_noise(n, rng), [320, 4600], "band", 2) * 0.76
+    st = np.stack([boom * 1.15 + (beam_l * 0.88 + jet_l * 0.92) * sust, boom * 1.15 + (beam_r * 0.88 + jet_r * 0.92) * sust], axis=1)
+    return canyon_slapback(tape_sat(st, 1.85), (44, 108), (0.24, 0.12))
+
+
+def synth_beam_charge_solarkame(seed=180):
+    rng = np.random.default_rng(seed)
+    dur = 0.60
+    t = t_vec(dur)
+    n = len(t)
+    prog = t / dur
+    env = (0.14 + 0.86 * (prog ** 1.15)) * env_adsr(n, 0.02, dur - 0.06, 0.04, 1.5)
+    # Perfect Cell's ominous harmonic Kamehameha + crackling emerald bio-electricity!
+    warble = 0.50 + 0.50 * np.sin(2 * np.pi * np.cumsum(14.0 + 24.0 * prog) / SR)
+    car = pitch_sweep_osc(t, 168.0, 940.0, "saw") + 0.55 * pitch_sweep_osc(t, 252.0, 1410.0, "sq")
+    sig = time_varying_svf(car * warble, np.geomspace(340.0, 3800.0, n), q=3.8, mode="bp")
+    bio_zaps = butter_filt(white_noise(n, rng), [3200, 9600], "band", 3) * (0.4 + 0.6 * (np.sin(2 * np.pi * 46.0 * t) > 0.4)) * (prog ** 1.3) * 0.55
+    sub = pitch_sweep_osc(t, 52.0, 88.0, "sine") * 0.78
+    return stereo_widen(tape_sat((sig * 1.15 + bio_zaps + sub) * env, 1.85), delay_ms=7.0)
+
+
+def synth_beam_fire_solarkame(seed=181):
+    rng = np.random.default_rng(seed)
+    dur = 1.26
+    t = t_vec(dur)
+    n = len(t)
+    boom = tape_sat(pitch_sweep_osc(t, 152.0, 26.0, "sine"), 3.0) * env_ad(n, 0.004, 2.0)
+    sust = env_adsr(n, 0.015, 0.90, dur - 0.915, 1.85)
+    p1 = signal.sawtooth(2 * np.pi * (150.0 + 16.0 * np.sin(2 * np.pi * 8.0 * t)) * t)
+    p2 = signal.sawtooth(2 * np.pi * (226.0 + 20.0 * np.cos(2 * np.pi * 10.5 * t)) * t)
+    beam_l = time_varying_svf(p1 * 0.65 + p2 * 0.55, np.full(n, 2950.0) + 550 * np.sin(2 * np.pi * 7.5 * t), q=1.7, mode="lp")
+    beam_r = np.roll(beam_l, int(0.009 * SR))
+    jet_l = butter_filt(pink_noise(n, rng), [200, 4200], "band", 2) * 0.82
+    jet_r = butter_filt(pink_noise(n, rng), [200, 4200], "band", 2) * 0.82
+    st = np.stack([boom * 1.2 + (beam_l * 0.88 + jet_l * 0.95) * sust, boom * 1.2 + (beam_r * 0.88 + jet_r * 0.95) * sust], axis=1)
+    return canyon_slapback(tape_sat(st, 1.9), (52, 125), (0.26, 0.13))
+
+
+def synth_ambience_tournament(seed=182):
+    rng = np.random.default_rng(seed)
+    dur = 8.10
+    t = t_vec(dur)
+    n = len(t)
+    # Sunny Tenkaichi Budokai stadium crowd murmur + gentle festival breeze
+    swell_l = 0.62 + 0.25 * np.sin(2 * np.pi * 0.25 * t) + 0.13 * np.sin(2 * np.pi * 0.625 * t)
+    swell_r = 0.62 + 0.25 * np.cos(2 * np.pi * 0.25 * t) + 0.13 * np.sin(2 * np.pi * 0.50 * t)
+    crowd_l = butter_filt(pink_noise(n, rng), [240, 1850], "band", 2) * swell_l * 0.72
+    crowd_r = butter_filt(pink_noise(n, rng), [260, 1950], "band", 2) * swell_r * 0.72
+    breeze_l = time_varying_svf(pink_noise(n, rng), 420.0 + 95.0 * np.sin(2 * np.pi * 0.375 * t), q=2.4, mode="bp") * 0.30
+    breeze_r = time_varying_svf(pink_noise(n, rng), 450.0 + 95.0 * np.cos(2 * np.pi * 0.375 * t), q=2.4, mode="bp") * 0.30
+    return seamless_loop_wrap(np.stack([crowd_l + breeze_l, crowd_r + breeze_r], axis=1), 0.10)
+
+
+def synth_ambience_time_chamber(seed=183):
+    rng = np.random.default_rng(seed)
+    dur = 8.10
+    t = t_vec(dur)
+    n = len(t)
+    # Infinite white void soft wind + serene crystalline harmonic drone (B minor / F# fifths)
+    void_l = time_varying_svf(pink_noise(n, rng), 260.0 + 70.0 * np.sin(2 * np.pi * 0.25 * t), q=2.8, mode="bp") * 0.45
+    void_r = time_varying_svf(pink_noise(n, rng), 285.0 + 70.0 * np.cos(2 * np.pi * 0.25 * t), q=2.8, mode="bp") * 0.45
+    drone = (
+        0.18 * np.sin(2 * np.pi * 123.47 * t)
+        + 0.14 * np.sin(2 * np.pi * 185.00 * t)
+        + 0.11 * np.sin(2 * np.pi * 246.94 * t)
+        + 0.08 * np.sin(2 * np.pi * 369.99 * t)
+    ) * (0.72 + 0.28 * np.sin(2 * np.pi * 0.25 * t))
+    return seamless_loop_wrap(np.stack([void_l + drone * 0.55, void_r + np.roll(drone, 420) * 0.55], axis=1), 0.10)
+
+
+def synth_ambience_dying_namek(seed=184):
+    rng = np.random.default_rng(seed)
+    dur = 8.10
+    t = t_vec(dur)
+    n = len(t)
+    # Apocalyptic volcanic Namek: seismic magma rumble + roaring ash wind + distant thunder
+    rumble_l = butter_filt(brown_noise(n, rng), 135.0, "low", 2) * (0.70 + 0.30 * np.sin(2 * np.pi * 0.375 * t)) * 0.92
+    rumble_r = butter_filt(brown_noise(n, rng), 135.0, "low", 2) * (0.70 + 0.30 * np.cos(2 * np.pi * 0.375 * t)) * 0.92
+    wind_l = time_varying_svf(pink_noise(n, rng), 360.0 + 165.0 * np.sin(2 * np.pi * 0.25 * t), q=2.0, mode="bp") * 0.62
+    wind_r = time_varying_svf(pink_noise(n, rng), 390.0 + 165.0 * np.cos(2 * np.pi * 0.25 * t), q=2.0, mode="bp") * 0.62
+    st = np.stack([rumble_l + wind_l, rumble_r + wind_r], axis=1)
+    for k, off_s in enumerate((1.2, 4.6)):
+        o = int(off_s * SR)
+        tn = min(n - o, int(1.4 * SR))
+        if tn > 0:
+            tk = np.arange(tn) / SR
+            th = butter_filt(brown_noise(tn, rng), 190.0, "low", 2) * env_ad(tn, 0.04, 1.5) * 0.65
+            st[o : o + tn, k % 2] += th
+            st[o : o + tn, 1 - (k % 2)] += th * 0.65
+    return seamless_loop_wrap(st, 0.10)
+
+
 def build_all():
     jobs = [
         # Martial arts & guard (existing 60 preserved verbatim + new round-robin & mechanics)
@@ -1643,10 +1930,14 @@ def build_all():
         ("beam_charge_galick", synth_beam_charge("galick", 61), -1.5, -12.0),
         ("beam_charge_makankosappo", synth_beam_charge("makankosappo", 62), -1.5, -12.0),
         ("beam_charge_deathwave", synth_beam_charge("deathwave", 63), -1.5, -12.0),
+        ("beam_charge_masenko", synth_beam_charge_masenko(178), -1.5, -12.0),
+        ("beam_charge_solarkame", synth_beam_charge_solarkame(180), -1.5, -12.0),
         ("beam_fire_kamehameha", synth_beam_fire("kamehameha", 65), -0.8, -9.5),
         ("beam_fire_galick", synth_beam_fire("galick", 66), -0.8, -9.5),
         ("beam_fire_makankosappo", synth_beam_fire("makankosappo", 67), -0.8, -9.5),
         ("beam_fire_deathwave", synth_beam_fire("deathwave", 68), -0.8, -9.5),
+        ("beam_fire_masenko", synth_beam_fire_masenko(179), -0.8, -9.5),
+        ("beam_fire_solarkame", synth_beam_fire_solarkame(181), -0.8, -9.5),
         ("beam_clash_lock", synth_beam_clash_lock(70), -0.8, -9.5),
         ("beam_clash_loop", synth_beam_clash_loop(71), -2.2, -13.0),
         ("beam_clash_mash", synth_beam_clash_mash(72), -1.8, -13.0),
@@ -1678,12 +1969,24 @@ def build_all():
         ("projectile_whizby_ki", synth_projectile_whizby_ki(164), -1.8, -14.0),
         ("projectile_whizby_beam", synth_projectile_whizby_beam(165), -1.4, -12.0),
         ("negative_space_vacuum", synth_negative_space_vacuum(166), -1.8, -14.0),
+        # Content Expansion Mechanics (Tag, Stock-Break, Ring-Out, Super Perception, Meteor, Hazards, Shenron)
+        ("tag_switch", synth_tag_switch(170), -1.2, -12.0),
+        ("tag_assist", synth_tag_assist(171), -1.4, -12.5),
+        ("stock_break", synth_stock_break(172), -0.8, -9.5),
+        ("ring_out", synth_ring_out(173), -1.0, -10.5),
+        ("super_perception", synth_super_perception(174), -1.0, -10.5),
+        ("meteor_ultimate", synth_meteor_ultimate(175), -0.6, -9.0),
+        ("lava_geyser", synth_lava_geyser(176), -1.0, -10.5),
+        ("shenron_summon", synth_shenron_summon(177), -1.0, -10.5),
         # Destruction, Zone Ambience, UI & K.O.
         ("rock_chip", synth_rock_chip(80), -1.8, -13.5),
         ("rock_shatter", synth_rock_shatter(81), -0.9, -10.0),
         ("ground_bounce", synth_ground_bounce(82), -0.9, -10.0),
         ("zone_wasteland_ambience", synth_zone_wasteland_ambience(83), -8.0, -24.0),
         ("zone_namek_ambience", synth_zone_namek_ambience(84), -8.0, -24.0),
+        ("ambience_tournament", synth_ambience_tournament(182), -8.0, -24.0),
+        ("ambience_time_chamber", synth_ambience_time_chamber(183), -8.0, -24.0),
+        ("ambience_dying_namek", synth_ambience_dying_namek(184), -8.0, -24.0),
         ("ui_hover", synth_ui_hover(85), -4.5, -18.0),
         ("ui_confirm", synth_ui_confirm(86), -2.5, -15.0),
         ("ui_back", synth_ui_back(87), -3.0, -16.0),

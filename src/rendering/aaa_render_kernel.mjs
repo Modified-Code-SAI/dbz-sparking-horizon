@@ -1655,11 +1655,12 @@ export function installInternalBrowserPlayBridge({
       ['environment_detail', 'chrome_environment_detail.png'],
       ['character_hero', 'chrome_character_hero.png'],
       ['character_action_roster', 'chrome_mid_combat_bright.png'],
+      ['ui_hud_and_menu', 'chrome_ui_hud_and_menu.png'],
     ];
     for (const [presetId, outPng] of views) {
       if (presetId === 'character_action_roster') onTriggerDemoAction('heavy_attack_or_special');
-      onSetLookDevCamera(presetId);
-      await sleep(160);
+      await Promise.resolve(onSetLookDevCamera(presetId));
+      await sleep(180);
       await captureCanvasPng(outPng);
       if (presetId === 'character_action_roster') {
         await captureCanvasPng('chrome_character_action_roster.png');
@@ -1667,11 +1668,11 @@ export function installInternalBrowserPlayBridge({
     }
     // Also capture dark mood mid-combat check
     onCycleMood();
-    onSetLookDevCamera('overall_gameplay');
+    await Promise.resolve(onSetLookDevCamera('overall_gameplay'));
     onTriggerDemoAction('heavy_attack_or_special');
     await sleep(160);
     await captureCanvasPng('chrome_mid_combat_dark.png');
-    onSetLookDevCamera(null);
+    await Promise.resolve(onSetLookDevCamera(null));
     if (needAspectFix) {
       renderer.setPixelRatio(prevDpr);
       renderer.setSize(prevW, prevH, false);

@@ -15,7 +15,7 @@ from PIL import Image, ImageEnhance, ImageFilter
 
 GEN_DIR = r"C:\GameDev\assets\generated"
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-FIGHTERS = ["goku", "vegeta", "piccolo", "frieza"]
+FIGHTERS = ["goku", "vegeta", "piccolo", "frieza", "gohan", "cell"]
 
 
 def enhance_anime_texture_clean(im: Image.Image, fighter_id: str) -> Image.Image:
@@ -52,14 +52,14 @@ def enhance_anime_texture_clean(im: Image.Image, fighter_id: str) -> Image.Image
     sat = (mx - mn) / np.maximum(mx, 1e-4)
 
     is_warm_skin = (r > g * 1.06) & (g > b * 1.04) & (r > 0.30) & (sat < 0.56) & ((r / np.maximum(b, 0.02)) < 2.85)
-    is_frieza_carapace = (fighter_id == "frieza") & (rsat < 0.24) & (gray > 0.34)
-    is_piccolo_green = (fighter_id == "piccolo") & (rg > rr * 1.06) & (rg > rb * 1.15)
+    is_frieza_carapace = (fighter_id in ("frieza", "cell")) & (rsat < 0.24) & (gray > 0.34)
+    is_piccolo_green = (fighter_id in ("piccolo", "cell")) & (rg > rr * 1.06) & (rg > rb * 1.15)
     is_skin_or_white = is_warm_skin | (mn > 0.66) | is_frieza_carapace | is_piccolo_green
     is_orange_gi = (rr > 0.56) & (rb < 0.32) & (rsat > 0.56) & ((rr / np.maximum(rb, 0.02)) > 2.35)
     is_navy_cloth = (rb > rr * 1.10) & (rsat > 0.22)
 
     # Clean ONLY isolated chalk-white glare patches & muddy gray-brown rear-arm AO smudges while keeping natural face/muscle shading crisp!
-    if fighter_id == "goku":
+    if fighter_id in ("goku", "gohan"):
         non_cloth_non_ink = (~is_orange_gi) & (~is_navy_cloth) & (gray > 0.22)
         base_peach = clean_skin_median * 0.55 + np.array([0.92, 0.73, 0.58], dtype=np.float32) * 0.45
         shaded_peach = np.clip(base_peach * np.array([0.88, 0.82, 0.78], dtype=np.float32), 0.0, 1.0)

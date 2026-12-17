@@ -30,6 +30,10 @@ import {
   createVelocitySparkBurstPool,
   createScorchedTrenchPool,
   createAnimeImpactSpeedLineOverlay,
+  createSuperPerceptionAirWarpOverlay,
+  createColorblindWarningDecalPool,
+  createMeteorUltimatePool,
+  createTagSwitchTrailPool,
 } from './dbzShadersAndSpecials.mjs';
 import { getFighterDef } from '../sim/fightersData.mjs';
 import { sampleFloorOrWaterY } from '../sim/math3d.mjs';
@@ -541,11 +545,16 @@ export class DBZCombatVFX {
     this.velocitySparks = createVelocitySparkBurstPool(scene, this.softTex, 160);
     this.scorchedTrenchPool = createScorchedTrenchPool(scene, this.softTex, 24);
     this.speedLines = createAnimeImpactSpeedLineOverlay();
+    this.perceptionWarp = createSuperPerceptionAirWarpOverlay();
+    this.warningDecals = createColorblindWarningDecalPool(scene, 12);
+    this.meteorUltimates = createMeteorUltimatePool(scene, this.softTex, this.flareTex);
+    this.tagSwitchTrails = createTagSwitchTrailPool(scene, 2);
+    this.flashReduction = false;
     this.ribbonTrails = [];
 
     // Pre-allocated 16-slot Signature Special GPU Shader Pool (Spirit Sphere, Big Bang, Hellzone, Death Ball, Death Beam, Ki Orb)
     this.signatureSpecials = createSignatureSpecialPool(scene, this.softTex, this.flareTex, 16);
-    this.ribbonTrails.push(...this.signatureSpecials.ribbonTrails);
+    this.ribbonTrails.push(...this.signatureSpecials.ribbonTrails, ...this.tagSwitchTrails.ribbonTrails);
 
     // Pre-allocated scratch vectors/objects (zero per-frame heap allocations in update()!)
     this._limbBase = { x: 0, y: 0, z: 0 };
@@ -856,6 +865,12 @@ export class DBZCombatVFX {
     }
   }
 
+  setFlashReduction(enabled) {
+    this.flashReduction = Boolean(enabled);
+    this.speedLines.setFlashReduction?.(this.flashReduction);
+    this.perceptionWarp.setFlashReduction?.(this.flashReduction);
+  }
+
   clearTransientVfx() {
     for (const r of this.pool.rings) { r.active = false; r.mesh.visible = false; }
     for (const c of this.pool.crescents) { c.active = false; c.mesh.visible = false; }
@@ -873,6 +888,10 @@ export class DBZCombatVFX {
     this.scorchedTrenchPool.clear();
     this.signatureSpecials.clear();
     this.speedLines.clear();
+    this.perceptionWarp.clear();
+    this.warningDecals.clear();
+    this.meteorUltimates.clear();
+    this.tagSwitchTrails.clear();
     this._trenchCooldown[0] = 0;
     this._trenchCooldown[1] = 0;
     this._meleeClashSparkTimer = 0;
@@ -955,6 +974,8 @@ export class DBZCombatVFX {
           this.refractionPool.spawn(ev.pos, { hex: ev.guardCrush ? '#38bdf8' : '#fbbf24', maxRadius: ev.guardCrush ? 11.2 : 7.8, durationSec: 0.36 });
           this.dustPool.spawn(ev.pos, { count: 7, scale: 2.6, speed: 6.2, life: 0.65 });
           this.speedLines.trigger({ hex: ev.guardCrush ? '#38bdf8' : '#fde047', durationMs: ev.guardCrush ? 185 : 135 });
+          this.speedLines.triggerImpactFlash?.({ hex: ev.guardCrush ? '#38bdf8' : '#fef08a', frames: ev.guardCrush ? 2 : 1 });
+          audio?.director?.triggerCrowdRoar?.(ev.guardCrush ? 0.85 : 0.48);
         }
         if (fighterViews[ev.victimSlot] && !ev.guarded) fighterViews[ev.victimSlot].triggerHitFlash();
         if (cameraRig) cameraRig.addTrauma(ev.guarded ? 0.14 : ev.guardCrush ? 0.78 : ev.isHeavy ? 0.60 : 0.26);
@@ -1313,6 +1334,143 @@ export class DBZCombatVFX {
           audio.playDBZEvent('ukemi_snap', ev.pos, { intensity: 0.92 });
           audio.playVoice?.(slotCh(ev.slot), fid, 'ukemi');
         }
+      } else if (ev.type === 'meteor_ultimate') {
+        const f = fighterAt(ev.slot);
+        const fid = ev.fighterId || f?.fighterId || 'goku';
+        const pos = ev.pos || f?.pos || { x: 0, y: 10, z: 0 };
+        const dir = ev.dir || f?.facingDir || { x: 0, y: 0, z: 1 };
+        const def = getFighterDef(fid);
+        const ultHex = def.awakenedBeamHex || def.beamHex || '#fde047';
+        this.meteorUltimates.trigger(ev.slot, { fighterId: fid, pos, dir, durationSec: 1.75 });
+        this.explosionDomes.spawn(pos, { hex: ultHex, radius: 9.5, durationSec: 0.62 });
+        this.refractionPool.spawn(pos, { hex: ultHex, dir, maxRadius: 15.0, durationSec: 0.54, machCone: true });
+        this.velocitySparks.spawn(pos, { hex: '#fef08a', count: 58, speed: 34, dir, lifeSec: 0.48 });
+        this.pool.spawnShockwaveRing(pos, { hex: ultHex, maxRadius: 18.0, durationSec: 0.56 });
+        this.speedLines.trigger({ hex: ultHex, durationMs: 200 });
+        this.speedLines.triggerImpactFlash?.({ hex: ultHex, frames: 2 });
+        if (cameraRig) {
+          cameraRig.addTrauma(0.95);
+          cameraRig.triggerMeteorCut?.({ slot: ev.slot, fighterId: fid, durationSec: 1.65 });
+        }
+        if (audio) {
+          audio.playDBZEvent('meteor_ultimate', pos, { fighterId: fid, intensity: 1.2 });
+          audio.playVoice?.(slotCh(ev.slot), fid, 'meteor_ultimate', { isAwakened: true });
+          audio.director?.triggerCrowdRoar?.(1.0);
+        }
+      } else if (ev.type === 'super_perception') {
+        const f = fighterAt(ev.slot);
+        const fid = ev.fighterId || f?.fighterId || 'goku';
+        const pos = ev.pos || f?.pos || { x: 0, y: 10, z: 0 };
+        this.perceptionWarp.trigger({ hex: '#38bdf8' });
+        this.refractionPool.spawn(pos, { hex: '#38bdf8', maxRadius: 12.5, durationSec: 0.38 });
+        this.velocitySparks.spawn(pos, { hex: '#fef08a', count: 36, speed: 28, lifeSec: 0.30 });
+        this.pool.spawnImpactFlare(pos, camera, { hex: '#ffffff', scale: 6.4, durationSec: 0.24 });
+        this.speedLines.trigger({ hex: '#38bdf8', durationMs: 165 });
+        this.speedLines.triggerImpactFlash?.({ hex: '#38bdf8', frames: 1 });
+        if (cameraRig) cameraRig.addTrauma(0.56);
+        if (audio) {
+          audio.playDBZEvent('super_perception', pos, { intensity: 1.08 });
+          audio.playVoice?.(slotCh(ev.slot), fid, 'super_perception');
+          audio.playVoice?.('announcer', 'announcer', 'counter');
+          audio.director?.triggerCrowdRoar?.(0.75);
+        }
+      } else if (ev.type === 'tag_switch') {
+        const f = fighterAt(ev.slot);
+        const pos = ev.pos || f?.pos || { x: 0, y: 10, z: 0 };
+        const dir = f?.facingDir || { x: 0, y: 0, z: 1 };
+        const inDef = getFighterDef(ev.inFighterId || f?.fighterId || 'goku');
+        const outDef = getFighterDef(ev.outFighterId || 'goku');
+        this.tagSwitchTrails.trigger(ev.slot, {
+          pos,
+          dir,
+          outHex: outDef.auraHex || '#38bdf8',
+          inHex: inDef.auraHex || '#fde047',
+        });
+        this.shunkanPool.spawn(pos, camera);
+        this.refractionPool.spawn(pos, { hex: inDef.auraHex || '#fde047', dir, maxRadius: 8.5, durationSec: 0.34, machCone: true });
+        this.pool.spawnShockwaveRing(pos, { hex: inDef.auraHex || '#fde047', maxRadius: 7.4, durationSec: 0.32 });
+        this.velocitySparks.spawn(pos, { hex: inDef.auraHex || '#fde047', count: 28, speed: 24, lifeSec: 0.28 });
+        if (fighterViews?.[ev.slot] && ev.inFighterId) {
+          if (!fighterViews[ev.slot].swapCachedFighter?.(ev.inFighterId)) {
+            fighterViews[ev.slot].setFighter?.(ev.inFighterId).catch?.(() => {});
+          }
+        }
+        if (cameraRig) {
+          cameraRig.addTrauma(0.38);
+          cameraRig.triggerTagSwitchCut?.({ slot: ev.slot, durationSec: 0.55 });
+        }
+        if (audio) {
+          audio.playDBZEvent('tag_switch', pos, { intensity: 1.02 });
+          audio.playVoice?.(slotCh(ev.slot), ev.inFighterId || f?.fighterId || 'goku', 'tag_switch');
+        }
+      } else if (ev.type === 'tag_assist') {
+        const partnerDef = getFighterDef(ev.partnerId || 'gohan');
+        const pos = ev.pos || fighterAt(ev.slot)?.pos || { x: 0, y: 10, z: 0 };
+        const col = partnerDef.beamHex || '#fde047';
+        this.shunkanPool.spawn(pos, camera);
+        this.refractionPool.spawn(pos, { hex: col, maxRadius: 6.4, durationSec: 0.30 });
+        this.pool.spawnImpactFlare(pos, camera, { hex: col, scale: 5.2, durationSec: 0.26 });
+        this.velocitySparks.spawn(pos, { hex: col, count: 24, speed: 22, lifeSec: 0.28 });
+        if (cameraRig) cameraRig.addTrauma(0.28);
+        if (audio) {
+          audio.playDBZEvent('tag_assist', pos, { intensity: 0.98 });
+          audio.playVoice?.(slotCh(ev.slot), ev.partnerId || 'gohan', 'tag_assist');
+        }
+      } else if (ev.type === 'stock_break') {
+        const victim = fighterAt(ev.slot);
+        const pos = ev.pos || victim?.pos || { x: 0, y: 10, z: 0 };
+        this.explosionDomes.spawn(pos, { hex: '#f59e0b', radius: 10.5, durationSec: 0.56 });
+        this.refractionPool.spawn(pos, { hex: '#fef08a', maxRadius: 15.5, durationSec: 0.48 });
+        this.pool.spawnShockwaveRing(pos, { hex: '#f59e0b', maxRadius: 16.0, durationSec: 0.50 });
+        this.velocitySparks.spawn(pos, { hex: '#fef08a', count: 52, speed: 32, lifeSec: 0.44 });
+        this.warningDecals.spawn(pos, { kind: 'stock_break', radius: 6.2, durationSec: 0.65 });
+        this.speedLines.trigger({ hex: '#f59e0b', durationMs: 200 });
+        this.speedLines.triggerImpactFlash?.({ hex: '#fef08a', frames: 2 });
+        if (fighterViews?.[ev.slot]) fighterViews[ev.slot].triggerHitFlash();
+        if (cameraRig) cameraRig.addTrauma(0.88);
+        if (audio) {
+          audio.playDBZEvent('stock_break', pos, { intensity: 1.16 });
+          if (victim) audio.playVoice?.(slotCh(ev.slot), victim.fighterId, 'hit', { minInterval: 0.08 });
+          audio.director?.triggerCrowdRoar?.(0.95);
+        }
+      } else if (ev.type === 'ring_out') {
+        const loser = fighterAt(ev.loserSlot ?? ev.slot ?? 0);
+        const pos = ev.pos || loser?.pos || { x: 18.2, y: 2.4, z: 0 };
+        this.warningDecals.triggerRingOutFlash(1.35);
+        this.refractionPool.spawn(pos, { hex: '#ef4444', maxRadius: 12.0, durationSec: 0.48 });
+        this.pool.spawnShockwaveRing(pos, { hex: '#ef4444', maxRadius: 12.0, durationSec: 0.48 });
+        this.speedLines.trigger({ hex: '#ef4444', durationMs: 200 });
+        if (cameraRig) cameraRig.addTrauma(0.74);
+        if (audio) {
+          audio.playDBZEvent('ring_out', pos, { intensity: 1.15 });
+          audio.playVoice?.('announcer', 'announcer', 'ring_out');
+          audio.director?.triggerCrowdRoar?.(1.0);
+        }
+      } else if (ev.type === 'planet_cataclysm') {
+        if (worldZones?.triggerNamekCataclysm) worldZones.triggerNamekCataclysm();
+        const pos = ev.pos || { x: 0, y: 14, z: 0 };
+        this.explosionDomes.spawn(pos, { hex: '#ea580c', radius: 18.0, durationSec: 0.85 });
+        this.refractionPool.spawn(pos, { hex: '#f97316', maxRadius: 18.0, durationSec: 0.65 });
+        this.speedLines.trigger({ hex: '#f97316', durationMs: 200 });
+        this.speedLines.triggerImpactFlash?.({ hex: '#fb923c', frames: 2 });
+        if (cameraRig) cameraRig.addTrauma(0.96);
+        if (audio) {
+          audio.playDBZEvent('lava_geyser', pos, { intensity: 1.18 });
+          audio.setMusicState?.('battle', { zoneId: 'dying_namek' });
+        }
+      } else if (ev.type === 'unblockable_telegraph') {
+        const f = fighterAt(ev.slot);
+        const pos = ev.pos || f?.pos || { x: 0, y: 2, z: 0 };
+        const durSec = Math.max(0.45, (ev.ticks || 50) / 60.0);
+        this.warningDecals.spawn(pos, { kind: 'unblockable', radius: 5.5, durationSec: durSec });
+        this.pool.spawnShockwaveRing(pos, { hex: '#ef4444', maxRadius: 6.5, durationSec: 0.34 });
+        if (audio) audio.playDBZEvent('heavy_charge_glint', pos, { intensity: 1.04 });
+      } else if (ev.type === 'hazard_erupt' || ev.type === 'lava_geyser') {
+        const pos = ev.pos || { x: 0, y: 2, z: 0 };
+        this.explosionDomes.spawn(pos, { hex: ev.kind === 'lightning' ? '#38bdf8' : '#f97316', radius: 6.2, durationSec: 0.46 });
+        this.velocitySparks.spawn(pos, { hex: ev.kind === 'lightning' ? '#7dd3fc' : '#fb923c', count: 28, speed: 24, lifeSec: 0.38 });
+        if (cameraRig) cameraRig.addTrauma(0.42);
+        if (audio) audio.playDBZEvent('lava_geyser', pos, { intensity: 1.02 });
       }
     }
   }
@@ -1326,6 +1484,9 @@ export class DBZCombatVFX {
     this.refractionPool.update(dt);
     this.velocitySparks.update(dt, camera);
     this.scorchedTrenchPool.update(dt);
+    this.warningDecals.update(dt);
+    this.meteorUltimates.update(dt, camera);
+    this.tagSwitchTrails.update(dt);
     this._trenchCooldown[0] = Math.max(0, this._trenchCooldown[0] - dt);
     this._trenchCooldown[1] = Math.max(0, this._trenchCooldown[1] - dt);
 
@@ -1389,9 +1550,21 @@ export class DBZCombatVFX {
         fx.auraLight.intensity = 0;
       }
 
-      // Thick Volumetric Jagged Anime Lightning Ribbons
+      // Thick Volumetric Jagged Anime Lightning Ribbons (Gohan SSJ2 cyan-gold & Super Perfect Cell golden-lime!)
       const lightningOn = !isKo && (f.isAwakened || f.state === 'ki_charge' || f.state === 'transform' || f.state === 'melee_clash' || f.sparkingMode);
-      fx.lightning.update(dt, f.pos, f.isAwakened ? '#fef08a' : (f.fighterId === 'vegeta' ? '#38bdf8' : '#7dd3fc'), lightningOn, camera);
+      const lightningCol =
+        f.fighterId === 'gohan' && f.isAwakened
+          ? (Math.sin(this._elapsed * 24.0) > 0 ? '#67e8f9' : '#fef08a')
+          : f.fighterId === 'cell' && f.isAwakened
+            ? (Math.sin(this._elapsed * 20.0) > 0 ? '#fde047' : '#a3e635')
+            : f.isAwakened
+              ? '#fef08a'
+              : f.fighterId === 'vegeta'
+                ? '#38bdf8'
+                : f.fighterId === 'cell'
+                  ? '#bef264'
+                  : '#7dd3fc';
+      fx.lightning.update(dt, f.pos, lightningCol, lightningOn, camera);
 
       // Canonical Fighter-Specific Bone-Anchored Ki Charge Sphere during beam_charge / special_cast!
       const showChargeOrb = !isKo && !this.rosterFxGroup.visible && (f.state === 'beam_charge' || f.state === 'special_cast');
