@@ -69,6 +69,14 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     awakenHpThreshold: lerp(0.45, 1.0, skill01),
     awakenChance: lerp(0.18, 0.62, skill01),
     offensiveVanishChance: lerp(0.04, 0.36, skill01),
+    // New Sparking combat mechanics scaled smoothly by DDA skill01
+    pursuitChance: lerp(0.14, 0.74, skill01),
+    swayChance: lerp(0.05, 0.34, skill01),
+    reflectChance: lerp(0.06, 0.50, skill01),
+    grabVsGuardChance: lerp(0.14, 0.70, skill01),
+    throwTechChance: lerp(0.08, 0.58, skill01),
+    ukemiChance: lerp(0.15, 0.82, skill01),
+    revengeCounterChance: lerp(0.10, 0.56, skill01),
   };
 }
 
@@ -84,6 +92,11 @@ function getCpuSlotState(sim, slotIdx) {
     st.breatherUntilTick = 0;
     st.dashUntilTick = 0;
     st.lastMeleeFinishTick = -999;
+    st.lastGrabTechTick = -999;
+    st.lastRevengeTick = -999;
+    st.lastUkemiTick = -999;
+    st.lastReflectProjId = '';
+    st.lastPursuitStamp = -999;
   }
   return st;
 }
@@ -115,11 +128,97 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     return inp;
   }
 
-  // 1. Interactive Beam Clash Mash & Surge (winnable mash pacing at lower skill!)
+  // 1. Interactive Beam Clash & Melee Clash Mash & Surge (winnable mash pacing at lower skill!)
   if (sim.beamClash.clash.active) {
     if (rng() < cfg.clashMashProb) inp.clashMash = true;
     if (rng() < cfg.clashSurgeProb && me.ki >= 0.45) inp.clashSurge = true;
     return inp;
+  }
+  if (sim.meleeClash?.clash?.active) {
+    if (rng() < cfg.clashMashProb) {
+      inp.clashMash = true;
+      inp.attackPressed = true;
+    }
+    if (rng() < cfg.clashSurgeProb && me.ki >= 0.45) inp.clashSurge = true;
+    return inp;
+  }
+
+  // 1b. Throw Tech Break when grabbed during 8f tech window (evaluated ONCE per grab!)
+  if (me.state === 'thrown' && me.grabTechWindowTicks > 0) {
+    if (tick - st.lastGrabTechTick > 12) {
+      st.lastGrabTechTick = tick;
+      if (rng() < cfg.throwTechChance) {
+        inp.grabPressed = true;
+      }
+    }
+    return inp;
+  }
+
+  // 1c. Hitstun Defensive Escapes: Clutch Revenge Counter & Timed Ukemi Tech!
+  if (me.hitstunTicks > 0) {
+    if (
+      me.skillStocks >= 2 &&
+      dist <= 5.5 &&
+      (me.comboHitsTaken >= 3 || me.hp < me.maxHp * 0.45) &&
+      tick - st.lastRevengeTick > 45
+    ) {
+      st.lastRevengeTick = tick;
+      if (rng() < cfg.revengeCounterChance) {
+        inp.revengePressed = true;
+        return inp;
+      }
+    }
+    if (me.hitstunElapsedTicks >= 10 && me.ukemiBufferTicks === 0 && tick - st.lastUkemiTick > 20) {
+      const floorYNow = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
+      const nearGround = me.pos.y - floorYNow < 4.5 && me.vel.y < -2.5;
+      const nearEdge = Math.abs(me.pos.x) > 205 || Math.abs(me.pos.z) > 205;
+      if (nearGround || nearEdge) {
+        st.lastUkemiTick = tick;
+        if (rng() < cfg.ukemiChance) {
+          inp.ukemiPressed = true;
+          return inp;
+        }
+      }
+    }
+  }
+
+  // 1d. Active Dragon Homing Pursuit follow-up cancel into aerial melee strike!
+  if (me.state === 'dragon_pursuit') {
+    if (dist <= 2.4) inp.attackPressed = true;
+    return inp;
+  }
+
+  // 1e. Dragon Homing Pursuit launch chase (capped at launchChainCount < 2)
+  if (
+    me.pursuitWindowTicks > 0 &&
+    rival.hitstunTicks >= 10 &&
+    rival.launchChainCount < 2 &&
+    me.ki >= 0.4 &&
+    dist > 3.5 &&
+    st.lastPursuitStamp !== rival.lastDamagedAtTick
+  ) {
+    st.lastPursuitStamp = rival.lastDamagedAtTick;
+    if (rng() < cfg.pursuitChance) {
+      inp.dashTap = true;
+      return inp;
+    }
+  }
+
+  // 1f. Active Ki Reflection against incoming reflectable projectiles (evaluated ONCE per projectile!)
+  const incomingProj = sim.kiProjectiles.find(
+    (p) =>
+      p.ownerSlot !== me.slot &&
+      (p.kind === 'ki_orb' || p.kind === 'hellzone_orb' || p.kind === 'spirit_sphere') &&
+      (p.reflectCount || 0) < 3 &&
+      vDist(p.pos, me.pos) <= 4.5
+  );
+  if (incomingProj && st.lastReflectProjId !== incomingProj.id) {
+    st.lastReflectProjId = incomingProj.id;
+    if (rng() < cfg.reflectChance) {
+      inp.guardHold = true;
+      inp.kiBlastTap = true;
+      return inp;
+    }
   }
 
   // Trigger a short natural breathing pause right after knocking the rival away!
@@ -172,7 +271,12 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.vanishPressed = true;
         return inp;
       }
-      if (roll < cfg.vanishChance + cfg.guardChance) {
+      if (me.swayCooldownTicks === 0 && roll < cfg.vanishChance + cfg.swayChance) {
+        inp.guardHold = true;
+        inp.moveX = orbitSign * 0.85;
+        return inp;
+      }
+      if (roll < cfg.vanishChance + cfg.swayChance + cfg.guardChance) {
         st.guardUntilTick = tick + Math.round(lerp(10, 18, cfg.skill01));
       }
     }
@@ -267,9 +371,14 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     inp.moveZ = 1.0;
     inp.moveX = orbitSign * 0.55;
   } else {
-    // Close range: paced Rush Combo / Heavy Smash with fair pauses between volleys!
+    // Close range: paced Rush Combo / Grab vs Guard / Heavy Smash with fair pauses between volleys!
     inp.moveX = orbitSign * 0.45;
     if (isDecisionTick) {
+      const grabReach = def.grabReachM || 2.35;
+      if (rival.state === 'guard' && dist <= grabReach + 0.35 && rng() < cfg.grabVsGuardChance) {
+        inp.grabPressed = true;
+        return inp;
+      }
       const r = rng();
       if (r < cfg.meleeAttackChance) {
         inp.attackPressed = true;
@@ -279,6 +388,8 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       } else if (r < cfg.meleeAttackChance + cfg.heavySmashChance) {
         inp.heavyHold = true;
         inp.heavyRelease = true;
+      } else if (dist <= grabReach && rng() < 0.14 * cfg.skill01) {
+        inp.grabPressed = true;
       } else if (me.ki >= 0.35 && rng() < 0.22) {
         inp.dashTap = true;
       }

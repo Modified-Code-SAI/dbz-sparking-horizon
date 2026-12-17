@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiplayerAndPlaytestServer } from '../server/multiplayer_server.mjs';
+import { DBZBattleSimulation, createEmptyInput } from '../src/sim/battleSim.mjs';
 
 function waitForMsg(ws, predicate, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
@@ -49,16 +50,45 @@ test('Online Multiplayer WebSocket Server: CREATE_ROOM, JOIN_ROOM, /api/rooms & 
     assert.equal(r1.yourSlot, 1);
     assert.deepEqual(r0.fighters, ['goku', 'frieza']);
 
-    // Relay 60Hz INPUT_TICK + BeamClash mash packet from slot 0 -> slot 1
+    // Relay 60Hz INPUT_TICK with new grab/revenge/ukemi/clash fields from slot 0 -> slot 1
     const rxTickP = waitForMsg(ws1, (m) => m.type === 'INPUT_TICK' && m.tick === 42);
-    ws0.send(JSON.stringify({ type: 'INPUT_TICK', tick: 42, input: { clashMash: true, beamPressed: true } }));
+    ws0.send(
+      JSON.stringify({
+        type: 'INPUT_TICK',
+        tick: 42,
+        input: { clashMash: true, beamPressed: true, grabPressed: true, revengePressed: false, ukemiPressed: true },
+      })
+    );
     const rxTick = await rxTickP;
     assert.equal(rxTick.fromSlot, 0);
     assert.equal(rxTick.input.clashMash, true);
+    assert.equal(rxTick.input.grabPressed, true);
+    assert.equal(rxTick.input.ukemiPressed, true);
 
     ws0.close();
     ws1.close();
   } finally {
     srv.close();
   }
+});
+
+test('Online Multiplayer Authoritative Snapshot Sync: mid-Melee-Clash & combo scaling round-trip', () => {
+  const host = new DBZBattleSimulation({ zoneId: 'namek', fighter0: 'piccolo', fighter1: 'frieza', seed: 5511 });
+  const client = new DBZBattleSimulation({ zoneId: 'namek', fighter0: 'piccolo', fighter1: 'frieza', seed: 5511 });
+  host.fighters[0].pos = { x: -1.0, y: 18, z: 0 };
+  host.fighters[1].pos = { x: 1.0, y: 18, z: 0 };
+  const atk = createEmptyInput();
+  atk.attackPressed = true;
+  host.step([atk, atk]);
+  for (let t = 0; t < 8; t++) {
+    const in1 = createEmptyInput();
+    in1.clashMash = t % 2 === 0;
+    host.step([createEmptyInput(), in1]);
+  }
+  const wireSnap = JSON.parse(JSON.stringify(host.exportSnapshot()));
+  client.applyAuthoritativeSnapshot(wireSnap, 1.0);
+  assert.equal(client.meleeClash.clash.active, true);
+  assert.equal(client.meleeClash.clash.remainingTicks, host.meleeClash.clash.remainingTicks);
+  assert.ok(Math.abs(client.meleeClash.clash.balance01 - host.meleeClash.clash.balance01) < 1e-4);
+  assert.equal(client.beamClash.clash.active, false);
 });

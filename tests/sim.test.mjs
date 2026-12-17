@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { DBZBattleSimulation, createEmptyInput, PHYSICS } from '../src/sim/battleSim.mjs';
+import { FIGHTERS_DATA } from '../src/sim/fightersData.mjs';
+import { MELEE_CLASH_DURATION_TICKS } from '../src/sim/meleeClash.mjs';
 import { computeCpuBotInput, resolveBotProfile } from '../src/sim/cpuBot.mjs';
 import { DynamicDifficultyDirector, DEFAULT_PLAYER_SKILL, MIN_SKILL, MAX_SKILL } from '../src/sim/dynamicDifficulty.mjs';
 import { createSeededRng } from '../src/sim/prng.mjs';
-import { vLen, vDist, sampleTerrainHeight, sampleFloorOrWaterY, getWaterLevel } from '../src/sim/math3d.mjs';
+import { ARENA_HALF_SPAN, vLen, vDist, sampleTerrainHeight, sampleFloorOrWaterY, getWaterLevel } from '../src/sim/math3d.mjs';
 
 test('1. Deterministic seed replay produces bit-identical snapshots across 900 ticks', () => {
   const runSim = () => {
@@ -756,4 +758,591 @@ test('30. Holding LMB after initial rush tap seamlessly chains into Charged Heav
   }
   assert.ok(maxCharge >= 5, `Expected heavyChargeTicks >= 5 during LMB hold, got ${maxCharge}`);
   assert.ok(enteredHeavy, 'Releasing LMB hold after initial rush tap must trigger attack_heavy');
+});
+
+test('31. Warrior physical asymmetry contract & Piccolo 4.60m Demon-Arm grab reach', () => {
+  assert.equal(FIGHTERS_DATA.goku.grabReachM, 2.35);
+  assert.equal(FIGHTERS_DATA.goku.throwName, 'GIANT METEOR THROW');
+  assert.equal(FIGHTERS_DATA.goku.throwDamage, 118);
+  assert.deepEqual(FIGHTERS_DATA.goku.throwLaunchVec, { forward: 28, up: 10 });
+  assert.equal(FIGHTERS_DATA.goku.pursuitSpeedMult, 1.08);
+  assert.equal(FIGHTERS_DATA.goku.clashPushBonus, 1.04);
+  assert.equal(FIGHTERS_DATA.goku.rushFinisherStyle, 'meteor_warp_slam');
+
+  assert.equal(FIGHTERS_DATA.vegeta.grabReachM, 2.30);
+  assert.equal(FIGHTERS_DATA.vegeta.throwName, 'GALICK KNEE BREAKER');
+  assert.equal(FIGHTERS_DATA.vegeta.throwDamage, 126);
+  assert.deepEqual(FIGHTERS_DATA.vegeta.throwLaunchVec, { forward: 24, up: -18 });
+  assert.equal(FIGHTERS_DATA.vegeta.clashPushBonus, 1.12);
+
+  assert.equal(FIGHTERS_DATA.piccolo.grabReachM, 4.60);
+  assert.equal(FIGHTERS_DATA.piccolo.throwName, 'MYSTIC ARM WHIP SLAM');
+  assert.equal(FIGHTERS_DATA.piccolo.swayWindowBonusFrames, 3);
+
+  assert.equal(FIGHTERS_DATA.frieza.grabReachM, 2.95);
+  assert.equal(FIGHTERS_DATA.frieza.throwName, 'EMPEROR TELEKINESIS HURL');
+  assert.equal(FIGHTERS_DATA.frieza.pursuitSpeedMult, 1.10);
+
+  // At 4.1m range, Piccolo connects Mystic Arm Grab while Goku whiffs!
+  const simPic = new DBZBattleSimulation({ fighter0: 'piccolo', fighter1: 'vegeta', seed: 1101 });
+  simPic.fighters[0].pos = { x: 0, y: 18, z: 4.1 };
+  simPic.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  let picConnected = false;
+  for (let t = 0; t < 20; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.grabPressed = true;
+    const evs = simPic.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'grab_connected' && e.attackerSlot === 0)) picConnected = true;
+  }
+  assert.ok(picConnected, 'Piccolo 4.60m Demon-Arm grab must connect at 4.1m');
+
+  const simGoku = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1102 });
+  simGoku.fighters[0].pos = { x: 0, y: 18, z: 4.1 };
+  simGoku.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  let gokuConnected = false;
+  for (let t = 0; t < 20; t++) {
+    const in0 = createEmptyInput();
+    if (t === 0) in0.grabPressed = true;
+    const evs = simGoku.step([in0, createEmptyInput()]);
+    if (evs.some((e) => e.type === 'grab_connected' && e.attackerSlot === 0)) gokuConnected = true;
+  }
+  assert.equal(gokuConnected, false, 'Goku 2.35m grab must whiff at 4.1m');
+});
+
+test('32. Melee Clash triggers on synchronized strikes & opposing Dragon Dash, exchanges every 12f, and resolves explosively', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'vegeta', fighter1: 'goku', seed: 1110 });
+  const nearForm = sim.destruction.formations[0];
+  // Position fighters just outside hero rock formation (<10m away) so resolution shatters it!
+  sim.fighters[0].pos = { x: nearForm.pos.x + nearForm.radius + 1.4, y: nearForm.pos.y + 4.0, z: nearForm.pos.z };
+  sim.fighters[1].pos = { x: nearForm.pos.x + nearForm.radius + 3.4, y: nearForm.pos.y + 4.0, z: nearForm.pos.z };
+  sim.fighters[0].ki = 3.0;
+  sim.fighters[1].ki = 3.0;
+
+  let started = false;
+  let exchanges = 0;
+  let resolvedEv = null;
+  let rockShattered = false;
+  for (let t = 0; t < MELEE_CLASH_DURATION_TICKS + 20; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    if (t === 2) in1.attackPressed = true; // Within <= 3 ticks -> Melee Clash!
+    if (sim.meleeClash.clash.active) {
+      if (t % 2 === 0) in0.clashMash = true;
+      if (t === 15) in0.clashSurge = true;
+      if (t % 9 === 0) in1.clashMash = true;
+    }
+    const evs = sim.step([in0, in1]);
+    if (evs.some((e) => e.type === 'melee_clash_started')) started = true;
+    exchanges += evs.filter((e) => e.type === 'melee_clash_exchange').length;
+    if (evs.some((e) => e.type === 'formation_shattered')) rockShattered = true;
+    const res = evs.find((e) => e.type === 'melee_clash_resolved');
+    if (res) {
+      resolvedEv = res;
+      break;
+    }
+  }
+
+  assert.ok(started, 'Synchronized melee strikes within <= 3 ticks must trigger melee_clash_started');
+  assert.ok(exchanges >= 1, `Expected >= 1 melee_clash_exchange event, got ${exchanges}`);
+  assert.ok(resolvedEv, 'Melee clash must resolve cleanly');
+  assert.equal(resolvedEv.winnerSlot, 0, 'Faster masher + surge (Vegeta slot 0) must win Melee Clash');
+  assert.equal(sim.fighters[0].state, 'idle');
+  assert.equal(sim.fighters[1].state, 'hitstun');
+  assert.equal(sim.fighters[1].animClip, 'Hitstun_Launch');
+  assert.ok(vLen(sim.fighters[1].vel) >= 35.0, `Clash loser must launch at 36 m/s, got ${vLen(sim.fighters[1].vel).toFixed(2)}`);
+  assert.ok(rockShattered, 'Melee clash resolution must shatter nearby rocks within 10m');
+
+  // Verify opposing Dragon Dash also triggers Melee Clash
+  const simDash = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'frieza', seed: 1111 });
+  simDash.fighters[0].pos = { x: -2.0, y: 20, z: 0 };
+  simDash.fighters[1].pos = { x: 2.0, y: 20, z: 0 };
+  let dashClash = false;
+  for (let t = 0; t < 15; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    in0.dash = true;
+    in0.moveZ = 1;
+    in1.dash = true;
+    in1.moveZ = 1;
+    const evs = simDash.step([in0, in1]);
+    if (evs.some((e) => e.type === 'melee_clash_started')) {
+      dashClash = true;
+      break;
+    }
+  }
+  assert.ok(dashClash, 'Opposing Dragon Dashes within 2.8m must trigger melee_clash_started');
+});
+
+test('33. Review Focus: Beam/Melee clash strict mutual exclusivity & post-KO force-reset', () => {
+  // 1. Melee Clash must NEVER trigger when Beam Clash is active
+  const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1120 });
+  sim.setupBeamClashScenario(30.0);
+  assert.equal(sim.beamClash.clash.active, true);
+  assert.equal(sim.meleeClash.clash.active, false);
+  // Even if fighters are forced within 2m and in dragon_dash, tryTriggerClash must refuse
+  sim.fighters[0].pos = { x: -0.9, y: 30, z: 0 };
+  sim.fighters[1].pos = { x: 0.9, y: 30, z: 0 };
+  sim.fighters[0].state = 'dragon_dash';
+  sim.fighters[1].state = 'dragon_dash';
+  const evs = [];
+  const triggered = sim.meleeClash.tryTriggerClash(sim.fighters, sim.beamClash.clash.active, sim.tick, evs);
+  assert.equal(triggered, false, 'Melee clash must remain mutually exclusive with active Beam Clash');
+  assert.equal(sim.meleeClash.clash.active, false);
+
+  // 2. KO during Melee Clash must force-reset meleeClash cleanly and settle loser without locking!
+  const simKo = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1121 });
+  simKo.fighters[0].pos = { x: -1.0, y: 18, z: 0 };
+  simKo.fighters[1].pos = { x: 1.0, y: 18, z: 0 };
+  simKo.fighters[1].hp = 40; // Lethal on clash loss!
+  const atk = createEmptyInput();
+  atk.attackPressed = true;
+  simKo.step([atk, atk]);
+  assert.equal(simKo.meleeClash.clash.active, true);
+  // Resolve clash with slot 0 winning -> kills slot 1
+  for (let t = 0; t < 50 && !simKo.matchOver; t++) {
+    const in0 = createEmptyInput();
+    in0.clashMash = true;
+    in0.clashSurge = t === 2;
+    simKo.step([in0, createEmptyInput()]);
+  }
+  assert.equal(simKo.matchOver, true);
+  assert.equal(simKo.meleeClash.clash.active, false, 'Melee clash must be inactive on KO');
+  // Also test abrupt matchOver mid-clash force-resets immediately
+  simKo.meleeClash.clash.active = true;
+  simKo.step([createEmptyInput(), createEmptyInput()]);
+  assert.equal(simKo.meleeClash.clash.active, false, 'Post-KO step must force-reset any lingering melee clash');
+});
+
+test('34. Review Focus: Dragon Homing Pursuit curves at 54*pursuitSpeedMult, cancels into attack, and enforces <= 2 chain cap', () => {
+  const sim = new DBZBattleSimulation({ fighter0: 'frieza', fighter1: 'goku', seed: 1130 });
+  sim.fighters[0].pos = { x: 0, y: 24, z: 12 };
+  sim.fighters[1].pos = { x: 0, y: 24, z: 0 };
+  sim.fighters[0].ki = 5.0;
+
+  // Launch #1 -> Pursuit #1 (chain = 1)
+  sim.fighters[0].pursuitWindowTicks = 36;
+  sim.fighters[1].hitstunTicks = 28;
+  sim.fighters[1].state = 'hitstun';
+  const tap = createEmptyInput();
+  tap.dashTap = true;
+  const ev1 = sim.step([tap, createEmptyInput()]);
+  const p1 = ev1.find((e) => e.type === 'dragon_pursuit_start');
+  assert.ok(p1, 'First post-launch pursuit must emit dragon_pursuit_start');
+  assert.equal(p1.chain, 1);
+  assert.equal(sim.fighters[0].state, 'dragon_pursuit');
+  assert.equal(sim.fighters[0].animClip, 'Dragon_Pursuit');
+  assert.ok(vLen(sim.fighters[0].vel) >= 54.0 * 1.10 - 0.5, 'Frieza pursuit must travel at 54 * 1.10 m/s');
+
+  // Immediate cancel into attackPressed
+  const atk = createEmptyInput();
+  atk.attackPressed = true;
+  sim.step([atk, createEmptyInput()]);
+  assert.equal(sim.fighters[0].state, 'attack_rush', 'Dragon Pursuit must cancel immediately into attackPressed');
+
+  // Launch #2 -> Pursuit #2 (chain = 2)
+  sim.fighters[0].state = 'idle';
+  sim.fighters[0].pos = { x: 0, y: 24, z: 10 };
+  sim.fighters[0].pursuitWindowTicks = 36;
+  sim.fighters[1].hitstunTicks = 28;
+  sim.fighters[1].state = 'hitstun';
+  const ev2 = sim.step([tap, createEmptyInput()]);
+  const p2 = ev2.find((e) => e.type === 'dragon_pursuit_start');
+  assert.ok(p2 && p2.chain === 2, 'Second pursuit must succeed with chain === 2');
+  assert.equal(sim.fighters[1].launchChainCount, 2);
+
+  // Launch #3 while rival has NOT recovered -> MUST BE BLOCKED by launchChainCount < 2 cap!
+  sim.fighters[0].state = 'idle';
+  sim.fighters[0].pursuitTicks = 0;
+  sim.fighters[0].pos = { x: 0, y: 24, z: 10 };
+  sim.fighters[0].pursuitWindowTicks = 36;
+  sim.fighters[1].hitstunTicks = 28;
+  sim.fighters[1].state = 'hitstun';
+  const ev3 = sim.step([tap, createEmptyInput()]);
+  assert.equal(
+    ev3.some((e) => e.type === 'dragon_pursuit_start'),
+    false,
+    'Third consecutive pursuit without neutral recovery must be blocked by <= 2 chain cap'
+  );
+  assert.equal(sim.fighters[1].launchChainCount, 2);
+
+  // Let rival recover to neutral -> launchChainCount & comboHitsTaken must reset to 0!
+  sim.fighters[1].comboHitsTaken = 6;
+  for (let t = 0; t < 40; t++) sim.step([createEmptyInput(), createEmptyInput()]);
+  assert.equal(sim.fighters[1].launchChainCount, 0, 'Neutral recovery must reset launchChainCount to 0');
+  assert.equal(sim.fighters[1].comboHitsTaken, 0, 'Neutral recovery must reset comboHitsTaken to 0');
+});
+
+test('35. Progressive combo hitstun scaling & launchChainCount gravity acceleration', () => {
+  // Compare hitstun duration at comboHitsTaken=0 vs comboHitsTaken=8
+  const hitWithPriorCombo = (priorHits) => {
+    const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1140 });
+    sim.fighters[0].pos = { x: 0, y: 24, z: 1.8 };
+    sim.fighters[1].pos = { x: 0, y: 24, z: 0 };
+    sim.fighters[1].comboHitsTaken = priorHits;
+    sim.fighters[1].hitstunTicks = priorHits > 0 ? 15 : 0;
+    sim.fighters[1].state = priorHits > 0 ? 'hitstun' : 'idle';
+    for (let t = 0; t < 8; t++) {
+      const in0 = createEmptyInput();
+      if (t === 0) in0.attackPressed = true;
+      const evs = sim.step([in0, createEmptyInput()]);
+      if (evs.some((e) => e.type === 'melee_hit')) {
+        return sim.fighters[1].hitstunTicks;
+      }
+    }
+    return 0;
+  };
+  const freshStun = hitWithPriorCombo(0);
+  const lateStun = hitWithPriorCombo(8);
+  assert.ok(lateStun < freshStun, `Late-combo hitstun (${lateStun}) must scale below fresh hitstun (${freshStun})`);
+
+  // Verify hitstun gravity scales with (1 + 0.35 * launchChainCount)
+  const dropAfter10Ticks = (chainCount) => {
+    const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1141 });
+    sim.fighters[1].pos = { x: 0, y: 50, z: 0 };
+    sim.fighters[1].vel = { x: 0, y: 0, z: 0 };
+    sim.fighters[1].hitstunTicks = 30;
+    sim.fighters[1].state = 'hitstun';
+    sim.fighters[1].launchChainCount = chainCount;
+    for (let t = 0; t < 10; t++) sim.step([createEmptyInput(), createEmptyInput()]);
+    return sim.fighters[1].vel.y;
+  };
+  const vy0 = dropAfter10Ticks(0);
+  const vy2 = dropAfter10Ticks(2);
+  assert.ok(vy2 < vy0 * 1.5, `launchChainCount=2 must accelerate hitstun gravity (${vy2.toFixed(2)} vs ${vy0.toFixed(2)})`);
+});
+
+test('36. Sonic Sway evades melee, drains 0.55 Ki, awards +0.45 Ki, adds +12f recovery, and grants Piccolo +3 bonus frames', () => {
+  // Check Piccolo +3 sway window bonus
+  const simPic = new DBZBattleSimulation({ fighter0: 'piccolo', fighter1: 'goku', seed: 1150 });
+  const swayIn = createEmptyInput();
+  swayIn.guardHold = true;
+  swayIn.moveX = 0.8;
+  simPic.step([swayIn, createEmptyInput()]);
+  assert.equal(simPic.fighters[0].state, 'sonic_sway');
+  assert.equal(simPic.fighters[0].animClip, 'Sonic_Sway_Weave');
+  assert.equal(simPic.fighters[0].swayTicks, 19, 'Piccolo must receive 16 + 3 = 19 sway ticks');
+
+  // Active melee attack into Sonic Sway must miss & trigger sonic_sway_evade
+  const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1151 });
+  sim.fighters[0].pos = { x: 0, y: 20, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0.0 };
+  sim.fighters[0].ki = 2.5;
+  sim.fighters[1].ki = 2.0;
+  const hpBefore = sim.fighters[1].hp;
+  let evadeEv = null;
+  let totalAfter = 0;
+  for (let t = 0; t < 12; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    if (t === 2) {
+      in1.guardHold = true;
+      in1.moveX = -0.8;
+    }
+    const evs = sim.step([in0, in1]);
+    const ev = evs.find((e) => e.type === 'sonic_sway_evade');
+    if (ev) {
+      evadeEv = ev;
+      totalAfter = sim.fighters[0].actionTotalTicks;
+    }
+  }
+  assert.ok(evadeEv, 'Melee overlapping active Sonic Sway must emit sonic_sway_evade');
+  assert.equal(sim.fighters[1].hp, hpBefore, 'Sonic Sway must completely evade damage');
+  assert.ok(sim.fighters[0].ki < 2.0, `Attacker must lose 0.55 Ki (got ${sim.fighters[0].ki.toFixed(2)})`);
+  assert.ok(sim.fighters[1].ki >= 2.4, `Defender must gain +0.45 Ki (got ${sim.fighters[1].ki.toFixed(2)})`);
+  assert.ok(totalAfter >= 24, `Attacker recovery must increase by +12 ticks (got ${totalAfter})`);
+});
+
+test('37. Review Focus: Active Ki Reflection redirects at 1.25x speed (<=78 m/s) and enforces reflectCount <= 3 cap', () => {
+  const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1160 });
+  sim.fighters[0].pos = { x: 0, y: 22, z: 6.0 };
+  sim.fighters[1].pos = { x: 0, y: 22, z: 0.0 };
+  sim.fighters[0].ki = 4.0;
+  sim.fighters[1].ki = 4.0;
+
+  // Fire Ki orb from slot 0 toward slot 1
+  const fire = createEmptyInput();
+  fire.kiBlastTap = true;
+  sim.step([fire, createEmptyInput()]);
+  assert.equal(sim.kiProjectiles.length, 1);
+
+  let reflectEvents = 0;
+  let hitVictimAfterCap = false;
+  for (let t = 0; t < 120; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    // Both fighters continuously swat whenever orb approaches!
+    const p = sim.kiProjectiles[0];
+    if (p) {
+      if (p.ownerSlot === 0 && vDist(p.pos, sim.fighters[1].pos) <= 3.6) {
+        in1.guardHold = true;
+        in1.kiBlastTap = true;
+      } else if (p.ownerSlot === 1 && vDist(p.pos, sim.fighters[0].pos) <= 3.6) {
+        in0.vanishPressed = true; // Test vanishPressed reflection path too!
+      }
+    }
+    const evs = sim.step([in0, in1]);
+    for (const ev of evs) {
+      if (ev.type === 'ki_reflected') {
+        reflectEvents++;
+        assert.ok(vLen(sim.kiProjectiles[0].vel) <= 78.01, 'Reflected speed must cap at 78 m/s');
+      }
+      if (ev.type === 'ki_hit') hitVictimAfterCap = true;
+    }
+    if (hitVictimAfterCap) break;
+  }
+
+  assert.equal(reflectEvents, 3, `Expected exactly 3 reflections before reflectCount cap, got ${reflectEvents}`);
+  assert.ok(hitVictimAfterCap, 'After 3 reflections, 4th arrival must hit victim instead of infinite ping-pong');
+});
+
+test('38. Grab beats Guard, allows 8f Throw Tech break (4.5m pushback), and executes Warrior Throw when unteched', () => {
+  // Part A: Grab connects against guarding rival and executes unteched Throw_Execute
+  const sim = new DBZBattleSimulation({ fighter0: 'vegeta', fighter1: 'goku', seed: 1170 });
+  sim.fighters[0].pos = { x: 0, y: 20, z: 1.9 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0.0 };
+  const hpBefore = sim.fighters[1].hp;
+  let grabConnected = false;
+  let throwLaunched = null;
+  for (let t = 0; t < 50; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.grabPressed = true;
+    in1.guardHold = true; // Rival is guarding!
+    const evs = sim.step([in0, in1]);
+    if (evs.some((e) => e.type === 'grab_connected')) grabConnected = true;
+    const tl = evs.find((e) => e.type === 'throw_launched');
+    if (tl) throwLaunched = tl;
+  }
+  assert.ok(grabConnected, 'Grab must connect through Guard');
+  assert.ok(throwLaunched, 'Unteched grab must execute Throw_Execute and emit throw_launched');
+  assert.equal(throwLaunched.throwName, 'GALICK KNEE BREAKER');
+  assert.ok(sim.fighters[1].hp <= hpBefore - 120, 'Vegeta throw must deal ~126 throwDamage');
+  assert.ok(sim.fighters[1].vel.y < -10.0, 'Vegeta GALICK KNEE BREAKER must launch rival downward (up: -18)');
+
+  // Part B: Rival techs grab during 8f window -> grab_teched + pushed 4.5m apart!
+  const simTech = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1171 });
+  simTech.fighters[0].pos = { x: 0, y: 20, z: 1.9 };
+  simTech.fighters[1].pos = { x: 0, y: 20, z: 0.0 };
+  let teched = false;
+  let sepAfterTech = 0;
+  for (let t = 0; t < 30; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.grabPressed = true;
+    if (simTech.fighters[1].state === 'thrown' && simTech.fighters[1].grabTechWindowTicks > 0) {
+      in1.grabPressed = true;
+    }
+    const evs = simTech.step([in0, in1]);
+    if (evs.some((e) => e.type === 'grab_teched')) {
+      teched = true;
+      sepAfterTech = vDist(simTech.fighters[0].pos, simTech.fighters[1].pos);
+      break;
+    }
+  }
+  assert.ok(teched, 'Pressing grab/attack during 8f grabTechWindowTicks must emit grab_teched');
+  assert.ok(sepAfterTech >= 4.2, `Grab tech must push fighters ~4.5m apart, got ${sepAfterTech.toFixed(2)}m`);
+  assert.equal(simTech.fighters[0].state, 'idle');
+  assert.equal(simTech.fighters[1].state, 'idle');
+});
+
+test('39. Revenge Counter escapes hitstun for 2 stocks, grants 16f invuln, and deals 65 non-lethal damage', () => {
+  const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'frieza', seed: 1180 });
+  sim.fighters[0].pos = { x: 0, y: 20, z: 2.5 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0.0 };
+  sim.fighters[0].hitstunTicks = 25;
+  sim.fighters[0].state = 'hitstun';
+  sim.fighters[0].skillStocks = 2;
+  sim.fighters[1].hp = 30; // Low HP to verify non-lethal floor of 1 HP!
+
+  const rcIn = createEmptyInput();
+  rcIn.revengePressed = true;
+  const evs = sim.step([rcIn, createEmptyInput()]);
+  const rcEv = evs.find((e) => e.type === 'revenge_counter');
+  assert.ok(rcEv, 'Pressing revengePressed in hitstun with 2 stocks must emit revenge_counter');
+  assert.equal(sim.fighters[0].skillStocks, 0, 'Must consume 2 skill stocks');
+  assert.equal(sim.fighters[0].state, 'revenge_counter');
+  assert.equal(sim.fighters[0].animClip, 'Revenge_Counter');
+  assert.equal(sim.fighters[0].invulnTicks, 16);
+  assert.equal(sim.fighters[1].hp, 1, 'Revenge Counter damage must be strictly non-lethal (Math.max(1, hp - 65))');
+  assert.ok(vLen(sim.fighters[1].vel) >= 20.0, 'Revenge Counter must knock rival back ~22 m/s');
+  assert.equal(sim.matchOver, false);
+});
+
+test('40. Ground-Skid, Wall-Slam (boundary & intact rock), and Timed Ukemi Tech recovery', () => {
+  // Part A: Ground-Skid on high-speed horizontal ground hitstun contact
+  const simSkid = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1190 });
+  const floorY = sampleTerrainHeight('wasteland', -16.5, 14.5);
+  simSkid.fighters[1].pos = { x: -16.5, y: floorY + 0.04, z: 14.5 };
+  simSkid.fighters[1].vel = { x: 22.0, y: -2.0, z: 0 };
+  simSkid.fighters[1].hitstunTicks = 24;
+  simSkid.fighters[1].state = 'hitstun';
+  const skidEvs = simSkid.step([createEmptyInput(), createEmptyInput()]);
+  assert.ok(skidEvs.some((e) => e.type === 'terrain_skid'), 'High-speed horizontal ground hitstun must emit terrain_skid');
+  assert.equal(simSkid.fighters[1].state, 'ground_skid');
+  assert.equal(simSkid.fighters[1].animClip, 'KO_Sprawl');
+  const spdBefore = Math.hypot(simSkid.fighters[1].vel.x, simSkid.fighters[1].vel.z);
+  simSkid.step([createEmptyInput(), createEmptyInput()]);
+  const spdAfter = Math.hypot(simSkid.fighters[1].vel.x, simSkid.fighters[1].vel.z);
+  assert.ok(Math.abs(spdAfter / spdBefore - 0.90) < 0.02, 'Ground skid must apply 0.90/tick friction');
+
+  // Part B: Wall-Slam on intact formation at 20.5 m/s (below 22 m/s shatter speed!)
+  const simWall = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1191 });
+  const form = simWall.destruction.formations[0];
+  const hpBeforeWall = simWall.fighters[1].hp;
+  simWall.fighters[1].pos = { x: form.pos.x - form.radius - 0.9, y: form.pos.y + 4.0, z: form.pos.z };
+  simWall.fighters[1].vel = { x: 20.5, y: 0, z: 0 };
+  simWall.fighters[1].hitstunTicks = 24;
+  simWall.fighters[1].state = 'hitstun';
+  let wallEv = null;
+  for (let t = 0; t < 8; t++) {
+    const evs = simWall.step([createEmptyInput(), createEmptyInput()]);
+    const w = evs.find((e) => e.type === 'wall_slam');
+    if (w) {
+      wallEv = w;
+      break;
+    }
+  }
+  assert.ok(wallEv, 'Sub-shatter 20.5 m/s intact formation hit must emit wall_slam');
+  assert.equal(form.intact, true, '20.5 m/s wall slam must leave rock intact (< 22 m/s shatter)');
+  assert.equal(simWall.fighters[1].hp, hpBeforeWall - 28, 'Wall-Slam must deal +28 damage');
+  assert.equal(simWall.fighters[1].state, 'wall_slam');
+  assert.equal(simWall.fighters[1].animClip, 'Wall_Slam_Pin');
+
+  // Part C: Wall-Slam at ARENA_HALF_SPAN boundary
+  const simEdge = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1192 });
+  simEdge.fighters[1].pos = { x: ARENA_HALF_SPAN - 0.2, y: 30, z: 0 };
+  simEdge.fighters[1].vel = { x: 24.0, y: 0, z: 0 };
+  simEdge.fighters[1].hitstunTicks = 24;
+  simEdge.fighters[1].state = 'hitstun';
+  const edgeEvs = simEdge.step([createEmptyInput(), createEmptyInput()]);
+  assert.ok(edgeEvs.some((e) => e.type === 'wall_slam'), 'Hitting ARENA_HALF_SPAN at >= 19 m/s must emit wall_slam');
+
+  // Part D: Timed Ukemi Tech on ground contact after >= 10 ticks in hitstun (within 8-frame buffer window)
+  const simUk = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1193 });
+  const ukFloor = sampleTerrainHeight('wasteland', -16.5, 14.5);
+  simUk.fighters[1].pos = { x: -16.5, y: ukFloor + 1.5, z: 14.5 };
+  simUk.fighters[1].vel = { x: 6.0, y: -15.0, z: 0 };
+  simUk.fighters[1].hitstunTicks = 28;
+  simUk.fighters[1].hitstunElapsedTicks = 10;
+  simUk.fighters[1].state = 'hitstun';
+  let ukEv = null;
+  for (let t = 0; t < 20; t++) {
+    const in1 = createEmptyInput();
+    if (t === 0) in1.ukemiPressed = true;
+    const evs = simUk.step([createEmptyInput(), in1]);
+    const u = evs.find((e) => e.type === 'ukemi_recovery');
+    if (u) {
+      ukEv = u;
+      break;
+    }
+  }
+  assert.ok(ukEv, 'Buffering ukemiPressed before ground impact must emit ukemi_recovery');
+  assert.equal(simUk.fighters[1].state, 'ukemi_tech');
+  assert.equal(simUk.fighters[1].animClip, 'Ukemi_Flip');
+  assert.equal(simUk.fighters[1].invulnTicks, 14);
+  assert.equal(simUk.fighters[1].hitstunTicks, 0);
+});
+
+test('41. Clip routing: Heavy_Down_Spike, Hitstun_Gut, Hitstun_Launch, and grounded KO_Sprawl', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1200 });
+  sim.fighters[0].pos = { x: 0, y: 24, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 24, z: 0.0 };
+  let sawDownSpike = false;
+  let sawGut = false;
+  let sawLaunch = false;
+  for (let t = 0; t < 44; t++) {
+    const in0 = createEmptyInput();
+    if (t < 29) {
+      in0.heavyHold = true;
+      in0.dive = true;
+    }
+    sim.step([in0, createEmptyInput()]);
+    if (sim.fighters[0].animClip === 'Heavy_Down_Spike') sawDownSpike = true;
+    if (sim.fighters[1].animClip === 'Hitstun_Gut') sawGut = true;
+    if (sim.fighters[1].animClip === 'Hitstun_Launch') sawLaunch = true;
+  }
+  assert.ok(sawDownSpike, 'Downward Heavy Smash must route Heavy_Down_Spike');
+  assert.ok(sawGut, 'Heavy body impact must route Hitstun_Gut');
+  assert.ok(sawLaunch, 'High-speed airborne hitstun must route Hitstun_Launch');
+
+  // Grounded KO must route KO_Sprawl
+  const simKo = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1201 });
+  const floorY = sampleFloorOrWaterY('wasteland', 0, 0);
+  simKo.fighters[0].pos = { x: 0, y: floorY, z: 0 };
+  simKo.fighters[0].hp = 0;
+  simKo._checkWinCondition();
+  simKo.step([createEmptyInput(), createEmptyInput()]);
+  assert.equal(simKo.fighters[0].state, 'ko');
+  assert.equal(simKo.fighters[0].animClip, 'KO_Sprawl', 'Grounded KO fighter must play KO_Sprawl');
+});
+
+test('42. Review Focus: Mid-Melee-Clash authoritative snapshot round-trip preserves clash & combo scaling', () => {
+  const host = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1210 });
+  const client = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1210 });
+  host.fighters[0].pos = { x: -1.0, y: 22, z: 0 };
+  host.fighters[1].pos = { x: 1.0, y: 22, z: 0 };
+  host.fighters[1].comboHitsTaken = 5;
+  host.fighters[1].launchChainCount = 1;
+
+  const atk = createEmptyInput();
+  atk.attackPressed = true;
+  host.step([atk, atk]);
+  assert.equal(host.meleeClash.clash.active, true);
+  // Advance 10 clash ticks with asymmetric mash
+  for (let t = 0; t < 10; t++) {
+    const in0 = createEmptyInput();
+    in0.clashMash = t % 2 === 0;
+    host.step([in0, createEmptyInput()]);
+  }
+
+  const snap = host.exportSnapshot();
+  assert.equal(snap.meleeClash.active, true);
+  assert.equal(snap.fighters[1].comboHitsTaken, 5);
+  assert.equal(snap.fighters[1].launchChainCount, 1);
+
+  client.applyAuthoritativeSnapshot(snap, 1.0);
+  assert.equal(client.meleeClash.clash.active, true);
+  assert.ok(Math.abs(client.meleeClash.clash.balance01 - host.meleeClash.clash.balance01) < 1e-4);
+  assert.equal(client.meleeClash.clash.remainingTicks, host.meleeClash.clash.remainingTicks);
+  assert.equal(client.fighters[1].comboHitsTaken, 5);
+  assert.equal(client.fighters[1].launchChainCount, 1);
+
+  // Step both identically to resolution -> must resolve with same winner!
+  for (let t = 0; t < 40; t++) {
+    const in0 = createEmptyInput();
+    in0.clashMash = true;
+    host.step([in0, createEmptyInput()]);
+    client.step([in0, createEmptyInput()]);
+  }
+  assert.equal(client.meleeClash.clash.active, false);
+  assert.equal(client.meleeClash.clash.winnerSlot, host.meleeClash.clash.winnerSlot);
+});
+
+test('43. DDA-scaled CPU bot reacts cleanly to melee clash, grab tech, revenge counter, and guard grabs', () => {
+  const rookie = resolveBotProfile(0.10);
+  const master = resolveBotProfile(0.90);
+  assert.ok(master.pursuitChance > rookie.pursuitChance + 0.3);
+  assert.ok(master.swayChance > rookie.swayChance + 0.15);
+  assert.ok(master.reflectChance > rookie.reflectChance + 0.25);
+  assert.ok(master.grabVsGuardChance > rookie.grabVsGuardChance + 0.3);
+  assert.ok(master.revengeCounterChance > rookie.revengeCounterChance + 0.25);
+
+  // Verify CPU mashes during active melee clash
+  const sim = new DBZBattleSimulation({ fighter0: 'goku', fighter1: 'vegeta', seed: 1220 });
+  sim.fighters[0].pos = { x: -1.0, y: 20, z: 0 };
+  sim.fighters[1].pos = { x: 1.0, y: 20, z: 0 };
+  const atk = createEmptyInput();
+  atk.attackPressed = true;
+  sim.step([atk, atk]);
+  assert.equal(sim.meleeClash.clash.active, true);
+  const rng = createSeededRng(777);
+  let cpuMashes = 0;
+  for (let t = 0; t < 40; t++) {
+    const cpuIn = computeCpuBotInput(sim, 1, 'sparking_master', rng);
+    if (cpuIn.clashMash || cpuIn.attackPressed) cpuMashes++;
+    sim.step([createEmptyInput(), cpuIn]);
+  }
+  assert.ok(cpuMashes >= 1, 'Master CPU must mash during active Melee Clash');
 });

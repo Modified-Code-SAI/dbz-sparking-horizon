@@ -149,6 +149,7 @@ export class DestructibleFormationSystem {
     const fRadius = 0.85;
     const speed = vLen(fighter.vel);
     let shatteredAny = false;
+    let wallImpact = null;
 
     for (const form of this.formations) {
       if (!form.intact) continue;
@@ -178,12 +179,21 @@ export class DestructibleFormationSystem {
           }
           shatteredAny = true;
         } else {
-          // Smooth slide push-out around intact rock pillar
+          // Smooth slide push-out around intact rock pillar + report sub-shatter wall impact
+          const horizSpeed = Math.hypot(fighter.vel.x, fighter.vel.z);
           const nx = distXZ > 1e-4 ? dx / distXZ : 1.0;
           const nz = distXZ > 1e-4 ? dz / distXZ : 0.0;
           fighter.pos.x = form.pos.x + nx * minDist;
           fighter.pos.z = form.pos.z + nz * minDist;
           const vn = fighter.vel.x * nx + fighter.vel.z * nz;
+          if (vn < -1.0 && !wallImpact) {
+            wallImpact = {
+              formationId: form.id,
+              normal: v3(nx, 0, nz),
+              horizSpeed,
+              pos: v3(fighter.pos.x, fighter.pos.y, fighter.pos.z),
+            };
+          }
           if (vn < 0) {
             fighter.vel.x -= nx * vn;
             fighter.vel.z -= nz * vn;
@@ -191,7 +201,7 @@ export class DestructibleFormationSystem {
         }
       }
     }
-    return shatteredAny;
+    return { shattered: shatteredAny, wallImpact };
   }
 
   /**
