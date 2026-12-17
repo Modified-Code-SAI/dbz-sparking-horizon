@@ -426,15 +426,18 @@ export class DBZBattleHud {
       }
 
       @media (max-width: 760px) {
-        .dbz-top-hud { top:10px; left:10px; right:10px; gap:6px; }
-        .dbz-fighter-card { width:46vw; max-width:46vw; padding:5px 8px; gap:6px; }
-        .dbz-portrait-frame { width:36px; height:36px; }
-        .dbz-fname { font-size:11px; }
+        .dbz-top-hud { top:10px; left:8px; right:8px; gap:6px; }
+        .dbz-fighter-card { width:calc(50% - 3px); max-width:calc(50% - 3px); padding:5px 7px; gap:6px; }
+        .dbz-fighter-card.right { padding:5px 7px; }
+        .dbz-portrait-frame { width:34px; height:34px; }
+        .dbz-fname { font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .dbz-ssj-tag { font-size:8px; padding:1px 5px; flex-shrink:0; }
         .dbz-skill-dock { display:none; }
         .dbz-fly-pill { display:none !important; }
+        .dbz-fps-badge { display:none !important; }
         .dbz-touch-pad { display:block; }
-        .dbz-mobile-menu-btn { display:block; }
-        .dbz-callout { top:14%; font-size:20px; line-height:1.15; letter-spacing:0.06em; }
+        .dbz-mobile-menu-btn { display:block; top:66px; padding:3px 12px; font-size:10px; }
+        .dbz-callout { top:16%; font-size:20px; line-height:1.15; letter-spacing:0.06em; }
         .dbz-context-prompt { bottom:126px; font-size:11px; padding:5px 14px; }
         .dbz-grid-4 { grid-template-columns:repeat(2,1fr); }
         .dbz-ko-overlay { padding:0 10px 24px; }
@@ -458,7 +461,7 @@ export class DBZBattleHud {
           <div class="dbz-bars">
             <div class="dbz-name-row">
               <span class="dbz-fname" id="dbz-p0-name">GOKU</span>
-              <span class="dbz-ssj-tag" id="dbz-p0-ssj">SUPER SAIYAN</span>
+              <span class="dbz-ssj-tag" id="dbz-p0-ssj">SSJ</span>
             </div>
             <div class="dbz-hp-track">
               <div class="dbz-hp-trail" id="dbz-p0-hp-trail"></div>
@@ -482,7 +485,7 @@ export class DBZBattleHud {
           <div class="dbz-bars">
             <div class="dbz-name-row">
               <span class="dbz-fname" id="dbz-p1-name">VEGETA</span>
-              <span class="dbz-ssj-tag" id="dbz-p1-ssj">SUPER SAIYAN</span>
+              <span class="dbz-ssj-tag" id="dbz-p1-ssj">SSJ</span>
             </div>
             <div class="dbz-hp-track">
               <div class="dbz-hp-trail" id="dbz-p1-hp-trail"></div>
@@ -496,10 +499,10 @@ export class DBZBattleHud {
         </div>
       </div>
 
-      <div class="dbz-callout" id="dbz-callout">Z-VANISH</div>
+      <div class="dbz-callout" id="dbz-callout" style="display:none;"></div>
       <div class="dbz-reticle" id="dbz-reticle">${AAA_SVG_ICONS.reticle}</div>
       <div class="dbz-free-crosshair" id="dbz-free-crosshair">${AAA_SVG_ICONS.reticle}</div>
-      <div class="dbz-context-prompt" id="dbz-context-prompt">[R] AWAKEN</div>
+      <div class="dbz-context-prompt" id="dbz-context-prompt" style="display:none;"></div>
 
       <div class="dbz-clash-banner" id="dbz-clash-banner">
         <div class="dbz-clash-title" id="dbz-clash-title">BEAM CLASH</div>
@@ -518,7 +521,7 @@ export class DBZBattleHud {
           <span class="dbz-skill-key">LMB</span>${AAA_SVG_ICONS.strike}
         </div>
         <div class="dbz-skill-slot cyan" id="dbz-sk-shoot" title="Ki Shoot / Volley (RMB Tap or Hold)">
-          <span class="dbz-skill-key">RMB</span>${AAA_SVG_ICONS.dash}
+          <span class="dbz-skill-key">RMB</span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="15" cy="12" r="4.5"/><path d="M3 12H10.5M5 8L10.5 10M5 16L10.5 14"/></svg>
         </div>
         <div class="dbz-skill-slot cyan" id="dbz-sk-special" title="Signature Special (G / MMB)">
           <span class="dbz-skill-key">G</span>${AAA_SVG_ICONS.reticle}
@@ -808,14 +811,17 @@ export class DBZBattleHud {
   }
 
   showContextPrompt(text, durationMs = 2000) {
-    if (!text || text === this._lastPromptText) return;
+    if (!text || text === this._lastPromptText || this._clashActive) return;
     this._lastPromptText = text;
     const el = this.root.querySelector('#dbz-context-prompt');
     el.textContent = text;
+    el.style.display = 'block';
     el.classList.add('show');
     clearTimeout(this._promptTimer);
     this._promptTimer = setTimeout(() => {
       el.classList.remove('show');
+      el.style.display = 'none';
+      el.textContent = '';
       this._lastPromptText = '';
     }, durationMs);
   }
@@ -1062,13 +1068,16 @@ export class DBZBattleHud {
   }
 
   showCallout(text) {
-    if (this.lobby.style.display !== 'none') return;
+    if (this.lobby.style.display !== 'none' || this._clashActive) return;
     const el = this.root.querySelector('#dbz-callout');
     el.textContent = String(text || '').toUpperCase();
+    el.style.display = 'block';
     el.style.opacity = '1';
     clearTimeout(this._calloutTimer);
     this._calloutTimer = setTimeout(() => {
       el.style.opacity = '0';
+      el.style.display = 'none';
+      el.textContent = '';
     }, 1150);
   }
 
@@ -1110,8 +1119,12 @@ export class DBZBattleHud {
       if (card) card.classList.toggle('awakened', Boolean(f.isAwakened || f.sparkingMode));
       const img = this.root.querySelector(`#dbz-${prefix}-img`);
       if (img && !img.src.endsWith(def.portraitPath.replace('./', ''))) img.src = def.portraitPath;
-      this.root.querySelector(`#dbz-${prefix}-name`).textContent = f.isAwakened ? def.awakenedName : def.name;
-      this.root.querySelector(`#dbz-${prefix}-ssj`).style.display = f.isAwakened ? 'inline-block' : 'none';
+      this.root.querySelector(`#dbz-${prefix}-name`).textContent = def.name;
+      const ssjTag = this.root.querySelector(`#dbz-${prefix}-ssj`);
+      if (ssjTag) {
+        ssjTag.textContent = (f.fighterId === 'goku' || f.fighterId === 'vegeta') ? 'SSJ' : 'MAX';
+        ssjTag.style.display = f.isAwakened ? 'inline-block' : 'none';
+      }
       const hpPct = Math.max(0, Math.min(100, (f.hp / Math.max(1, f.maxHp)) * 100));
       this.root.querySelector(`#dbz-${prefix}-hp-fill`).style.width = `${hpPct}%`;
       this.root.querySelector(`#dbz-${prefix}-hp-trail`).style.width = `${hpPct}%`;
@@ -1146,8 +1159,13 @@ export class DBZBattleHud {
     this.root.querySelector('#dbz-sk-vanish')?.classList.toggle('ready', me.ki >= 0.75 || me.skillStocks >= 1);
     this.root.querySelector('#dbz-sk-awaken')?.classList.toggle('ready', !me.isAwakened && (me.ki >= 2.0 || me.skillStocks >= 2));
 
+    const beamClash = sim.beamClash?.clash;
+    const meleeClash = sim.meleeClash?.clash;
+    const activeClash = beamClash?.active ? beamClash : meleeClash?.active ? meleeClash : null;
+    this._clashActive = Boolean(activeClash);
+
     // Contextual crisp 2-word auto-fading prompts (zero HUD bloat, <= 28 total words!)
-    if (this.lobby.style.display === 'none' && !sim.matchOver) {
+    if (this.lobby.style.display === 'none' && !sim.matchOver && !activeClash) {
       const inGrabTechWindow =
         (me.grabTechWindowTicks || 0) > 0 ||
         ((rival.grabTechWindowTicks || 0) > 0 && rival.grabTargetSlot === me.slot);
@@ -1173,7 +1191,7 @@ export class DBZBattleHud {
         if (!this._notifiedAwaken) {
           this._notifiedAwaken = true;
           this.callbacks.onUiSound('awaken_ready');
-          this.showContextPrompt('[R] SUPER SAIYAN', 2200);
+          this.showContextPrompt('[R] AWAKEN', 2200);
         }
       }
     }
@@ -1194,10 +1212,23 @@ export class DBZBattleHud {
     // Interactive Tug-of-War Clash Banner for BOTH Beam Clash AND Dragon Rush Melee Clash!
     const clashBanner = this.root.querySelector('#dbz-clash-banner');
     const clashTitle = this.root.querySelector('#dbz-clash-title');
-    const beamClash = sim.beamClash?.clash;
-    const meleeClash = sim.meleeClash?.clash;
-    const activeClash = beamClash?.active ? beamClash : meleeClash?.active ? meleeClash : null;
     if (activeClash) {
+      // Suppress overlapping center callout & context prompt while Clash Banner owns center screen (keeps hudWordCount <= 28!)
+      const calloutEl = this.root.querySelector('#dbz-callout');
+      if (calloutEl) {
+        clearTimeout(this._calloutTimer);
+        calloutEl.style.opacity = '0';
+        calloutEl.style.display = 'none';
+        calloutEl.textContent = '';
+      }
+      const promptEl = this.root.querySelector('#dbz-context-prompt');
+      if (promptEl) {
+        clearTimeout(this._promptTimer);
+        promptEl.classList.remove('show');
+        promptEl.style.display = 'none';
+        promptEl.textContent = '';
+        this._lastPromptText = '';
+      }
       clashBanner.style.display = 'flex';
       if (clashTitle) {
         clashTitle.textContent = beamClash?.active ? 'BEAM CLASH' : 'DRAGON RUSH CLASH';
