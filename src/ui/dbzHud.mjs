@@ -502,7 +502,7 @@ export class DBZBattleHud {
       <div class="dbz-context-prompt" id="dbz-context-prompt">[R] AWAKEN</div>
 
       <div class="dbz-clash-banner" id="dbz-clash-banner">
-        <div class="dbz-clash-title">BEAM CLASH</div>
+        <div class="dbz-clash-title" id="dbz-clash-title">BEAM CLASH</div>
         <div class="dbz-clash-track">
           <div class="dbz-clash-fill" id="dbz-clash-fill"></div>
           <div class="dbz-clash-marker" id="dbz-clash-marker"></div>
@@ -658,7 +658,9 @@ export class DBZBattleHud {
           <div><span class="dbz-ctrl-key">G / MMB</span>Signature Special</div>
           <div><span class="dbz-ctrl-key">SHIFT</span>Dragon Dash / Z-Step</div>
           <div><span class="dbz-ctrl-key">E</span>Ki Charge / Surge</div>
-          <div><span class="dbz-ctrl-key">F</span>Guard / Z-Vanish</div>
+          <div><span class="dbz-ctrl-key">F</span>Guard / Z-Vanish / Sway</div>
+          <div><span class="dbz-ctrl-key">V / F+LMB</span>Grab / Throw Break</div>
+          <div><span class="dbz-ctrl-key">F+E</span>Revenge Counter Burst</div>
           <div><span class="dbz-ctrl-key">R / TAB</span>Awaken / Free-Fly</div>
           <div><span class="dbz-ctrl-key">Z / ARROWS</span>Arena / Steer Fly</div>
         </div>
@@ -1132,6 +1134,7 @@ export class DBZBattleHud {
 
     // Highlight ready SVG ability slots based on local fighter's Ki & Skill Stocks (ki is 0..5.0!)
     const me = sim.fighters[localSlot] || f0;
+    const rival = sim.fighters[1 - localSlot] || f1;
     const myDef = FIGHTERS_DATA[me.fighterId] || FIGHTERS_DATA.goku;
     this.root.querySelector('#dbz-sk-strike')?.classList.toggle('ready', me.state !== 'hitstun');
     const specSlot = this.root.querySelector('#dbz-sk-special');
@@ -1143,14 +1146,38 @@ export class DBZBattleHud {
     this.root.querySelector('#dbz-sk-vanish')?.classList.toggle('ready', me.ki >= 0.75 || me.skillStocks >= 1);
     this.root.querySelector('#dbz-sk-awaken')?.classList.toggle('ready', !me.isAwakened && (me.ki >= 2.0 || me.skillStocks >= 2));
 
-    // Contextual 2-word prompt when Super Saiyan becomes ready!
-    if (!me.isAwakened && me.skillStocks >= 2 && this.lobby.style.display === 'none') {
-      if (!this._notifiedAwaken) {
-        this._notifiedAwaken = true;
-        this.callbacks.onUiSound('awaken_ready');
-        this.showContextPrompt('[R] SUPER SAIYAN', 2200);
+    // Contextual crisp 2-word auto-fading prompts (zero HUD bloat, <= 28 total words!)
+    if (this.lobby.style.display === 'none' && !sim.matchOver) {
+      const inGrabTechWindow =
+        (me.grabTechWindowTicks || 0) > 0 ||
+        ((rival.grabTechWindowTicks || 0) > 0 && rival.grabTargetSlot === me.slot);
+      const canPursuit =
+        (me.pursuitWindowTicks || 0) > 0 &&
+        (rival.hitstunTicks || 0) >= 10 &&
+        (rival.launchChainCount || 0) < 2 &&
+        me.ki >= 0.35;
+      const inHitstun = me.state === 'hitstun' || (me.hitstunTicks || 0) > 0;
+      const launchSpd = Math.hypot(me.vel?.x || 0, me.vel?.y || 0, me.vel?.z || 0);
+
+      if (inGrabTechWindow) {
+        this.showContextPrompt('THROW BREAK', 900);
+      } else if (me.state === 'sonic_sway') {
+        this.showContextPrompt('SONIC SWAY', 1000);
+      } else if (inHitstun && me.skillStocks >= 2 && (me.hitstunTicks || 0) >= 8) {
+        this.showContextPrompt('COUNTER BURST', 1200);
+      } else if (inHitstun && launchSpd >= 14.0 && !me.isGrounded) {
+        this.showContextPrompt('SPACE TECH', 1100);
+      } else if (canPursuit) {
+        this.showContextPrompt('SHIFT PURSUIT', 1100);
+      } else if (!me.isAwakened && me.skillStocks >= 2) {
+        if (!this._notifiedAwaken) {
+          this._notifiedAwaken = true;
+          this.callbacks.onUiSound('awaken_ready');
+          this.showContextPrompt('[R] SUPER SAIYAN', 2200);
+        }
       }
-    } else if (me.isAwakened) {
+    }
+    if (me.isAwakened) {
       this._notifiedAwaken = false;
     }
 
@@ -1164,11 +1191,18 @@ export class DBZBattleHud {
       }
     }
 
-    // Beam Clash Interactive Tug-of-War Banner
+    // Interactive Tug-of-War Clash Banner for BOTH Beam Clash AND Dragon Rush Melee Clash!
     const clashBanner = this.root.querySelector('#dbz-clash-banner');
-    if (sim.beamClash.clash.active) {
+    const clashTitle = this.root.querySelector('#dbz-clash-title');
+    const beamClash = sim.beamClash?.clash;
+    const meleeClash = sim.meleeClash?.clash;
+    const activeClash = beamClash?.active ? beamClash : meleeClash?.active ? meleeClash : null;
+    if (activeClash) {
       clashBanner.style.display = 'flex';
-      const pct = Math.round(sim.beamClash.clash.balance01 * 100);
+      if (clashTitle) {
+        clashTitle.textContent = beamClash?.active ? 'BEAM CLASH' : 'DRAGON RUSH CLASH';
+      }
+      const pct = Math.round(activeClash.balance01 * 100);
       this.root.querySelector('#dbz-clash-fill').style.width = `${pct}%`;
       this.root.querySelector('#dbz-clash-marker').style.left = `${pct}%`;
     } else {

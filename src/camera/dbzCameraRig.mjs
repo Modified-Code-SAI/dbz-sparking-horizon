@@ -29,7 +29,11 @@ export class DBZBattleCameraRig {
     this.lookDevPreset = null;
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
+    this._tmpC = new THREE.Vector3();
+    this._tmpD = new THREE.Vector3();
+    this._tmpE = new THREE.Vector3();
     this._tmpRight = new THREE.Vector3();
+    this._worldUp = new THREE.Vector3(0, 1, 0);
   }
 
   addTrauma(amount) {
@@ -114,7 +118,7 @@ export class DBZBattleCameraRig {
     if (sim.matchOver) {
       const winner = sim.fighters[sim.winnerSlot] || player;
       const loser = sim.fighters[1 - (sim.winnerSlot >= 0 ? sim.winnerSlot : 0)] || rival;
-      const focus = new THREE.Vector3(
+      const focus = this._tmpB.set(
         winner.pos.x * 0.72 + loser.pos.x * 0.28,
         winner.pos.y + 1.15,
         winner.pos.z * 0.72 + loser.pos.z * 0.28
@@ -138,11 +142,15 @@ export class DBZBattleCameraRig {
     // 3. Dramatic Mid-Air / Grounded BEAM CLASH Side-Horizon Cinematic Camera!
     if (sim.beamClash.clash.active) {
       const c = sim.beamClash.clash;
-      const mid = new THREE.Vector3(c.point3D.x, c.point3D.y, c.point3D.z);
-      const axis = new THREE.Vector3(c.axisAtoB.x, c.axisAtoB.y, c.axisAtoB.z).normalize();
-      const perp = new THREE.Vector3(-axis.z, 0.0, axis.x).normalize();
+      const mid = this._tmpB.set(c.point3D.x, c.point3D.y, c.point3D.z);
+      const axis = this._tmpC.set(c.axisAtoB.x, c.axisAtoB.y, c.axisAtoB.z);
+      if (axis.lengthSq() < 1e-4) axis.set(0, 0, 1);
+      else axis.normalize();
+      const perp = this._tmpD.set(-axis.z, 0.0, axis.x);
+      if (perp.lengthSq() < 1e-4) perp.set(1, 0, 0);
+      else perp.normalize();
       const orbit = Math.sin(this.time * 0.8) * 2.4;
-      const desired = mid.clone().addScaledVector(perp, 24.0).addScaledVector(axis, orbit);
+      const desired = this._tmpA.copy(mid).addScaledVector(perp, 24.0).addScaledVector(axis, orbit);
       desired.y = mid.y + 2.2;
       const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 2.0;
       if (desired.y < minY) desired.y = minY;
@@ -153,11 +161,68 @@ export class DBZBattleCameraRig {
       return;
     }
 
+    // 3b. Close-Range DRAGON RUSH MELEE CLASH Dynamic Perpendicular Orbit Camera (`5.6m`, `FOV 54`)!
+    if (sim.meleeClash?.clash?.active) {
+      const mc = sim.meleeClash.clash;
+      const mid = this._tmpB.set(mc.point3D.x, mc.point3D.y, mc.point3D.z);
+      const axis = this._tmpC.set(mc.axisAtoB.x, mc.axisAtoB.y, mc.axisAtoB.z);
+      if (axis.lengthSq() < 1e-4) axis.set(0, 0, 1);
+      else axis.normalize();
+      const perp = this._tmpD.set(-axis.z, 0.0, axis.x);
+      if (perp.lengthSq() < 1e-4) perp.set(1, 0, 0);
+      else perp.normalize();
+      const orbitAng = Math.sin(this.time * 1.95) * 0.42;
+      const desired = this._tmpA
+        .copy(mid)
+        .addScaledVector(perp, Math.cos(orbitAng) * 5.6)
+        .addScaledVector(axis, Math.sin(orbitAng) * 2.2);
+      desired.y = mid.y + 0.88 + Math.sin(this.time * 2.8) * 0.22;
+      const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 1.35;
+      if (desired.y < minY) desired.y = minY;
+      this.pos.lerp(desired, Math.min(1, dt * 11.5));
+      this.lookTarget.lerp(mid, Math.min(1, dt * 14.0));
+      this._setFov(54, dt);
+      this._applyCameraWithShake();
+      return;
+    }
+
+    // 3c. Heroic Side-Whip Warrior Throw Framing (`FOV 55`)!
+    if (player.state === 'throw_execute' || rival.state === 'throw_execute') {
+      const thrower = player.state === 'throw_execute' ? player : rival;
+      const victim = thrower === player ? rival : player;
+      const focus = this._tmpB.set(
+        thrower.pos.x * 0.58 + victim.pos.x * 0.42,
+        thrower.pos.y * 0.58 + victim.pos.y * 0.42 + 1.22,
+        thrower.pos.z * 0.58 + victim.pos.z * 0.42
+      );
+      const fwd = this._tmpC.set(thrower.facingDir.x, 0, thrower.facingDir.z);
+      if (fwd.lengthSq() < 1e-4) fwd.set(Math.sin(thrower.yaw), 0, Math.cos(thrower.yaw));
+      else fwd.normalize();
+      const side = this._tmpD.set(-fwd.z, 0, fwd.x).normalize();
+      const whip = Math.sin(this.time * 4.2) * 1.35;
+      const desired = this._tmpA
+        .copy(focus)
+        .addScaledVector(side, 5.4)
+        .addScaledVector(fwd, -1.35 + whip);
+      desired.y = focus.y + 0.72;
+      const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 1.35;
+      if (desired.y < minY) desired.y = minY;
+      this.pos.lerp(desired, Math.min(1, dt * 10.5));
+      this.lookTarget.lerp(focus, Math.min(1, dt * 13.5));
+      this._setFov(55, dt);
+      this._applyCameraWithShake();
+      return;
+    }
+
     // 4. Super Saiyan / Awakening Transformation Close-Up Impact Camera!
     if (player.state === 'transform' && player.awakeningTicks > 0) {
-      const p = new THREE.Vector3(player.pos.x, player.pos.y + 1.25, player.pos.z);
-      const fwd = new THREE.Vector3(player.facingDir.x, 0, player.facingDir.z).normalize();
-      const desired = p.clone().addScaledVector(fwd, 4.4).add(new THREE.Vector3(1.1, 0.7, 0));
+      const p = this._tmpB.set(player.pos.x, player.pos.y + 1.25, player.pos.z);
+      const fwd = this._tmpC.set(player.facingDir.x, 0, player.facingDir.z);
+      if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, 1);
+      else fwd.normalize();
+      const desired = this._tmpA.copy(p).addScaledVector(fwd, 4.4);
+      desired.x += 1.1;
+      desired.y += 0.7;
       this.pos.lerp(desired, Math.min(1, dt * 9.0));
       this.lookTarget.lerp(p, Math.min(1, dt * 12.0));
       this._setFov(50, dt);
@@ -167,27 +232,34 @@ export class DBZBattleCameraRig {
 
     // 5. Signature Over-The-Shoulder 3D Lock-On Battle Camera (Sparking! ZERO / BT3)
     const pHead = this._tmpA.set(player.pos.x, player.pos.y + 1.45, player.pos.z);
+    const isPursuit = player.state === 'dragon_pursuit';
     let targetFov = 62;
 
     if (lockOn) {
       const rHead = this._tmpB.set(rival.pos.x, rival.pos.y + 1.25, rival.pos.z);
-      const toRival = rHead.clone().sub(pHead);
+      const toRival = this._tmpC.copy(rHead).sub(pHead);
       const dist = Math.max(toRival.length(), 0.01);
       const dir = toRival.divideScalar(dist);
 
       // Right shoulder vector perpendicular to 3D line-of-sight
-      const worldUp = new THREE.Vector3(0, 1, 0);
-      this._tmpRight.crossVectors(dir, worldUp);
+      this._tmpRight.crossVectors(dir, this._worldUp);
       if (this._tmpRight.lengthSq() < 1e-4) this._tmpRight.set(1, 0, 0);
       else this._tmpRight.normalize();
 
       const isDashing = player.state === 'dragon_dash';
-      const backDist = isDashing ? 7.8 : dist < 6.0 ? 5.9 : Math.min(8.4, 6.2 + dist * 0.025);
-      const rightOff = 1.42;
-      const upOff = 1.72 - dir.y * 1.15; // Automatically ducks under player when rival is high above!
+      // Dragon Pursuit tightens behind player into a fierce `FOV 76` high-speed slipstream chase tuck!
+      const backDist = isPursuit
+        ? 4.75
+        : isDashing
+          ? 7.8
+          : dist < 6.0
+            ? 5.9
+            : Math.min(8.4, 6.2 + dist * 0.025);
+      const rightOff = isPursuit ? 0.96 : 1.42;
+      const upOff = (isPursuit ? 1.25 : 1.72) - dir.y * 1.15;
 
-      const desiredPos = pHead
-        .clone()
+      const desiredPos = this._tmpD
+        .copy(pHead)
         .addScaledVector(dir, -backDist)
         .addScaledVector(this._tmpRight, rightOff);
       desiredPos.y += upOff;
@@ -197,34 +269,34 @@ export class DBZBattleCameraRig {
       if (desiredPos.y < floorY) desiredPos.y = floorY;
 
       // Aim point blends rival position with forward shoulder sightline so both fighters stay crisp in frame
-      const lookBlend = dist < 14.0 ? 0.62 : 0.78;
-      const desiredLook = pHead.clone().lerp(rHead, lookBlend);
+      const lookBlend = isPursuit ? 0.72 : dist < 14.0 ? 0.62 : 0.78;
+      const desiredLook = this._tmpE.copy(pHead).lerp(rHead, lookBlend);
 
-      const spring = isDashing ? 11.5 : 8.5;
+      const spring = isPursuit ? 15.0 : isDashing ? 11.5 : 8.5;
       this.pos.lerp(desiredPos, Math.min(1, dt * spring));
-      this.lookTarget.lerp(desiredLook, Math.min(1, dt * 11.0));
-      targetFov = isDashing ? 73 : player.state === 'ki_charge' ? 56 : 62;
+      this.lookTarget.lerp(desiredLook, Math.min(1, dt * (isPursuit ? 14.5 : 11.0)));
+      targetFov = isPursuit ? 76 : isDashing ? 73 : player.state === 'ki_charge' ? 56 : 62;
     } else {
       // True 360-deg Spherical 3D Free-Fly & Free-Aim Camera (aligns center crosshair exactly with sim aimDir!)
       const cy = Math.cos(this.freeYaw);
       const sy = Math.sin(this.freeYaw);
       const cp = Math.cos(this.freePitch);
       const sp = Math.sin(this.freePitch);
-      const aimDir = new THREE.Vector3(-sy * cp, sp, -cy * cp).normalize();
-      const right = new THREE.Vector3(cy, 0, -sy).normalize();
+      const aimDir = this._tmpC.set(-sy * cp, sp, -cy * cp).normalize();
+      const right = this._tmpRight.set(cy, 0, -sy).normalize();
       const isDashing = player.state === 'dragon_dash';
-      const backDist = isDashing ? 8.0 : 6.6;
-      const desiredPos = pHead
-        .clone()
+      const backDist = isPursuit ? 5.0 : isDashing ? 8.0 : 6.6;
+      const desiredPos = this._tmpD
+        .copy(pHead)
         .addScaledVector(aimDir, -backDist)
-        .addScaledVector(right, 0.92);
+        .addScaledVector(right, isPursuit ? 0.72 : 0.92);
       desiredPos.y += 1.05;
       const floorY = sampleFloorOrWaterY(zoneId, desiredPos.x, desiredPos.z) + 1.45;
       if (desiredPos.y < floorY) desiredPos.y = floorY;
-      this.pos.lerp(desiredPos, Math.min(1, dt * 10.5));
-      const aimFar = pHead.clone().addScaledVector(aimDir, 52.0);
+      this.pos.lerp(desiredPos, Math.min(1, dt * (isPursuit ? 14.5 : 10.5)));
+      const aimFar = this._tmpE.copy(pHead).addScaledVector(aimDir, 52.0);
       this.lookTarget.lerp(aimFar, Math.min(1, dt * 13.0));
-      targetFov = isDashing ? 74 : 64;
+      targetFov = isPursuit ? 76 : isDashing ? 74 : 64;
     }
 
     this._setFov(targetFov, dt);

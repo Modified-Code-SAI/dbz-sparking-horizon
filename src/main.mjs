@@ -89,6 +89,7 @@ async function boot() {
   const aiRng = createSeededRng(7331);
   const _listenerFwd = new THREE.Vector3(0, 0, -1);
   const _listenerUp = new THREE.Vector3(0, 1, 0);
+  const _reticleProj = new THREE.Vector3();
 
   function ensureAudioUnlocked() {
     if (!audio.unlocked) {
@@ -136,6 +137,8 @@ async function boot() {
   let freeRoam = false;
   let matchOutcomeSaved = false;
   let koOverlayTimer = null;
+  let introRivalTimer = null;
+  let lowHpSpoken = [false, false];
   let dda = null;
   let remoteLatestInput = createEmptyInput();
   let demoAutoScriptTicks = 0;
@@ -148,12 +151,14 @@ async function boot() {
     kiTap: false,
     special: false,
     vanish: false,
+    grab: false,
     dashTap: false,
     ascendPressed: false,
     transform: false,
     beam: false,
     clashMash: false,
     clashSurge: false,
+    touchCharge: false,
   };
   const touchState = {};
   let pointerDrag = false;
@@ -190,6 +195,7 @@ async function boot() {
       audio.setMusicState('battle', { zoneId: sim.zoneId, freeRoam: false });
       audio.playMusicStinger('stinger_fight');
       audio.playVoice('announcer', 'announcer', 'fight');
+      scheduleIntroRivalVoice();
       hud.showCallout(`ONLINE MATCH · ROOM ${msg.roomCode}`);
     },
     onRemoteInput: (msg) => {
@@ -216,10 +222,34 @@ async function boot() {
     }
   }
 
+  function clearIntroRivalTimer() {
+    if (introRivalTimer) {
+      clearTimeout(introRivalTimer);
+      introRivalTimer = null;
+    }
+  }
+
+  function scheduleIntroRivalVoice() {
+    clearIntroRivalTimer();
+    if (freeRoam) return;
+    introRivalTimer = setTimeout(() => {
+      introRivalTimer = null;
+      if (isAttract || sim.matchOver || freeRoam) return;
+      const rivalSlot = 1 - localSlot;
+      const rival = sim.fighters[rivalSlot];
+      if (rival) {
+        audio.playVoice?.(rivalSlot === 0 ? 'slot0' : 'slot1', rival.fighterId, 'intro_rival');
+      }
+    }, 550);
+  }
+
   function resetCombatRuntime({ zoneId, fighter0, fighter1, seed, perks0 }) {
     clearKoOverlayTimer();
+    clearIntroRivalTimer();
     hud.hideMatchResult();
     matchOutcomeSaved = false;
+    lowHpSpoken[0] = false;
+    lowHpSpoken[1] = false;
     fixedEngine.hitStopRemaining = 0;
     cameraRig.trauma = 0;
     vfx.clearTransientVfx();
@@ -263,7 +293,10 @@ async function boot() {
       }
       audio.setMusicState('battle', { zoneId, freeRoam });
       audio.playMusicStinger('stinger_fight');
-      if (!freeRoam) audio.playVoice('announcer', 'announcer', 'fight');
+      if (!freeRoam) {
+        audio.playVoice('announcer', 'announcer', 'fight');
+        scheduleIntroRivalVoice();
+      }
       hud.setFlightMode(lockOn, freeRoam);
       hud.showCallout(freeRoam ? 'FREE ROAM — BLAST ANYTHING!' : 'FIGHT!');
     },
@@ -307,11 +340,15 @@ async function boot() {
       });
       audio.setMusicState('battle', { zoneId: sim.zoneId, freeRoam });
       audio.playMusicStinger('stinger_fight');
-      if (!freeRoam) audio.playVoice('announcer', 'announcer', 'fight');
+      if (!freeRoam) {
+        audio.playVoice('announcer', 'announcer', 'fight');
+        scheduleIntroRivalVoice();
+      }
       hud.showCallout('REMATCH!');
     },
     onReturnToTitle: () => {
       clearKoOverlayTimer();
+      clearIntroRivalTimer();
       hud.hideMatchResult();
       isAttract = true;
       matchOutcomeSaved = false;
@@ -344,6 +381,8 @@ async function boot() {
         if (key === 'attack') edgePress.attack = true;
         if (key === 'special') edgePress.special = true;
         if (key === 'vanish') edgePress.vanish = true;
+        if (key === 'grab') edgePress.grab = true;
+        if (key === 'charge') edgePress.touchCharge = true;
         if (key === 'beam') edgePress.beam = true;
         if (key === 'transform') edgePress.transform = true;
         if (key === 'clashMash') edgePress.clashMash = true;
@@ -377,6 +416,7 @@ async function boot() {
       if (code === 'KeyL') edgePress.kiTap = true;
       if (code === 'KeyG') edgePress.special = true;
       if (code === 'KeyF') edgePress.vanish = true;
+      if (code === 'KeyV') edgePress.grab = true;
       if (code === 'ShiftLeft' || code === 'ShiftRight') edgePress.dashTap = true;
       if (code === 'KeyR') edgePress.transform = true;
       if (code === 'KeyQ') edgePress.beam = true;
@@ -485,6 +525,8 @@ async function boot() {
       cameraRig.freePitch = Math.max(-1.0, Math.min(1.0, cameraRig.freePitch + steerPitch * 0.030));
     }
 
+    const localFighter = sim.fighters[localSlot] || sim.fighters[0];
+    const localInHitstun = localFighter?.state === 'hitstun' || (localFighter?.hitstunTicks || 0) > 0;
     const inp = createEmptyInput();
     inp.moveX = (keys.has('KeyD') || touchState.right ? 1 : 0) - (keys.has('KeyA') || touchState.left ? 1 : 0);
     inp.moveZ = (keys.has('KeyW') || touchState.fwd ? 1 : 0) - (keys.has('KeyS') || touchState.back ? 1 : 0);
@@ -501,8 +543,20 @@ async function boot() {
     inp.kiBlastTap = edgePress.kiTap;
     inp.kiBlastHold = rmbShootHold || keys.has('KeyL');
     inp.specialPressed = edgePress.special;
-    inp.guardHold = keys.has('KeyF');
+    inp.guardHold = keys.has('KeyF') || Boolean(touchState.guard);
     inp.vanishPressed = edgePress.vanish;
+    inp.grabPressed = Boolean(
+      edgePress.grab ||
+      (keys.has('KeyF') && edgePress.attack) ||
+      (touchState.guard && edgePress.attack)
+    );
+    inp.revengePressed = Boolean(
+      localInHitstun &&
+      ((keys.has('KeyF') && edgePress.clashSurge) || (touchState.guard && edgePress.touchCharge))
+    );
+    inp.ukemiPressed = Boolean(
+      (localFighter?.hitstunTicks || 0) > 0 && (edgePress.ascendPressed || edgePress.vanish)
+    );
     inp.chargeHold = keys.has('KeyE') || Boolean(touchState.charge);
     inp.transformPressed = edgePress.transform;
     inp.beamPressed = edgePress.beam;
@@ -519,12 +573,14 @@ async function boot() {
     edgePress.kiTap = false;
     edgePress.special = false;
     edgePress.vanish = false;
+    edgePress.grab = false;
     edgePress.dashTap = false;
     edgePress.ascendPressed = false;
     edgePress.transform = false;
     edgePress.beam = false;
     edgePress.clashMash = false;
     edgePress.clashSurge = false;
+    edgePress.touchCharge = false;
     return inp;
   }
 
@@ -572,6 +628,7 @@ async function boot() {
     // Launch straight into dynamic high-speed 3D aerial Dragon Dash over canyon arch -> Banking Ki Barrage -> Mid-Air Beam Clash!
     if (kind === 'combo_showcase') {
       sim.beamClash.reset();
+      sim.meleeClash?.reset?.();
       sim.kiProjectiles = [];
       sim.fighters[0].pos = { x: -12.0, y: 11.5, z: 16.0 };
       sim.fighters[0].prevPos = { ...sim.fighters[0].pos };
@@ -686,6 +743,7 @@ async function boot() {
       if (worldZones.cutoutCards?.mesh) worldZones.cutoutCards.mesh.visible = true;
       demoAutoScriptTicks = 0;
       sim.beamClash.reset();
+      sim.meleeClash?.reset?.();
       sim.kiProjectiles = [];
       vfx.clearTransientVfx();
       worldZones.clearDebris();
@@ -1032,9 +1090,20 @@ async function boot() {
         }
       }
 
+      // Trigger warrior `low_hp` voice cue once per match when a fighter first drops below 28% HP
+      if (!isAttract && !sim.matchOver && !freeRoam) {
+        for (let s = 0; s < 2; s++) {
+          const f = sim.fighters[s];
+          if (!lowHpSpoken[s] && f && f.hp > 0 && f.hp < f.maxHp * 0.28) {
+            lowHpSpoken[s] = true;
+            audio.playVoice?.(s === 0 ? 'slot0' : 'slot1', f.fighterId, 'low_hp');
+          }
+        }
+      }
+
       // Process hit-stop, callouts, VFX & 3D spatial audio events!
       for (const ev of evs) {
-        if (ev.hitstopMs && !cameraRig.lookDevPreset) {
+        if (ev.hitstopMs > 0 && !cameraRig.lookDevPreset) {
           fixedEngine.triggerHitStop(ev.hitstopMs, 0.04);
         }
         if (ev.type === 'z_vanish') hud.showCallout('Z-VANISH COUNTER!');
@@ -1044,6 +1113,14 @@ async function boot() {
         else if (ev.type === 'beam_hit' && ev.guardPierced) hud.showCallout('GUARD PIERCED!');
         else if (ev.type === 'beam_clash_started') hud.showCallout('MID-AIR BEAM CLASH!');
         else if (ev.type === 'beam_clash_resolved') hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
+        else if (ev.type === 'melee_clash_started') hud.showCallout('DRAGON RUSH CLASH!');
+        else if (ev.type === 'melee_clash_resolved') hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
+        else if (ev.type === 'sonic_sway_evade' && ev.slot === localSlot) hud.showContextPrompt('SONIC SWAY', 1100);
+        else if (ev.type === 'ki_reflected' && ev.slot === localSlot) hud.showCallout('KI DEFLECTED!');
+        else if (ev.type === 'grab_teched') hud.showContextPrompt('THROW BREAK', 1000);
+        else if (ev.type === 'throw_launched' && ev.throwName) hud.showCallout(`${ev.throwName}!`);
+        else if (ev.type === 'revenge_counter') hud.showCallout('REVENGE COUNTER!');
+        else if (ev.type === 'ukemi_recovery' && ev.slot === localSlot) hud.showContextPrompt('SPACE TECH', 900);
         else if (ev.type === 'formation_shattered') hud.showCallout('ROCK FORMATION SHATTERED!');
         else if (ev.type === 'match_over' && !isAttract && !matchOutcomeSaved) {
           matchOutcomeSaved = true;
@@ -1097,21 +1174,22 @@ async function boot() {
     });
 
     // Interpolated 3D Fighter Views, Camera, World Zones, VFX & Adaptive Music Intensity
-    fighterViews[0].syncFromSim(sim.fighters[0], alpha, rawDt, sim.zoneId);
-    fighterViews[1].syncFromSim(sim.fighters[1], alpha, rawDt, sim.zoneId);
+    fighterViews[0].syncFromSim(sim.fighters[0], alpha, rawDt, sim.zoneId, sim.fighters[1].pos);
+    fighterViews[1].syncFromSim(sim.fighters[1], alpha, rawDt, sim.zoneId, sim.fighters[0].pos);
     cameraRig.update(rawDt, { sim, localSlot, lockOn, fighterRoots: fighterViews, zoneId: sim.zoneId, isAttract });
     worldZones.update(rawDt, camera, sim.destruction);
     vfx.update(rawDt, sim, camera, fighterViews);
 
-    const combatHeat = sim.beamClash.clash.active
-      ? 1.0
-      : (sim.fighters[0].isAwakened || sim.fighters[1].isAwakened)
-        ? 0.88
-        : isAttract
-          ? 0.25
-          : freeRoam
-            ? 0.22
-            : 0.66;
+    const combatHeat =
+      sim.beamClash.clash.active || sim.meleeClash?.clash?.active
+        ? 1.0
+        : (sim.fighters[0].isAwakened || sim.fighters[1].isAwakened)
+          ? 0.88
+          : isAttract
+            ? 0.25
+            : freeRoam
+              ? 0.22
+              : 0.66;
     audio.setMusicIntensity(combatHeat);
     audio.updateContinuousCombatLoops(sim, rawDt, { isAttract, localSlot, freeRoam });
     camera.getWorldDirection(_listenerFwd);
@@ -1125,12 +1203,12 @@ async function boot() {
       rttMs: mode === 'online' ? net.rttMs : 0,
     });
 
-    // Project rival 3D chest to screen space for minimalist SVG Lock-On Diamond Reticle
+    // Project rival 3D chest to screen space for minimalist SVG Lock-On Diamond Reticle (zero per-frame allocations!)
     if (!isAttract && !sim.matchOver && lockOn && !cameraRig.lookDevPreset) {
       const rv = sim.fighters[1 - localSlot];
-      const p3 = new THREE.Vector3(rv.pos.x, rv.pos.y + 1.15, rv.pos.z).project(camera);
-      const inView = p3.z < 1.0 && Math.abs(p3.x) < 0.96 && Math.abs(p3.y) < 0.92;
-      hud.updateReticle((p3.x * 0.5 + 0.5) * window.innerWidth, (-p3.y * 0.5 + 0.5) * window.innerHeight, inView);
+      _reticleProj.set(rv.pos.x, rv.pos.y + 1.15, rv.pos.z).project(camera);
+      const inView = _reticleProj.z < 1.0 && Math.abs(_reticleProj.x) < 0.96 && Math.abs(_reticleProj.y) < 0.92;
+      hud.updateReticle((_reticleProj.x * 0.5 + 0.5) * window.innerWidth, (-_reticleProj.y * 0.5 + 0.5) * window.innerHeight, inView);
     } else {
       hud.updateReticle(0, 0, false);
     }
