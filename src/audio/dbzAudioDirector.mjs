@@ -64,14 +64,22 @@ const NEGATIVE_SPACE_KEYS = new Set([
   'beam_clash_cataclysm',
   'melee_clash_cataclysm',
   'ko_finish_impact',
+  'boss_stagger_break',
 ]);
 
-const BASE_BUS_GAINS = {
+export const BASE_BUS_GAINS = {
   sfx: 0.92,
-  voices: 0.98,
-  music: 0.50,
-  ambience: 0.42,
-  ui: 0.62,
+  voices: 0.72,
+  music: 0.54,
+  ambience: 0.44,
+  ui: 0.60,
+};
+
+const ZONE_AMBIENCE_SLOTS = {
+  wasteland: { slot: 'ambienceWasteland', key: 'zone_wasteland_ambience' },
+  namek: { slot: 'ambienceNamek', key: 'zone_namek_ambience' },
+  tournament: { slot: 'ambienceTournament', key: 'zone_tournament_ambience' },
+  time_chamber: { slot: 'ambienceTimeChamber', key: 'zone_time_chamber_ambience' },
 };
 
 const SFX_EVENT_TO_KEY = {
@@ -173,6 +181,21 @@ const SFX_EVENT_TO_KEY = {
   ring_out_gong: 'ring_out_gong',
   timer_tick: 'timer_tick',
   timer_countdown_tick: 'timer_tick',
+  // v16.0 Combat Counterplay, Interactive Hazards, Dragon Ball Stakes & Raid Boss Cues
+  super_perception_parry: 'super_perception_parry',
+  just_guard_parry: 'super_perception_parry',
+  z_burst_flank: 'z_burst_flank',
+  z_burst_dash: 'z_burst_flank',
+  hazard_lava_geyser: 'hazard_lava_geyser',
+  hazard_rockslide: 'hazard_rockslide',
+  hazard_gravity_pulse: 'hazard_gravity_pulse',
+  dragon_ball_pickup: 'dragon_ball_pickup',
+  shenron_surge: 'shenron_surge',
+  boss_phase_shift: 'boss_phase_shift',
+  boss_stagger_break: 'boss_stagger_break',
+  stage_scorched_crater: 'explosion_large',
+  directional_finisher: 'melee_hit_heavy',
+  tag_combo_switch: 'tag_switch_burst',
 };
 
 const VOICE_CAPTIONS = {
@@ -273,6 +296,15 @@ export class DBZAudioDirector {
     this.manifest = null;
     this.manifestLoading = false;
     this.manifestLoaded = false;
+    this._manifestReadyPromise = null;
+    this._loadedSpeakers = new Set();
+    this._speakerLoadPromises = new Map();
+    this._loadedZones = new Set();
+    this._zoneLoadPromises = new Map();
+    this._urlDecodePromises = new Map();
+    this._prioritySpeakers = ['announcer', 'goku', 'vegeta'];
+    this._priorityZone = 'wasteland';
+    this.activeAmbienceZone = 'wasteland';
 
     this.pannerPoolSize = pannerPoolSize;
     this._pannerPool = [];
@@ -288,7 +320,7 @@ export class DBZAudioDirector {
       master: 0.85,
       music: 0.85,
       sfx: 0.90,
-      voice: 0.95,
+      voice: 0.78,
     };
 
     this.buses = {};
@@ -324,6 +356,8 @@ export class DBZAudioDirector {
       meleeClash: null,
       ambienceWasteland: null,
       ambienceNamek: null,
+      ambienceTournament: null,
+      ambienceTimeChamber: null,
     };
 
     // Dedicated per-fighter 3D HRTF spatial loop rigs (kept strictly separate from 16-slot transient panner pool!)
@@ -438,7 +472,19 @@ export class DBZAudioDirector {
       input.gain.value = 1.0;
       duckGain.gain.value = 1.0;
       userGain.gain.value = BASE_BUS_GAINS[name];
-      input.connect(duckGain);
+
+      let deharshFilter = null;
+      if (name === 'voices' && typeof ctx.createBiquadFilter === 'function') {
+        deharshFilter = ctx.createBiquadFilter();
+        deharshFilter.type = 'highshelf';
+        if (deharshFilter.frequency) deharshFilter.frequency.value = 5200;
+        if (deharshFilter.gain) deharshFilter.gain.value = -2.5;
+        input.connect(deharshFilter);
+        deharshFilter.connect(duckGain);
+      } else {
+        input.connect(duckGain);
+      }
+
       duckGain.connect(userGain);
       userGain.connect(masterVol);
       if (reverbSend && reverbAmount > 0) {
@@ -447,7 +493,7 @@ export class DBZAudioDirector {
         userGain.connect(send);
         send.connect(reverbSend);
       }
-      return { input, duckGain, userGain };
+      return deharshFilter ? { input, deharshFilter, duckGain, userGain } : { input, duckGain, userGain };
     };
 
     this.buses = {
@@ -565,9 +611,169 @@ export class DBZAudioDirector {
     });
   }
 
-  async loadManifest(customManifest = null) {
+  async _decodeUrl(url) {
+    if (!url || !this.ctx || typeof fetch !== 'function') return null;
+    if (this._urlDecodePromises.has(url)) return this._urlDecodePromises.get(url);
+    const p = (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          this.telemetry.fetchErrors++;
+          return null;
+        }
+        const ab = await res.arrayBuffer();
+        return await this.ctx.decodeAudioData(ab);
+      } catch (_) {
+        this.telemetry.fetchErrors++;
+        return null;
+      } finally {
+        this._urlDecodePromises.delete(url);
+      }
+    })();
+    this._urlDecodePromises.set(url, p);
+    return p;
+  }
+
+  async _runBounded(tasks, concurrency = 6) {
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < tasks.length) {
+        const idx = cursor++;
+        await tasks[idx]();
+      }
+    };
+    const count = Math.min(concurrency, Math.max(1, tasks.length));
+    await Promise.all(Array.from({ length: count }, worker));
+  }
+
+  /**
+   * Lazy on-demand voice bank streaming for a specific speaker (e.g., 'trunks', 'gohan', 'piccolo').
+   * Deduplicates concurrent calls and returns true once the speaker's cues are ready.
+   */
+  async ensureSpeakerLoaded(speakerId) {
+    if (!speakerId || !this.ctx) return false;
+    if (this._loadedSpeakers.has(speakerId)) return true;
+    if (this._speakerLoadPromises.has(speakerId)) {
+      return this._speakerLoadPromises.get(speakerId);
+    }
+    if (!this.manifest && this._manifestReadyPromise) {
+      await this._manifestReadyPromise;
+    }
+    const cues = this.manifest?.voices?.[speakerId];
+    if (!cues) return false;
+
+    const loadPromise = (async () => {
+      const tasks = [];
+      for (const [cue, url] of Object.entries(cues)) {
+        const mapKey = `${speakerId}/${cue}`;
+        if (this.buffers.voices.has(mapKey)) continue;
+        tasks.push(async () => {
+          const buf = await this._decodeUrl(url);
+          if (buf) this.buffers.voices.set(mapKey, buf);
+        });
+      }
+      if (tasks.length > 0) {
+        await this._runBounded(tasks, 4);
+      }
+      const loadedAny = Object.keys(cues).some((cue) => this.buffers.voices.has(`${speakerId}/${cue}`));
+      if (loadedAny || tasks.length === 0) {
+        this._loadedSpeakers.add(speakerId);
+      }
+      return loadedAny || tasks.length === 0;
+    })();
+
+    this._speakerLoadPromises.set(speakerId, loadPromise);
+    try {
+      return await loadPromise;
+    } finally {
+      this._speakerLoadPromises.delete(speakerId);
+    }
+  }
+
+  /**
+   * Lazy on-demand zone music stems & ambience streaming for a specific arena zone.
+   */
+  async ensureZoneLoaded(zoneId) {
+    const z = ZONE_AMBIENCE_SLOTS[zoneId] ? zoneId : 'wasteland';
+    if (!this.ctx) return false;
+    if (this._loadedZones.has(z)) return true;
+    if (this._zoneLoadPromises.has(z)) return this._zoneLoadPromises.get(z);
+    if (!this.manifest && this._manifestReadyPromise) {
+      await this._manifestReadyPromise;
+    }
+    if (!this.manifest) return false;
+
+    const loadPromise = (async () => {
+      const tasks = [];
+      const musicEntry = this.manifest.music?.[z];
+      if (musicEntry) {
+        let stemMap = this.buffers.music.get(z);
+        if (!stemMap) {
+          stemMap = {};
+          this.buffers.music.set(z, stemMap);
+        }
+        for (const [stem, url] of Object.entries(musicEntry.tracks || {})) {
+          if (stemMap[stem]) continue;
+          tasks.push(async () => {
+            const buf = await this._decodeUrl(url);
+            if (buf) {
+              stemMap[stem] = buf;
+              this._onMusicBufferReady(z);
+            }
+          });
+        }
+      }
+      const ambKey = ZONE_AMBIENCE_SLOTS[z]?.key;
+      const ambUrl = ambKey ? this.manifest.sfx?.[ambKey] : null;
+      if (ambUrl && !this.buffers.sfx.has(ambKey)) {
+        tasks.push(async () => {
+          const buf = await this._decodeUrl(ambUrl);
+          if (buf) {
+            this.buffers.sfx.set(ambKey, buf);
+            if (this.activeAmbienceZone === z) {
+              this.setZoneAmbience(z);
+            }
+          }
+        });
+      }
+      if (tasks.length > 0) {
+        await this._runBounded(tasks, 4);
+      }
+      this._loadedZones.add(z);
+      return true;
+    })();
+
+    this._zoneLoadPromises.set(z, loadPromise);
+    try {
+      return await loadPromise;
+    } finally {
+      this._zoneLoadPromises.delete(z);
+    }
+  }
+
+  /**
+   * Hints priority match context (active zone + active fighters) for immediate lazy streaming.
+   */
+  preloadMatchContext({ zoneId = null, fighters = [] } = {}) {
+    if (zoneId && ZONE_AMBIENCE_SLOTS[zoneId]) {
+      this._priorityZone = zoneId;
+      this.ensureZoneLoaded(zoneId);
+    }
+    const speakers = new Set(['announcer']);
+    for (const f of fighters) {
+      if (f) speakers.add(f);
+    }
+    this._prioritySpeakers = [...speakers];
+    for (const spk of speakers) {
+      this.ensureSpeakerLoaded(spk);
+    }
+  }
+
+  async loadManifest(customManifest = null, { priorityZone = null, prioritySpeakers = null, backgroundStream = true } = {}) {
     if (this.manifestLoaded || this.manifestLoading || !this.ctx) return false;
     this.manifestLoading = true;
+    let resolveManifestReady = null;
+    this._manifestReadyPromise = new Promise((res) => { resolveManifestReady = res; });
     try {
       if (customManifest) {
         this.manifest = customManifest;
@@ -577,32 +783,41 @@ export class DBZAudioDirector {
         this.manifest = await res.json();
       } else {
         this.manifestLoading = false;
+        resolveManifestReady?.(false);
         return false;
       }
+      resolveManifestReady?.(true);
 
-      const decodeUrl = async (url) => {
-        try {
-          const res = await fetch(url);
-          if (!res.ok) {
-            this.telemetry.fetchErrors++;
-            return null;
-          }
-          const ab = await res.arrayBuffer();
-          return await this.ctx.decodeAudioData(ab);
-        } catch (_) {
-          this.telemetry.fetchErrors++;
-          return null;
+      const activeZone = ZONE_AMBIENCE_SLOTS[priorityZone || this.musicState.zoneId || this._priorityZone]
+        ? (priorityZone || this.musicState.zoneId || this._priorityZone)
+        : 'wasteland';
+      const activeSpeakers = new Set(
+        Array.isArray(prioritySpeakers) && prioritySpeakers.length > 0
+          ? ['announcer', ...prioritySpeakers]
+          : this._prioritySpeakers
+      );
+      const otherZoneAmbKeys = new Set(
+        Object.entries(ZONE_AMBIENCE_SLOTS)
+          .filter(([z]) => z !== activeZone)
+          .map(([, cfg]) => cfg.key)
+      );
+
+      // Phase 1 (Priority): Lobby + Active Zone music + stingers, UI & core SFX, active zone ambience, active 2 fighters + announcer
+      const priorityMusicKeys = new Set(['lobby', activeZone, 'stinger_fight', 'stinger_victory', 'stinger_defeat']);
+      const priorityTasks = [];
+
+      for (const mKey of priorityMusicKeys) {
+        const entry = this.manifest.music?.[mKey];
+        if (!entry) continue;
+        let stemMap = this.buffers.music.get(mKey);
+        if (!stemMap) {
+          stemMap = {};
+          this.buffers.music.set(mKey, stemMap);
         }
-      };
-
-      // Priority 1: Decode active Lobby / Wasteland music + UI + common loops first for instant feel!
-      const tasks = [];
-      for (const [mKey, entry] of Object.entries(this.manifest.music || {})) {
-        const stemMap = {};
-        this.buffers.music.set(mKey, stemMap);
         for (const [stem, url] of Object.entries(entry.tracks || {})) {
-          tasks.push(async () => {
-            const buf = await decodeUrl(url);
+          if (stemMap[stem]) continue;
+          priorityTasks.push(async () => {
+            const buf = await this._decodeUrl(url);
             if (buf) {
               stemMap[stem] = buf;
               this._onMusicBufferReady(mKey);
@@ -610,36 +825,56 @@ export class DBZAudioDirector {
           });
         }
       }
-      for (const [sKey, url] of Object.entries(this.manifest.sfx || {})) {
-        tasks.push(async () => {
-          const buf = await decodeUrl(url);
+
+      // Priority SFX: UI first, then active zone ambience, then core combat SFX
+      const sfxEntries = Object.entries(this.manifest.sfx || {});
+      sfxEntries.sort(([a], [b]) => {
+        const rank = (k) => (k.startsWith('ui_') ? 0 : k === ZONE_AMBIENCE_SLOTS[activeZone]?.key ? 1 : 2);
+        return rank(a) - rank(b);
+      });
+      for (const [sKey, url] of sfxEntries) {
+        if (otherZoneAmbKeys.has(sKey)) continue;
+        if (this.buffers.sfx.has(sKey)) continue;
+        priorityTasks.push(async () => {
+          const buf = await this._decodeUrl(url);
           if (buf) this.buffers.sfx.set(sKey, buf);
         });
       }
-      for (const [spk, cues] of Object.entries(this.manifest.voices || {})) {
-        for (const [cue, url] of Object.entries(cues || {})) {
-          tasks.push(async () => {
-            const buf = await decodeUrl(url);
-            if (buf) this.buffers.voices.set(`${spk}/${cue}`, buf);
-          });
+
+      await this._runBounded(priorityTasks, 8);
+      this._loadedZones.add(activeZone);
+
+      // Load active priority speakers (announcer + active 2 fighters)
+      await Promise.all([...activeSpeakers].map((spk) => this.ensureSpeakerLoaded(spk)));
+
+      this.manifestLoaded = true;
+      this._onMusicBufferReady(this.musicState.activeKey || 'lobby');
+
+      // Phase 2 (Background idle streaming): remaining zones & remaining roster voices
+      if (backgroundStream) {
+        const remainingZones = Object.keys(ZONE_AMBIENCE_SLOTS).filter((z) => z !== activeZone);
+        const remainingSpeakers = Object.keys(this.manifest.voices || {}).filter((spk) => !activeSpeakers.has(spk));
+        const scheduleBg = () => {
+          (async () => {
+            for (const z of remainingZones) {
+              await this.ensureZoneLoaded(z);
+            }
+            for (const spk of remainingSpeakers) {
+              await this.ensureSpeakerLoaded(spk);
+            }
+          })();
+        };
+        if (typeof setTimeout === 'function') {
+          setTimeout(scheduleBg, 40);
+        } else {
+          scheduleBg();
         }
       }
 
-      // Bounded concurrency pool (8 parallel fetches) so browser never stalls frame pacing
-      const concurrency = 8;
-      let cursor = 0;
-      const worker = async () => {
-        while (cursor < tasks.length) {
-          const idx = cursor++;
-          await tasks[idx]();
-        }
-      };
-      await Promise.all(Array.from({ length: concurrency }, worker));
-      this.manifestLoaded = true;
-      this._onMusicBufferReady(this.musicState.activeKey || 'lobby');
       return true;
     } catch (_) {
       this.telemetry.fetchErrors++;
+      resolveManifestReady?.(false);
       return false;
     } finally {
       this.manifestLoading = false;
@@ -647,7 +882,7 @@ export class DBZAudioDirector {
   }
 
   /** Helper for unit tests to inject synthetic buffers cleanly without fetch */
-  registerMockBuffers(manifest) {
+  registerMockBuffers(manifest, { lazySpeakers = null } = {}) {
     this.manifest = manifest;
     const makeFakeBuf = (dur = 1.0) => ({ duration: dur, sampleRate: 44100, numberOfChannels: 2 });
     for (const key of Object.keys(manifest.sfx || {})) {
@@ -659,11 +894,15 @@ export class DBZAudioDirector {
         m[stem] = makeFakeBuf(entry.loop ? 22.0 : 4.5);
       }
       this.buffers.music.set(mKey, m);
+      if (ZONE_AMBIENCE_SLOTS[mKey]) this._loadedZones.add(mKey);
     }
+    const skipSet = lazySpeakers ? new Set(lazySpeakers) : null;
     for (const [spk, cues] of Object.entries(manifest.voices || {})) {
+      if (skipSet && skipSet.has(spk)) continue;
       for (const cue of Object.keys(cues || {})) {
         this.buffers.voices.set(`${spk}/${cue}`, makeFakeBuf(0.65));
       }
+      this._loadedSpeakers.add(spk);
     }
     this.manifestLoaded = true;
   }
@@ -887,7 +1126,12 @@ export class DBZAudioDirector {
 
     const mapKey = `${spk}/${resolvedCue}`;
     const buf = this.buffers.voices.get(mapKey);
-    if (!buf) return false;
+    if (!buf) {
+      if (!this._loadedSpeakers.has(spk) && this.manifest?.voices?.[spk]) {
+        this.ensureSpeakerLoaded(spk);
+      }
+      return false;
+    }
 
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -937,7 +1181,7 @@ export class DBZAudioDirector {
     }
 
     if (typeof this.onVoiceCaption === 'function') {
-      const caption = VOICE_CAPTIONS[spk]?.[resolvedCue] || VOICE_CAPTIONS[spk]?.[baseCueForPriority];
+      const caption = opts.caption || VOICE_CAPTIONS[spk]?.[resolvedCue] || VOICE_CAPTIONS[spk]?.[baseCueForPriority];
       if (caption) this.onVoiceCaption(spk, caption, Math.round(Math.max(1.5, dur + 0.55) * 1000));
     }
 
@@ -952,7 +1196,15 @@ export class DBZAudioDirector {
   // Sample-Accurate Synchronized Multi-Stem Music Engine
   // -------------------------------------------------------------------------
   setMusicState(mode, { zoneId, intensity, freeRoam } = {}) {
-    if (zoneId) this.musicState.zoneId = zoneId;
+    if (zoneId) {
+      this.musicState.zoneId = zoneId;
+      if (ZONE_AMBIENCE_SLOTS[zoneId]) {
+        this.activeAmbienceZone = zoneId;
+        if (this.manifest && !this._loadedZones.has(zoneId)) {
+          this.ensureZoneLoaded(zoneId);
+        }
+      }
+    }
     if (intensity !== undefined) this.musicState.intensity = clamp01(intensity);
     if (freeRoam !== undefined) this.musicState.freeRoam = Boolean(freeRoam);
 
@@ -1232,18 +1484,42 @@ export class DBZAudioDirector {
     }
   }
 
+  /**
+   * Switches and smoothly crossfades environmental ambience across all 4 arenas
+   * (`wasteland`, `namek`, `tournament`, `time_chamber`).
+   */
+  setZoneAmbience(zoneId, { level = 0.38, fadeSec = 0.35 } = {}) {
+    const normalized = ZONE_AMBIENCE_SLOTS[zoneId] ? zoneId : 'wasteland';
+    this.activeAmbienceZone = normalized;
+    if (!this.ctx || !this.buses.ambience) return normalized;
+
+    const now = this.ctx.currentTime;
+    const targetLevel = Math.max(0.0001, clamp01(level));
+    const activeCfg = ZONE_AMBIENCE_SLOTS[normalized];
+
+    if (activeCfg && !this.buffers.sfx.has(activeCfg.key) && this.manifest?.sfx?.[activeCfg.key]) {
+      this.ensureZoneLoaded(normalized);
+    }
+
+    for (const [zId, cfg] of Object.entries(ZONE_AMBIENCE_SLOTS)) {
+      const isTarget = zId === normalized;
+      const rig = isTarget ? this._ensureLoop(cfg.slot, cfg.key, 'ambience') : this._loops[cfg.slot];
+      if (rig) {
+        safeParam(rig.gain.gain, 'setTargetAtTime', isTarget ? targetLevel : 0.0001, now, Math.max(0.02, fadeSec));
+      }
+    }
+    return normalized;
+  }
+
   observeSimFrame(sim, dt = 0.016, { isAttract = false, localSlot = 0, freeRoam = false } = {}) {
     if (!this.ctx || !sim) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const silentCombat = isAttract || sim.matchOver;
 
-    // 1. Zone Environmental Ambience (Wasteland desert canyon wind vs Planet Namek emerald sea!)
-    const ambW = this._ensureLoop('ambienceWasteland', 'zone_wasteland_ambience', 'ambience');
-    const ambN = this._ensureLoop('ambienceNamek', 'zone_namek_ambience', 'ambience');
+    // 1. 4-Zone Environmental Ambience (Wasteland, Namek, World Tournament, Hyperbolic Time Chamber)
     const ambLevel = sim.matchOver ? 0.05 : isAttract || freeRoam ? 0.78 : 0.34;
-    if (ambW) safeParam(ambW.gain.gain, 'setTargetAtTime', sim.zoneId === 'wasteland' ? ambLevel : 0.0001, now, 0.35);
-    if (ambN) safeParam(ambN.gain.gain, 'setTargetAtTime', sim.zoneId === 'namek' ? ambLevel : 0.0001, now, 0.35);
+    this.setZoneAmbience(sim.zoneId || this.activeAmbienceZone, { level: ambLevel, fadeSec: 0.35 });
 
     // 2. Per-Fighter 3D HRTF Spatialized Loop Rigs (slot 0 & slot 1 isolated in 3D space!)
     const f0 = sim.fighters[0];
@@ -1531,6 +1807,8 @@ export class DBZAudioDirector {
     const activePanners = this._pannerPool.filter((s) => s.inUse).length;
     return {
       manifestLoaded: this.manifestLoaded,
+      activeAmbienceZone: this.activeAmbienceZone,
+      loadedSpeakers: [...this._loadedSpeakers].sort(),
       loadedCounts: {
         sfx: this.buffers.sfx.size,
         music: this.buffers.music.size,

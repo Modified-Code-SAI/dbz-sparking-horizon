@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
 """
-Automated Audio Signal Integrity & Manifest Verifier for Dragon Ball Z: Sparking Horizon.
-Verifies 100% of manifest .ogg assets decode cleanly, have zero NaN/Inf/clipping samples,
-meet RMS loudness targets, stay within total footprint limits, and have exact matched
-durations on paired rhythm/lead music stems.
+Automated Audio Signal Integrity, Acoustic Voice Naturalness & Manifest Verifier
+for Dragon Ball Z: Sparking Horizon (v16.0).
+
+Verifies 100% of manifest .ogg assets decode cleanly, have zero NaN/Inf/clipping
+samples, meet RMS loudness targets, stay within total footprint limits, have exact
+matched durations on paired rhythm/lead music stems, AND enforces the v16.0
+Acoustic Voice Naturalness Gate on every character & announcer voice cue:
+  - avgRMS in [-21.5, -14.0] dBFS
+  - spectralCentroid <= 1900 Hz (Piccolo <= 1450 Hz)
+  - peak <= -1.5 dBFS
+  - zero NaNs / digital silence
 """
 
 import json
@@ -15,12 +22,43 @@ import soundfile as sf
 MANIFEST_PATH = os.path.join("assets", "audio", "manifest.json")
 MAX_TOTAL_MB = 12.0
 
+VOICE_MIN_RMS_DB = -21.5
+VOICE_MAX_RMS_DB = -14.0
+VOICE_MAX_PEAK_DB = -1.5
+VOICE_MAX_CENTROID_HZ = 1900.0
+PICCOLO_MAX_CENTROID_HZ = 1450.0
+
 
 def resolve_rel(rel_path):
     return os.path.normpath(rel_path.lstrip("./"))
 
 
-def audit_ogg(path, is_ambience=False):
+def compute_spectral_centroid_hz(data, sr):
+    """Active-speech RMS-energy-weighted STFT spectral centroid in Hz."""
+    mono = np.mean(data, axis=1) if data.ndim > 1 else data
+    n_fft = 2048
+    hop = 512
+    if len(mono) < n_fft:
+        mono = np.pad(mono, (0, n_fft - len(mono)))
+    win = np.hanning(n_fft)
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / float(sr))
+    n_frames = 1 + (len(mono) - n_fft) // hop
+    cents = np.empty(n_frames, dtype=np.float64)
+    weights = np.empty(n_frames, dtype=np.float64)
+    for i in range(n_frames):
+        frame = mono[i * hop : i * hop + n_fft]
+        rms_sq = float(np.mean(frame ** 2))
+        mag = np.abs(np.fft.rfft(frame * win))
+        cents[i] = float(np.sum(freqs * mag) / (np.sum(mag) + 1e-12))
+        weights[i] = rms_sq
+    max_w = float(np.max(weights)) if n_frames > 0 else 0.0
+    mask = weights >= max_w * 0.015
+    if np.any(mask):
+        return float(np.sum(cents[mask] * weights[mask]) / (np.sum(weights[mask]) + 1e-12))
+    return float(np.mean(cents)) if n_frames > 0 else 0.0
+
+
+def audit_ogg(path, is_ambience=False, is_voice=False, speaker=None):
     if not os.path.isfile(path):
         return None, f"Missing file: {path}"
     sz = os.path.getsize(path)
@@ -38,17 +76,48 @@ def audit_ogg(path, is_ambience=False):
         return None, f"NaN/Inf detected in {path}"
 
     peak = float(np.max(np.abs(data)))
+    peak_db = 20.0 * np.log10(peak + 1e-12)
     rms = float(np.sqrt(np.mean(data ** 2) + 1e-12))
     rms_db = 20.0 * np.log10(rms)
     dur_s = len(data) / float(sr)
 
     if peak > 1.005:
         return None, f"Digital clipping (peak={peak:.4f}) in {path}"
-    min_rms = -36.0 if is_ambience else -30.0
-    if rms_db < min_rms or rms_db > -4.0:
-        return None, f"Out-of-bounds RMS ({rms_db:.2f} dBFS, expected [{min_rms}, -4.0]) in {path}"
+    if peak < 1e-3 or dur_s < 0.04:
+        return None, f"Silent or truncated audio (peak={peak:.5f}, dur={dur_s:.3f}s) in {path}"
 
-    return {"path": path, "bytes": sz, "sr": sr, "dur_s": dur_s, "peak": peak, "rms_db": rms_db}, None
+    centroid_hz = None
+    if is_voice:
+        if rms_db < VOICE_MIN_RMS_DB or rms_db > VOICE_MAX_RMS_DB:
+            return None, (
+                f"Voice RMS out of natural bounds ({rms_db:.2f} dBFS, "
+                f"expected [{VOICE_MIN_RMS_DB}, {VOICE_MAX_RMS_DB}]) in {path}"
+            )
+        if peak_db > VOICE_MAX_PEAK_DB:
+            return None, (
+                f"Voice peak too hot ({peak_db:.2f} dBFS, expected <= {VOICE_MAX_PEAK_DB} dBFS) in {path}"
+            )
+        centroid_hz = compute_spectral_centroid_hz(data, sr)
+        max_cent = PICCOLO_MAX_CENTROID_HZ if speaker == "piccolo" else VOICE_MAX_CENTROID_HZ
+        if centroid_hz > max_cent:
+            return None, (
+                f"Voice spectral centroid too shrill ({centroid_hz:.1f} Hz > {max_cent:.1f} Hz) in {path}"
+            )
+    else:
+        min_rms = -36.0 if is_ambience else -30.0
+        if rms_db < min_rms or rms_db > -4.0:
+            return None, f"Out-of-bounds RMS ({rms_db:.2f} dBFS, expected [{min_rms}, -4.0]) in {path}"
+
+    return {
+        "path": path,
+        "bytes": sz,
+        "sr": sr,
+        "dur_s": dur_s,
+        "peak": peak,
+        "peak_db": peak_db,
+        "rms_db": rms_db,
+        "centroid_hz": centroid_hz,
+    }, None
 
 
 def main():
@@ -63,8 +132,9 @@ def main():
     checked = 0
     total_bytes = 0
     music_durs = {}
+    voice_stats = {}
 
-    # 1. Verify SFX
+    # 1. Verify SFX & Ambience
     for key, rel in manifest.get("sfx", {}).items():
         is_amb = "ambience" in key or "wind" in key or "ui_hover" in key
         info, err = audit_ogg(resolve_rel(rel), is_ambience=is_amb)
@@ -91,15 +161,29 @@ def main():
             if delta_ms > 10.0:
                 errors.append(f"MUSIC[{key}] rhythm/lead stem duration mismatch: {delta_ms:.2f} ms")
 
-    # 3. Verify Voices
+    # 3. Verify Voices + Acoustic Voice Naturalness Gate
     for spk, cues in manifest.get("voices", {}).items():
+        rmss, peaks, cents = [], [], []
         for cue, rel in cues.items():
-            info, err = audit_ogg(resolve_rel(rel), is_ambience=False)
+            info, err = audit_ogg(resolve_rel(rel), is_voice=True, speaker=spk)
             if err:
                 errors.append(f"VOICE[{spk}.{cue}]: {err}")
             else:
                 checked += 1
                 total_bytes += info["bytes"]
+                rmss.append(info["rms_db"])
+                peaks.append(info["peak_db"])
+                cents.append(info["centroid_hz"])
+        if rmss:
+            voice_stats[spk] = {
+                "count": len(rmss),
+                "avg_rms_db": float(np.mean(rmss)),
+                "min_rms_db": float(np.min(rmss)),
+                "max_rms_db": float(np.max(rmss)),
+                "max_peak_db": float(np.max(peaks)),
+                "avg_centroid_hz": float(np.mean(cents)),
+                "max_centroid_hz": float(np.max(cents)),
+            }
 
     total_mb = total_bytes / (1024 * 1024)
     if total_mb > MAX_TOTAL_MB:
@@ -109,13 +193,23 @@ def main():
     for k, d in music_durs.items():
         print(f"  Music '{k}': " + ", ".join(f"{st}={v:.3f}s" for st, v in d.items()))
 
+    if voice_stats:
+        print("Voice Acoustic Naturalness Summary:")
+        for spk, st in voice_stats.items():
+            limit = PICCOLO_MAX_CENTROID_HZ if spk == "piccolo" else VOICE_MAX_CENTROID_HZ
+            print(
+                f"  {spk:10s} (n={st['count']:2d}): avgRMS={st['avg_rms_db']:6.2f} dBFS "
+                f"[{st['min_rms_db']:6.2f}, {st['max_rms_db']:6.2f}] | maxPeak={st['max_peak_db']:6.2f} dBFS | "
+                f"avgCent={st['avg_centroid_hz']:6.1f} Hz (max={st['max_centroid_hz']:6.1f} <= {limit:.0f} Hz)"
+            )
+
     if errors:
         print(f"\nFAIL ({len(errors)} error(s)):")
         for e in errors:
             print("  -", e)
         sys.exit(1)
 
-    print("PASS: All DBZ SFX, Music Stems, and Voice assets verified with 0 errors!")
+    print("PASS: All DBZ SFX, Music Stems, and Natural Voice assets verified with 0 errors!")
 
 
 if __name__ == "__main__":

@@ -6,9 +6,15 @@
  */
 
 import { FIGHTERS_DATA, FIGHTER_IDS, ZONES_DATA, ZONE_IDS } from '../sim/fightersData.mjs';
-import { CAMPAIGN_CHAPTERS } from '../modes/campaignData.mjs';
+import { CAMPAIGN_CHAPTERS, getAllCampaignChapters, getUnlockedWhatIfChapters } from '../modes/campaignData.mjs';
 import { MASTERY_TRIALS } from '../modes/trainingDirector.mjs';
-import { Z_SOUL_CATALOG, ACHIEVEMENTS_CATALOG, buyOrToggleSoul } from '../modes/progressionSystem.mjs';
+import {
+  Z_SOUL_CATALOG,
+  ACHIEVEMENTS_CATALOG,
+  buyOrToggleSoul,
+  getMasteryRank,
+  getFighterMasteryRank,
+} from '../modes/progressionSystem.mjs';
 import { getSkillTierLabel } from '../sim/dynamicDifficulty.mjs';
 
 const DIFF_OPTIONS = [
@@ -18,6 +24,31 @@ const DIFF_OPTIONS = [
   ['sparking_master', 'MASTER'],
   ['free_roam', 'FREE ROAM'],
 ];
+
+const RELAY_SAVE_KEY = 'dbz_sparking_horizon_relay_url_v1';
+
+function loadSavedRelayUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search).get('relay');
+    if (q) return q.trim();
+    return localStorage.getItem(RELAY_SAVE_KEY) || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function saveRelayUrl(url) {
+  try {
+    const clean = String(url || '').trim();
+    if (clean) localStorage.setItem(RELAY_SAVE_KEY, clean);
+    else localStorage.removeItem(RELAY_SAVE_KEY);
+  } catch (_) {}
+}
+
+function computeMasteryRankBadge(progression) {
+  const info = getMasteryRank(progression?.battlePower || 9001);
+  return info?.rank || 'D';
+}
 
 export function buildMenuBlade({
   progression,
@@ -33,6 +64,7 @@ export function buildMenuBlade({
   onCreateRoom,
   onJoinRoom,
   onRefreshRooms,
+  onRelayUrlChange = () => {},
   onUpgradePerk,
   onUiSound,
   synth,
@@ -47,6 +79,8 @@ export function buildMenuBlade({
     alt0: 0,
     fighter1: 'vegeta',
     teamSize: 1, // 1 | 2 | 3
+    onlineTeamSize: 1, // 1 | 3
+    relayUrl: loadSavedRelayUrl(),
     team0: ['goku', 'trunks', 'gohan'],
     zoneId: 'wasteland',
     difficulty: 'dynamic',
@@ -101,14 +135,21 @@ export function buildMenuBlade({
 
   const updateBpStrip = () => {
     const rank = getSkillTierLabel(progression.playerSkill01);
+    const mastery = computeMasteryRankBadge(progression);
     const chCount = Object.keys(progression.campaignCleared || {}).length;
-    backdrop.querySelector('#dbz-bp-readout').textContent =
-      `BP ${(progression.battlePower || 9001).toLocaleString()} · ZENI ${(progression.zeni || 0).toLocaleString()} · WINS ${progression.wins || 0} · SAGA ${chCount}/8 · ${rank}`;
+    const totalCh = CAMPAIGN_CHAPTERS.length;
+    const el = backdrop.querySelector('#dbz-bp-readout');
+    if (el) {
+      el.innerHTML = `<span class="dbz-badge rank">RANK ${mastery}</span> BP ${(progression.battlePower || 9001).toLocaleString()} · ZENI ${(progression.zeni || 0).toLocaleString()} · SAGA ${chCount}/${totalCh} · ${rank}`;
+    }
   };
 
   const renderStatStrip = () => {
     const def = FIGHTERS_DATA[state.fighter0] || FIGHTERS_DATA.goku;
     const st = def.stats || { power: 85, speed: 85, ki: 85, defense: 85 };
+    const fRank = getFighterMasteryRank(progression, state.fighter0);
+    const rLbl = backdrop.querySelector('#dbz-roster-label');
+    if (rLbl) rLbl.innerHTML = `WARRIOR · <span class="dbz-badge rank">${fRank.rank}</span>`;
     const altBtn = backdrop.querySelector('#btn-alt-costume');
     if (altBtn) {
       altBtn.textContent = (def.altCostumes?.[state.alt0]) || (state.alt0 ? 'ALT SUIT' : 'CLASSIC');
@@ -243,37 +284,58 @@ export function buildMenuBlade({
         });
       });
     } else if (state.tab === 'episode') {
-      const activeCh = CAMPAIGN_CHAPTERS.find((c) => c.id === state.chapterId) || CAMPAIGN_CHAPTERS[0];
+      const allChapters = getAllCampaignChapters(progression);
+      const unlockedWhatIfs = getUnlockedWhatIfChapters(progression);
+      const activeCh = allChapters.find((c) => c.id === state.chapterId) || allChapters[0];
+      const activeIsBoss = Boolean(activeCh.isRaidBoss || activeCh.raidBossId || activeCh.rules?.raidBossId || activeCh.number === 5 || activeCh.number === 7);
+      const activeWhatIf = Boolean(progression.campaignWhatIf?.[activeCh.id]);
+      const activeLocked = Boolean(activeCh.isWhatIfChapter && !activeCh.unlocked);
       body.innerHTML = `
-        <div class="dbz-sec-label">SAGA EPISODE CHAPTERS (8)</div>
+        <div class="dbz-sec-label">
+          <span>SAGA CHAPTERS (${CAMPAIGN_CHAPTERS.length})</span>
+          <span style="color:var(--dbz-cyan);">WHAT-IF ${unlockedWhatIfs.length}/3</span>
+        </div>
         <div style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;">
-          ${CAMPAIGN_CHAPTERS.map((ch) => {
+          ${allChapters.map((ch) => {
             const best = progression.campaignCleared?.[ch.id];
-            const whatIf = progression.campaignWhatIf?.[ch.id];
+            const whatIf = Boolean(progression.campaignWhatIf?.[ch.id]);
+            const isBoss = Boolean(ch.isRaidBoss || ch.raidBossId || ch.rules?.raidBossId || ch.number === 5 || ch.number === 7);
+            const isWhatIfBranch = Boolean(ch.isWhatIfChapter);
+            const locked = isWhatIfBranch && !ch.unlocked;
             return `
-              <div class="dbz-card-item ${ch.id === state.chapterId ? 'active' : ''}" data-chid="${ch.id}">
+              <div class="dbz-card-item ${ch.id === state.chapterId ? 'active' : ''}" data-chid="${ch.id}" style="opacity:${locked ? 0.56 : 1};">
                 <div>
-                  <div style="font-size:10px;color:var(--dbz-cyan);font-weight:700;">CH.${ch.number} · ${ch.saga}</div>
+                  <div style="font-size:10px;color:var(--dbz-cyan);font-weight:700;display:flex;align-items:center;gap:5px;">
+                    <span>CH.${ch.number} · ${ch.saga}</span>
+                    ${isBoss ? '<span class="dbz-badge boss">RAID BOSS</span>' : ''}
+                    ${isWhatIfBranch ? `<span class="dbz-badge whatif">${locked ? 'LOCKED' : 'WHAT-IF'}</span>` : ''}
+                  </div>
                   <div style="font-size:11px;font-weight:800;color:#fff;">${ch.title}</div>
                 </div>
-                <div style="font-size:10px;font-weight:800;color:var(--dbz-gold-hi);">
-                  ${best ? `RANK ${best}${whatIf ? ' ★' : ''}` : 'NEW'}
+                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:10px;font-weight:800;color:var(--dbz-gold-hi);">
+                  <span>${locked ? 'LOCKED' : best ? `RANK ${best}` : 'NEW'}</span>
+                  ${whatIf ? '<span class="dbz-badge whatif">WHAT-IF CLEAR</span>' : ''}
                 </div>
               </div>
             `;
           }).join('')}
         </div>
-        <div style="padding:8px 10px;background:rgba(15,23,42,0.9);border-left:3px solid var(--dbz-cyan);font-size:10px;line-height:1.4;color:#cbd5e1;">
-          <div style="color:var(--dbz-gold-hi);font-weight:800;margin-bottom:2px;">${activeCh.subtitle}</div>
+        <div style="padding:8px 10px;background:rgba(15,23,42,0.9);border-left:3px solid ${activeIsBoss ? '#ef4444' : 'var(--dbz-cyan)'};font-size:10px;line-height:1.4;color:#cbd5e1;">
+          <div style="color:var(--dbz-gold-hi);font-weight:800;margin-bottom:2px;display:flex;align-items:center;gap:6px;">
+            <span>${activeCh.subtitle}</span>
+            ${activeIsBoss ? '<span class="dbz-badge boss">3-PHASE BOSS</span>' : ''}
+          </div>
           <div>${activeCh.briefing}</div>
-          <div style="margin-top:4px;color:#7dd3fc;">WHAT-IF BONUS: ${activeCh.whatIfGoal}</div>
+          <div style="margin-top:4px;color:${activeWhatIf ? '#4ade80' : '#7dd3fc'};">
+            ${activeLocked ? 'UNLOCK: CLEAR REQUIRED WHAT-IF ROUTE' : activeWhatIf ? 'WHAT-IF UNLOCKED: ' : 'WHAT-IF BONUS: '}${activeLocked ? '' : activeCh.whatIfGoal}
+          </div>
         </div>
-        <button class="dbz-btn" id="btn-launch-episode" type="button">PLAY CHAPTER ${activeCh.number}</button>
+        <button class="dbz-btn" id="btn-launch-episode" type="button" ${activeLocked ? 'disabled' : ''}>${activeLocked ? 'WHAT-IF LOCKED' : `PLAY CHAPTER ${activeCh.number}`}</button>
       `;
       body.querySelectorAll('[data-chid]').forEach((el) => el.addEventListener('click', () => {
         synth.hover();
         state.chapterId = el.dataset.chid;
-        const ch = CAMPAIGN_CHAPTERS.find((c) => c.id === state.chapterId);
+        const ch = allChapters.find((c) => c.id === state.chapterId);
         if (ch) {
           onPreviewFighter(ch.playerFighter, 0);
           onSwitchZone(ch.zoneId);
@@ -281,6 +343,7 @@ export function buildMenuBlade({
         renderModeBody();
       }));
       body.querySelector('#btn-launch-episode').addEventListener('click', () => {
+        if (activeLocked) return;
         synth.confirm();
         onStartCampaign(activeCh);
       });
@@ -364,13 +427,28 @@ export function buildMenuBlade({
         onStartSurvival({ playerFighterId: state.fighter0, playerAltCostume: state.alt0 });
       });
     } else if (state.tab === 'online') {
+      const buildOnlineTeam = () => {
+        if (state.onlineTeamSize <= 1) return [state.fighter0];
+        const extras = state.team0.filter((x) => x !== state.fighter0);
+        for (const fid of FIGHTER_IDS) {
+          if (fid !== state.fighter0 && !extras.includes(fid)) extras.push(fid);
+        }
+        return [state.fighter0, ...extras.slice(0, 2)];
+      };
       body.innerHTML = `
         <div style="font-size:11px;font-weight:700;color:var(--dbz-cyan);" id="dbz-online-status">ONLINE RELAY READY</div>
+        <div class="dbz-sec-label">ONLINE FORMAT (ROLLBACK + WEBRTC)</div>
+        <div class="dbz-pill-row">
+          <button class="dbz-pill ${state.onlineTeamSize === 1 ? 'active' : ''}" data-online-tsize="1" type="button">1V1 SOLO</button>
+          <button class="dbz-pill gold ${state.onlineTeamSize === 3 ? 'active' : ''}" data-online-tsize="3" type="button">3V3 SQUADS</button>
+        </div>
+        <div class="dbz-sec-label">WS RELAY URL (OPTIONAL EXTERNAL)</div>
+        <input class="dbz-input-wide" id="input-relay-url" placeholder="wss://your-relay.example/ws (blank = auto)" value="${state.relayUrl.replace(/"/g, '&quot;')}" />
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <div style="font-family:var(--dbz-display);font-size:14px;color:var(--dbz-gold-hi);" id="dbz-room-code-display"></div>
           <button class="dbz-btn sec" id="btn-copy-room" style="display:none;padding:4px 9px;font-size:10px;" type="button">COPY CODE</button>
         </div>
-        <button class="dbz-btn" id="btn-quick-match" type="button">QUICK MATCH</button>
+        <button class="dbz-btn" id="btn-quick-match" type="button">QUICK MATCH (${state.onlineTeamSize === 3 ? '3V3' : '1V1'})</button>
         <div style="display:flex;gap:6px;align-items:center;">
           <button class="dbz-btn sec" style="flex:1;" id="btn-create-room" type="button">CREATE ROOM</button>
           <input class="dbz-input" id="input-room-code" placeholder="Z-1234" maxlength="8" />
@@ -380,13 +458,36 @@ export function buildMenuBlade({
           <span>OPEN ROOMS</span>
           <button class="dbz-pill" id="btn-refresh-rooms" style="flex:0;padding:2px 8px;font-size:9px;" type="button">REFRESH</button>
         </div>
-        <div id="dbz-open-rooms-list" style="display:flex;flex-direction:column;gap:4px;max-height:90px;overflow-y:auto;font-size:10px;color:#94a3b8;">Click REFRESH to scan live rooms</div>
+        <div id="dbz-open-rooms-list" style="display:flex;flex-direction:column;gap:4px;max-height:76px;overflow-y:auto;font-size:10px;color:#94a3b8;">Click REFRESH to scan live rooms</div>
       `;
-      body.querySelector('#btn-quick-match').addEventListener('click', () => { synth.confirm(); onQuickMatch({ fighterId: state.fighter0, zoneId: state.zoneId }); });
-      body.querySelector('#btn-create-room').addEventListener('click', () => { synth.confirm(); onCreateRoom({ fighterId: state.fighter0, zoneId: state.zoneId }); });
+      body.querySelectorAll('[data-online-tsize]').forEach((b) => b.addEventListener('click', () => {
+        synth.hover();
+        state.onlineTeamSize = Number(b.dataset.onlineTsize) || 1;
+        renderModeBody();
+      }));
+      const relayInp = body.querySelector('#input-relay-url');
+      relayInp?.addEventListener('change', () => {
+        state.relayUrl = relayInp.value.trim();
+        saveRelayUrl(state.relayUrl);
+        onRelayUrlChange(state.relayUrl);
+      });
+      const getNetPayload = () => {
+        const relayUrl = (relayInp?.value || state.relayUrl || '').trim();
+        state.relayUrl = relayUrl;
+        saveRelayUrl(relayUrl);
+        return {
+          fighterId: state.fighter0,
+          team: buildOnlineTeam(),
+          teamSize: state.onlineTeamSize,
+          zoneId: state.zoneId,
+          relayUrl,
+        };
+      };
+      body.querySelector('#btn-quick-match').addEventListener('click', () => { synth.confirm(); onQuickMatch(getNetPayload()); });
+      body.querySelector('#btn-create-room').addEventListener('click', () => { synth.confirm(); onCreateRoom(getNetPayload()); });
       body.querySelector('#btn-join-room').addEventListener('click', () => {
         synth.confirm();
-        onJoinRoom({ roomCode: body.querySelector('#input-room-code').value, fighterId: state.fighter0 });
+        onJoinRoom({ ...getNetPayload(), roomCode: body.querySelector('#input-room-code').value });
       });
       body.querySelector('#btn-copy-room').addEventListener('click', () => {
         const txt = body.querySelector('#dbz-room-code-display').textContent.replace('ROOM ', '').trim();
@@ -403,13 +504,13 @@ export function buildMenuBlade({
         }
         listEl.innerHTML = rooms.map((r) => `
           <div class="dbz-card-item" data-jcode="${r.code}">
-            <span style="color:#fff;font-weight:800;">${r.code} · ${r.zoneId.toUpperCase()}</span>
+            <span style="color:#fff;font-weight:800;">${r.code} · ${r.zoneId.toUpperCase()} · ${r.teamSize === 3 ? '3V3' : '1V1'}</span>
             <span style="color:var(--dbz-cyan);font-weight:800;">${r.players}/${r.maxPlayers} JOIN</span>
           </div>
         `).join('');
         listEl.querySelectorAll('[data-jcode]').forEach((el) => el.addEventListener('click', () => {
           synth.confirm();
-          onJoinRoom({ roomCode: el.dataset.jcode, fighterId: state.fighter0 });
+          onJoinRoom({ ...getNetPayload(), roomCode: el.dataset.jcode });
         }));
       });
     } else if (state.tab === 'souls') {
@@ -454,9 +555,12 @@ export function buildMenuBlade({
           list.appendChild(card);
         }
       } else {
+        const mastery = computeMasteryRankBadge(progression);
+        const whatIfCount = Object.keys(progression.campaignWhatIf || {}).length;
         list.innerHTML = `
           <div style="padding:7px 9px;background:rgba(15,23,42,0.9);border-left:3px solid var(--dbz-cyan);font-size:10px;color:#cbd5e1;">
-            TITLE: <strong style="color:var(--dbz-gold-hi);">${progression.activeTitle || 'Z-FIGHTER ROOKIE'}</strong> · S-RANKS: ${progression.sRanks || 0} · MAX COMBO: ${progression.bestCombo || 0} · TOURNAMENTS: ${progression.tournamentsWon || 0}
+            <span class="dbz-badge rank">MASTERY ${mastery}</span>
+            TITLE: <strong style="color:var(--dbz-gold-hi);">${progression.activeTitle || 'Z-FIGHTER ROOKIE'}</strong> · S-RANKS: ${progression.sRanks || 0} · WHAT-IF: ${whatIfCount} · MAX COMBO: ${progression.bestCombo || 0} · TOURNAMENTS: ${progression.tournamentsWon || 0}
           </div>
           ${ACHIEVEMENTS_CATALOG.map((a) => `
             <div class="dbz-card-item ${achs.has(a.id) ? 'active' : ''}" style="opacity:${achs.has(a.id) ? 1 : 0.52};">

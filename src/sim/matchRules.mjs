@@ -16,6 +16,10 @@ export const DEFAULT_MATCH_RULES = {
   autoRefillKi: false,
   volcanicNamekForced: false,
   volcanicThresholdShatters: 8,
+  hazardsEnabled: true,
+  dragonBallsEnabled: true,
+  raidBossId: null,
+  raidBossName: null,
 };
 
 export function createMatchMetrics() {
@@ -32,6 +36,12 @@ export function createMatchMetrics() {
     perfectGuards: [0, 0],
     throwsLanded: [0, 0],
     guardCrushes: [0, 0],
+    superParries: [0, 0],
+    zBurstFlanks: [0, 0],
+    directionalFinishers: [0, 0],
+    dragonBallsCollected: [0, 0],
+    shenronSurges: [0, 0],
+    bossStaggerBreaks: [0, 0],
     ringOutWinner: -1,
     timeoutWinner: -1,
   };
@@ -85,6 +95,21 @@ export class MatchRulesController {
         if (ev.winnerSlot === 0 || ev.winnerSlot === 1) this.metrics.beamClashesWon[ev.winnerSlot] += 1;
       } else if (ev.type === 'melee_clash_resolved') {
         if (ev.winnerSlot === 0 || ev.winnerSlot === 1) this.metrics.meleeClashesWon[ev.winnerSlot] += 1;
+      } else if (ev.type === 'super_perception_parry') {
+        if (ev.slot === 0 || ev.slot === 1) {
+          this.metrics.perfectGuards[ev.slot] += 1;
+          this.metrics.superParries[ev.slot] += 1;
+        }
+      } else if (ev.type === 'z_burst_flank') {
+        if (ev.slot === 0 || ev.slot === 1) this.metrics.zBurstFlanks[ev.slot] += 1;
+      } else if (ev.type === 'directional_finisher') {
+        if (ev.attackerSlot === 0 || ev.attackerSlot === 1) this.metrics.directionalFinishers[ev.attackerSlot] += 1;
+      } else if (ev.type === 'dragon_ball_pickup') {
+        if (ev.slot === 0 || ev.slot === 1) this.metrics.dragonBallsCollected[ev.slot] += 1;
+      } else if (ev.type === 'shenron_surge') {
+        if (ev.slot === 0 || ev.slot === 1) this.metrics.shenronSurges[ev.slot] += 1;
+      } else if (ev.type === 'boss_stagger_break') {
+        if (ev.slot === 0 || ev.slot === 1) this.metrics.bossStaggerBreaks[ev.slot] += 1;
       }
     }
 
@@ -105,10 +130,14 @@ export class MatchRulesController {
   stepRules(sim, events) {
     if (sim.matchOver) return;
 
-    // 1. Dynamic Crumbling Volcanic Namek trigger
+    // 1. Dynamic Crumbling Volcanic Namek trigger (shatters, forced, or < 35% HP in live battle!)
     if (sim.zoneId === 'namek' && !this.volcanicNamekActive) {
       const shatters = sim.destruction?.shatteredCount || sim.telemetry?.rocksShattered || 0;
-      if (this.rules.volcanicNamekForced || shatters >= this.rules.volcanicThresholdShatters) {
+      const lowHpTrigger =
+        !this.rules.trainingMode &&
+        !sim.freeRoam &&
+        sim.fighters.some((f) => f && f.maxHp > 0 && f.hp / f.maxHp < 0.35);
+      if (this.rules.volcanicNamekForced || shatters >= this.rules.volcanicThresholdShatters || lowHpTrigger) {
         this.volcanicNamekActive = true;
         events.push({ type: 'volcanic_namek_triggered', tick: sim.tick });
       }
@@ -206,9 +235,13 @@ export class MatchRulesController {
       m.meleeClashesWon[localSlot] * 450 +
       m.perfectGuards[localSlot] * 220 +
       m.guardCrushes[localSlot] * 300 +
+      (m.superParries?.[localSlot] || 0) * 180 +
+      (m.shenronSurges?.[localSlot] || 0) * 500 +
+      (m.bossStaggerBreaks?.[localSlot] || 0) * 450 +
       speedBonus
     );
     const grade = !won ? (score >= 2400 ? 'B' : 'C') : score >= 7600 ? 'S' : score >= 5800 ? 'A' : score >= 4400 ? 'B' : 'C';
+    const bountyMultiplier = sim.dragonBalls?.getBountyMultiplier?.(localSlot) || ((m.shenronSurges?.[localSlot] || 0) > 0 ? 1.35 : 1.0);
     return {
       grade,
       score,
@@ -221,6 +254,10 @@ export class MatchRulesController {
       vanishesLanded: m.vanishesLanded[localSlot],
       clashesWon: m.beamClashesWon[localSlot] + m.meleeClashesWon[localSlot],
       perfectGuards: m.perfectGuards[localSlot],
+      superParries: m.superParries?.[localSlot] || 0,
+      shenronSurges: m.shenronSurges?.[localSlot] || 0,
+      bossStaggerBreaks: m.bossStaggerBreaks?.[localSlot] || 0,
+      bountyMultiplier,
       ringOut: m.ringOutWinner === localSlot,
     };
   }

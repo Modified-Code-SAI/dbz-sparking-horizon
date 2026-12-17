@@ -1338,9 +1338,15 @@ export function createAnimeImpactSpeedLineOverlay() {
   const grpEl = el.querySelector('#dbz-speedline-group');
   let hideTimer = null;
   let lastTriggerMs = 0;
+  let reducedFlash = false;
 
   return {
+    setReducedFlash(enabled) {
+      reducedFlash = Boolean(enabled);
+      if (reducedFlash) this.clear();
+    },
     trigger({ hex = '#fde047', durationMs = 135 } = {}) {
+      if (reducedFlash) return;
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       // Photosensitivity safety cooldown: never strobe faster than ~125ms
       if (now - lastTriggerMs < 125) return;
@@ -1364,6 +1370,278 @@ export function createAnimeImpactSpeedLineOverlay() {
     dispose() {
       this.clear();
       if (el.parentNode) el.parentNode.removeChild(el);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. v16.0 Pre-Allocated Raid Boss Gold/Red Telegraph Aura Ring & Stagger Halo Rig
+// ---------------------------------------------------------------------------
+export function createBossTelegraphAuraRig(scene) {
+  const root = new THREE.Group();
+  root.name = 'DBZ_v16_BossTelegraphAuraRig';
+
+  const outerRingGeo = new THREE.TorusGeometry(1.75, 0.085, 8, 40);
+  outerRingGeo.rotateX(Math.PI * 0.5);
+  const innerRingGeo = new THREE.RingGeometry(0.45, 1.55, 32);
+  innerRingGeo.rotateX(-Math.PI * 0.5);
+  const waistRingGeo = new THREE.TorusGeometry(1.38, 0.055, 8, 32);
+  waistRingGeo.rotateX(Math.PI * 0.5);
+  const diamondGeo = new THREE.OctahedronGeometry(0.24, 0);
+  const spikeGeo = new THREE.ConeGeometry(0.22, 0.62, 4);
+
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0xfbbf24,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.28,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const waistMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const outerRing = new THREE.Mesh(outerRingGeo, outerMat);
+  outerRing.position.y = 0.16;
+  const innerDisc = new THREE.Mesh(innerRingGeo, innerMat);
+  innerDisc.position.y = 0.12;
+  const waistRing = new THREE.Mesh(waistRingGeo, waistMat);
+  waistRing.position.y = 1.15;
+
+  // Colorblind-safe geometric shape markers: 4 diamonds (gold parryable) vs 3 upward spikes (red unblockable)!
+  const goldMarkers = new THREE.Group();
+  const goldMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const m = new THREE.Mesh(diamondGeo, goldMat);
+    m.position.set(Math.cos(a) * 1.55, 1.35, Math.sin(a) * 1.55);
+    goldMarkers.add(m);
+  }
+
+  const redMarkers = new THREE.Group();
+  const redMat = new THREE.MeshBasicMaterial({
+    color: 0xf43f5e,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const m = new THREE.Mesh(spikeGeo, redMat);
+    m.position.set(Math.cos(a) * 1.65, 1.48, Math.sin(a) * 1.65);
+    redMarkers.add(m);
+  }
+
+  root.add(outerRing, innerDisc, waistRing, goldMarkers, redMarkers);
+  tagVfxTree(root);
+  root.visible = false;
+  scene.add(root);
+
+  return {
+    root,
+    clear() {
+      root.visible = false;
+    },
+    update(sim, elapsedSec, fighterViews = null) {
+      const rb = sim?.raidBoss;
+      if (!rb || !rb.active) {
+        root.visible = false;
+        return;
+      }
+      const bossSlot = rb.slot ?? 1;
+      const boss = sim.fighters?.[bossSlot];
+      if (!boss || boss.hp <= 0 || boss.state === 'ko') {
+        root.visible = false;
+        return;
+      }
+
+      const staggered = (rb.staggeredTicks || 0) > 0;
+      const tKindRaw = rb.telegraphKind ? String(rb.telegraphKind).toLowerCase() : '';
+      const hasTele = Boolean(tKindRaw && tKindRaw !== 'none');
+      const isRed = tKindRaw.includes('red') || tKindRaw.includes('unblock');
+      const prog = Math.max(0.0, Math.min(1.0, Number(rb.telegraphProgress) || 0.0));
+
+      // Sync rim highlight on FighterView even if syncFromSim wasn't passed raidBossState directly
+      const fv = fighterViews?.[bossSlot];
+      if (fv?.setBossTelegraph) {
+        if (staggered) fv.setBossTelegraph('staggered', 0.85);
+        else if (hasTele) fv.setBossTelegraph(isRed ? 'red' : 'gold', 0.35 + prog * 0.65);
+        else fv.setBossTelegraph(0, 0);
+      }
+
+      const showPhaseAura = (rb.phase || 1) >= 2;
+      root.visible = staggered || hasTele || showPhaseAura;
+      if (!root.visible) return;
+
+      root.position.set(boss.pos.x, boss.pos.y, boss.pos.z);
+
+      if (staggered) {
+        outerMat.color.set('#38bdf8');
+        innerMat.color.set('#bae6fd');
+        waistMat.color.set('#7dd3fc');
+        const pulse = 0.92 + 0.14 * Math.sin(elapsedSec * 14.0);
+        outerRing.scale.setScalar(1.15 * pulse);
+        innerDisc.scale.setScalar(1.05 * pulse);
+        waistRing.scale.setScalar(1.08);
+        waistRing.rotation.y = -elapsedSec * 5.0;
+        outerMat.opacity = 0.78;
+        innerMat.opacity = 0.24;
+        waistMat.opacity = 0.72;
+        goldMarkers.visible = false;
+        redMarkers.visible = false;
+      } else if (hasTele) {
+        const colHex = isRed ? '#f43f5e' : '#fbbf24';
+        const hiHex = isRed ? '#fda4af' : '#fef08a';
+        outerMat.color.set(colHex);
+        innerMat.color.set(hiHex);
+        waistMat.color.set(hiHex);
+        const expand = 0.95 + prog * 0.55;
+        outerRing.scale.setScalar(expand);
+        innerDisc.scale.setScalar(0.32 + prog * 1.05);
+        waistRing.scale.setScalar(1.0 + Math.sin(elapsedSec * 22.0) * 0.12);
+        outerMat.opacity = 0.68 + prog * 0.28;
+        innerMat.opacity = 0.18 + prog * 0.32;
+        waistMat.opacity = 0.65 + prog * 0.30;
+        goldMarkers.visible = !isRed;
+        redMarkers.visible = isRed;
+        goldMarkers.rotation.y = elapsedSec * 4.2;
+        redMarkers.rotation.y = -elapsedSec * 5.4;
+      } else {
+        // Subtle Phase 2/3 ambient Raid Boss dominance ground ring
+        const isPhase3 = (rb.phase || 1) >= 3;
+        outerMat.color.set(isPhase3 ? '#ef4444' : '#f59e0b');
+        innerMat.color.set(isPhase3 ? '#fb7185' : '#fcd34d');
+        const breath = 1.0 + Math.sin(elapsedSec * 5.2) * 0.08;
+        outerRing.scale.setScalar(1.05 * breath);
+        innerDisc.scale.setScalar(0.85 * breath);
+        outerMat.opacity = isPhase3 ? 0.52 : 0.34;
+        innerMat.opacity = isPhase3 ? 0.14 : 0.08;
+        waistMat.opacity = 0.0;
+        goldMarkers.visible = false;
+        redMarkers.visible = false;
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 8. v16.0 Pre-Allocated Shenron Surge Emerald-Gold Skyward Dragon Pillar Rig
+// ---------------------------------------------------------------------------
+export function createShenronSurgeRig(scene, count = 2) {
+  const pillarGeo = new THREE.CylinderGeometry(1.4, 2.2, 48.0, 20, 1, true);
+  pillarGeo.translate(0, 24.0, 0);
+  const spiralRingGeo = new THREE.TorusGeometry(2.4, 0.14, 8, 32);
+  spiralRingGeo.rotateX(Math.PI * 0.5);
+
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    const grp = new THREE.Group();
+    grp.name = `DBZ_v16_ShenronSurge_${i}`;
+    const pillarMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uAlpha: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uAlpha;
+        varying vec2 vUv;
+        void main() {
+          float spiral = 0.5 + 0.5 * sin(vUv.x * 18.8495 + vUv.y * 20.0 - uTime * 16.0);
+          float vFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.18, vUv.y);
+          vec3 emerald = vec3(0.12, 0.88, 0.48);
+          vec3 gold = vec3(1.0, 0.84, 0.20);
+          vec3 col = mix(emerald, gold, smoothstep(0.30, 0.82, spiral));
+          float a = vFade * (0.35 + spiral * 0.55) * uAlpha;
+          if (a <= 0.008) discard;
+          gl_FragColor = vec4(col, clamp(a, 0.0, 0.84));
+        }
+      `,
+    });
+    const pillar = new THREE.Mesh(pillarGeo, pillarMat);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const ringA = new THREE.Mesh(spiralRingGeo, ringMat);
+    const ringB = new THREE.Mesh(spiralRingGeo, ringMat);
+    grp.add(pillar, ringA, ringB);
+    tagVfxTree(grp);
+    grp.visible = false;
+    scene.add(grp);
+    items.push({ grp, pillarMat, ringA, ringB, ringMat, age: 0, maxAge: 1.55, active: false });
+  }
+
+  let cursor = 0;
+  return {
+    spawn(pos, { durationSec = 1.55 } = {}) {
+      if (!pos) return;
+      const it = items[cursor];
+      cursor = (cursor + 1) % items.length;
+      it.active = true;
+      it.age = 0;
+      it.maxAge = Math.max(0.6, durationSec);
+      it.grp.position.set(pos.x, pos.y, pos.z);
+      it.grp.visible = true;
+    },
+    clear() {
+      for (const it of items) {
+        it.active = false;
+        it.grp.visible = false;
+      }
+    },
+    update(dt, elapsedSec) {
+      for (const it of items) {
+        if (!it.active) continue;
+        it.age += dt;
+        if (it.age >= it.maxAge) {
+          it.active = false;
+          it.grp.visible = false;
+          continue;
+        }
+        const t = it.age / it.maxAge;
+        const env = t < 0.18 ? t / 0.18 : 1.0 - (t - 0.18) / 0.82;
+        it.pillarMat.uniforms.uTime.value = elapsedSec;
+        it.pillarMat.uniforms.uAlpha.value = Math.max(0, env);
+        it.ringMat.opacity = Math.max(0, env * 0.82);
+        it.ringA.position.y = 1.0 + t * 22.0;
+        it.ringA.scale.setScalar(0.8 + t * 2.2);
+        it.ringB.position.y = 5.5 + t * 28.0;
+        it.ringB.scale.setScalar(1.2 + t * 1.8);
+      }
     },
   };
 }

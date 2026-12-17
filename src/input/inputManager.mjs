@@ -17,6 +17,7 @@ export const DEFAULT_KEYBINDS = {
   ascend: 'Space',
   dive: 'KeyC',
   dash: 'ShiftLeft',
+  zBurst: 'KeyX',
   kiCharge: 'KeyE',
   guardVanish: 'KeyF',
   grab: 'KeyV',
@@ -37,8 +38,9 @@ export const KEYBIND_LABELS = {
   ascend: 'Jump / Ascend',
   dive: 'Dive Down',
   dash: 'Dragon Dash / Z-Step',
+  zBurst: 'Z-Burst Flank Dash',
   kiCharge: 'Charge Ki / Surge',
-  guardVanish: 'Guard / Z-Vanish / Sway',
+  guardVanish: 'Guard / Just-Guard / Vanish',
   grab: 'Grab / Throw Break',
   special: 'Signature Special',
   superBeam: 'Ultimate Super Beam',
@@ -49,14 +51,35 @@ export const KEYBIND_LABELS = {
   resetTraining: 'Training Reset',
 };
 
+export const VALID_COLORBLIND_MODES = ['none', 'protanopia', 'deuteranopia', 'tritanopia'];
+
 export const DEFAULT_A11Y_SETTINGS = {
   cameraSensitivity: 1.0, // 0.4 .. 2.0
   invertY: false,
   screenShake: 1.0, // 0.0 .. 1.0
+  baseFov: 62, // 54 .. 82 degrees
+  reducedFlash: false, // Impact-Flash / Motion Relief
+  fogRelief: false, // Fog / Volcanic Darkness Relief
+  pointerLockFreeFly: false, // Opt-in Free-Fly Pointer Lock (default OFF!)
   subtitles: true,
-  colorblindMode: 'none', // none | deuteranopia | tritanopia
+  colorblindMode: 'none', // none | protanopia | deuteranopia | tritanopia
   rumbleEnabled: true,
 };
+
+function sanitizeA11ySettings(raw = {}) {
+  const merged = { ...DEFAULT_A11Y_SETTINGS, ...(raw || {}) };
+  merged.cameraSensitivity = Math.max(0.4, Math.min(2.0, Number.isFinite(Number(merged.cameraSensitivity)) ? Number(merged.cameraSensitivity) : 1.0));
+  merged.screenShake = Math.max(0.0, Math.min(1.0, Number.isFinite(Number(merged.screenShake)) ? Number(merged.screenShake) : 1.0));
+  merged.baseFov = Math.max(54, Math.min(82, Math.round(Number.isFinite(Number(merged.baseFov)) ? Number(merged.baseFov) : 62)));
+  merged.invertY = Boolean(merged.invertY);
+  merged.reducedFlash = Boolean(merged.reducedFlash);
+  merged.fogRelief = Boolean(merged.fogRelief);
+  merged.pointerLockFreeFly = Boolean(merged.pointerLockFreeFly);
+  merged.subtitles = merged.subtitles !== false;
+  merged.rumbleEnabled = merged.rumbleEnabled !== false;
+  merged.colorblindMode = VALID_COLORBLIND_MODES.includes(merged.colorblindMode) ? merged.colorblindMode : 'none';
+  return merged;
+}
 
 export function formatKeyCodeLabel(code) {
   if (!code) return '?';
@@ -88,8 +111,14 @@ export class InputConfigStore {
     } catch (_) {}
     try {
       const rawA = this.storage.getItem(ACCESSIBILITY_SAVE_KEY);
-      if (rawA) this.a11y = { ...DEFAULT_A11Y_SETTINGS, ...JSON.parse(rawA) };
+      if (rawA) this.a11y = sanitizeA11ySettings(JSON.parse(rawA));
     } catch (_) {}
+  }
+
+  setActiveDevice(device) {
+    if (device === 'kbm' || device === 'gamepad') {
+      this.activeDevice = device;
+    }
   }
 
   save() {
@@ -120,7 +149,7 @@ export class InputConfigStore {
   }
 
   updateA11y(partial) {
-    this.a11y = { ...this.a11y, ...partial };
+    this.a11y = sanitizeA11ySettings({ ...this.a11y, ...(partial || {}) });
     this.save();
   }
 
@@ -135,8 +164,10 @@ export class InputConfigStore {
         awaken: 'R3',
         ascend: 'A',
         dash: 'RB',
+        zBurst: 'LT+RB',
         kiCharge: 'LT',
         tagNext: 'D-R',
+        lockOn: 'L3',
       };
       if (gpMap[action]) return gpMap[action];
     }
@@ -181,13 +212,16 @@ export class InputConfigStore {
       dive: lb && !held(2) && !held(3),
       dash: held(5),
       dashTap: edge(5),
+      zBurstPressed: (held(6) && edge(5)) || (held(5) && edge(6)),
       attackPressed: edge(2) && !rt,
       heavyHold: held(2) && rt,
+      finisherDir: held(0) ? 1 : lb ? -1 : moveZ > 0.55 ? 2 : 0,
       kiBlastTap: edge(3) && !rt && !lb,
       kiBlastHold: held(3) && !rt && !lb,
       specialPressed: (lb && edge(3)) || edge(12),
       beamPressed: rt && edge(3),
       guardHold: held(1),
+      perceptionHold: held(1) && held(4),
       vanishPressed: edge(1),
       grabPressed: held(1) && edge(2),
       revengePressed: held(1) && edge(6),

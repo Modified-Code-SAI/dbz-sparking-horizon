@@ -11,20 +11,35 @@ import { FIGHTERS_DATA, FIGHTER_IDS, ZONES_DATA, ZONE_IDS } from '../src/sim/fig
 import { sampleTerrainHeight, isInsideTournamentRing } from '../src/sim/math3d.mjs';
 import { computeCpuBotInput } from '../src/sim/cpuBot.mjs';
 import { createSeededRng } from '../src/sim/prng.mjs';
-import { CAMPAIGN_CHAPTERS, evaluateCampaignResult } from '../src/modes/campaignData.mjs';
+import {
+  CAMPAIGN_CHAPTERS,
+  WHAT_IF_CHAPTERS,
+  getUnlockedWhatIfChapters,
+  getAllCampaignChapters,
+  evaluateCampaignResult,
+} from '../src/modes/campaignData.mjs';
 import { TournamentManager } from '../src/modes/tournamentManager.mjs';
 import { SurvivalManager } from '../src/modes/survivalManager.mjs';
 import { TrainingDirector, MASTERY_TRIALS } from '../src/modes/trainingDirector.mjs';
 import {
   Z_SOUL_CATALOG,
   ACHIEVEMENTS_CATALOG,
+  MASTERY_RANKS,
+  UNLOCKABLE_TECHNIQUES,
+  UNLOCKABLE_FORMS,
   createDefaultProgression,
   buyOrToggleSoul,
   computeEquippedPerks,
   evaluateAchievements,
+  getMasteryRank,
+  getFighterMasteryRank,
+  getUnlockedTechniques,
+  getUnlockedForms,
+  awardFighterMastery,
   loadProgressionV2,
   saveProgressionV2,
 } from '../src/modes/progressionSystem.mjs';
+import { createBanterDirector, evaluateBanterEvent } from '../src/modes/banterSystem.mjs';
 import { InputConfigStore, DEFAULT_KEYBINDS } from '../src/input/inputManager.mjs';
 
 test('M1. 6-warrior roster contract includes Future Trunks (sword) & Teen Gohan (SSJ2) plus 4 arenas', () => {
@@ -277,4 +292,90 @@ test('M13. InputConfigStore supports conflict-free keybind remapping & standard 
   assert.equal(decoded.beamPressed, true);
   assert.ok(decoded.moveZ > 0.8);
   assert.equal(store.activeDevice, 'gamepad');
+});
+
+test('M14. v16 Rival Banter Director triggers non-blocking banter across intro, HP, Awakening, Clash, Boss Phase & Shenron Surge with 0 emojis', () => {
+  const sim = new DBZBattleSimulation({
+    zoneId: 'namek',
+    fighter0: 'goku',
+    fighter1: 'frieza',
+    seed: 1690,
+    rules: { raidBossId: 'emperor_frieza_raid' },
+  });
+  const ev1 = sim.step([createEmptyInput(), createEmptyInput()]);
+  const intro = ev1.find((e) => e.type === 'banter_trigger' && e.trigger === 'intro');
+  assert.ok(intro && intro.line.length > 10, 'Tick 1 must emit non-blocking intro rival banter');
+
+  const dir = createBanterDirector({ fighter0: 'goku', fighter1: 'frieza', cooldownTicks: 0 });
+  sim.tick = 100;
+  const aw = evaluateBanterEvent(dir, sim, [{ type: 'super_saiyan_transform', slot: 0 }]);
+  assert.equal(aw[0]?.trigger, 'awakened');
+  const bc = evaluateBanterEvent(dir, sim, [{ type: 'beam_clash_started' }]);
+  assert.equal(bc[0]?.trigger, 'beam_clash');
+  const bp = evaluateBanterEvent(dir, sim, [{ type: 'boss_phase_shift', phase: 2, slot: 1 }]);
+  assert.equal(bp[0]?.trigger, 'boss_phase');
+  const ss = evaluateBanterEvent(dir, sim, [{ type: 'shenron_surge', slot: 0 }]);
+  assert.equal(ss[0]?.trigger, 'dragon_surge');
+
+  sim.fighters[1].hp = Math.floor(sim.fighters[1].maxHp * 0.55);
+  const hp60 = evaluateBanterEvent(dir, sim, []);
+  assert.equal(hp60[0]?.trigger, 'hp_60');
+
+  sim.fighters[1].hp = Math.floor(sim.fighters[1].maxHp * 0.20);
+  const hp25 = evaluateBanterEvent(dir, sim, []);
+  assert.equal(hp25[0]?.trigger, 'hp_25');
+
+  // Verify zero emojis across all triggered lines
+  for (const b of [intro, aw[0], bc[0], bp[0], ss[0], hp60[0], hp25[0]]) {
+    assert.ok(!/[\u{1F300}-\u{1FAFF}]/u.test(b.line), `Banter line must contain zero emojis: ${b.line}`);
+  }
+});
+
+test('M15. v16 Campaign: Chapters 5 & 7 host 3-Phase Raid Bosses + What-If Sparking unlockable chapters', () => {
+  assert.equal(CAMPAIGN_CHAPTERS.length, 8);
+  const ch5 = CAMPAIGN_CHAPTERS.find((c) => c.id === 'ch5_crumbling_namek');
+  const ch7 = CAMPAIGN_CHAPTERS.find((c) => c.id === 'ch7_time_chamber');
+  assert.equal(ch5.isRaidBoss, true);
+  assert.equal(ch5.raidBossId, 'emperor_frieza_raid');
+  assert.equal(ch7.isRaidBoss, true);
+  assert.equal(ch7.raidBossId, 'ascended_gohan_raid');
+
+  assert.ok(WHAT_IF_CHAPTERS.length >= 3);
+  const prog = createDefaultProgression();
+  assert.equal(getUnlockedWhatIfChapters(prog).length, 0);
+  prog.campaignWhatIf.ch1_saiyan_arrival = true;
+  prog.campaignWhatIf.ch7_time_chamber = true;
+  assert.equal(getUnlockedWhatIfChapters(prog).length, 2);
+  assert.equal(getAllCampaignChapters(prog).length, 8 + WHAT_IF_CHAPTERS.length);
+});
+
+test('M16. v16 Progression: Mastery Ranks (D -> Z-GOD) & Unlockable Techniques / Alt Forms', () => {
+  assert.deepEqual(MASTERY_RANKS.map((r) => r.rank), ['D', 'C', 'B', 'A', 'S', 'Z', 'Z-GOD']);
+  assert.equal(getMasteryRank(9001).rank, 'D');
+  assert.equal(getMasteryRank(28000).rank, 'A');
+  assert.equal(getMasteryRank(85000).rank, 'Z-GOD');
+  assert.equal(UNLOCKABLE_TECHNIQUES.length, 6);
+  assert.equal(UNLOCKABLE_FORMS.length, 6);
+
+  const prog = createDefaultProgression();
+  const res = awardFighterMastery(prog, 'frieza', 2000, { raidBossId: 'emperor_frieza_raid', bountyMultiplier: 1.35 });
+  assert.equal(res.rankInfo.rank, 'A');
+  assert.ok(getUnlockedTechniques(prog, 'frieza').length >= 1, 'Rank >= B must unlock fighter technique');
+  assert.ok(getUnlockedForms(prog, 'frieza').some((f) => f.id === 'frieza_golden_emperor'), 'Defeating Frieza Raid must unlock Golden Emperor form');
+  assert.equal(getFighterMasteryRank(prog, 'goku').rank, 'D');
+});
+
+test('M17. v16 Zenkai Survival schedules Raid Boss waves every 3rd wave and preserves altCostume', () => {
+  const sm = new SurvivalManager();
+  const w1 = sm.start({ playerFighterId: 'goku', playerAltCostume: 1, seed: 321 });
+  assert.equal(w1.isBossWave, false);
+  assert.equal(w1.playerAltCostume, 1);
+  const w2 = sm.recordWaveResult({ won: true, remainingHp: 600, grade: 'A', score: 6200 }).nextWave;
+  assert.equal(w2.isBossWave, false);
+  const w3 = sm.recordWaveResult({ won: true, remainingHp: 600, grade: 'S', score: 8200 }).nextWave;
+  assert.equal(w3.wave, 3);
+  assert.equal(w3.isBossWave, true);
+  assert.equal(w3.raidBossId, 'saiyan_prince_raid');
+  assert.equal(w3.rules.raidBossId, 'saiyan_prince_raid');
+  assert.equal(w3.playerAltCostume, 1);
 });

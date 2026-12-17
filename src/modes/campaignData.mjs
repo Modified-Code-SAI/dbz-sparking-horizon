@@ -95,8 +95,10 @@ export const CAMPAIGN_CHAPTERS = [
     rivalFighter: 'frieza',
     zoneId: 'namek',
     difficulty: 'super_warrior',
-    rules: { timeLimitSec: 150, ringOutEnabled: false, gravityMult: 1.0, volcanicNamekForced: true },
-    primaryGoal: 'Defeat Frieza on Crumbling Planet Namek',
+    isRaidBoss: true,
+    raidBossId: 'emperor_frieza_raid',
+    rules: { timeLimitSec: 150, ringOutEnabled: false, gravityMult: 1.0, volcanicNamekForced: true, raidBossId: 'emperor_frieza_raid' },
+    primaryGoal: 'Defeat Raid Boss Emperor Frieza on Crumbling Planet Namek',
     whatIfTitle: 'SPARKING ROUTE: FIVE MINUTES LEFT',
     whatIfGoal: 'Achieve S-Rank or finish with >= 60s remaining',
     whatIfCheck: (grade, sim) => grade.won && (grade.grade === 'S' || (sim?.matchRules?.getTimeRemainingSec?.() || 0) >= 60),
@@ -135,8 +137,10 @@ export const CAMPAIGN_CHAPTERS = [
     rivalFighter: 'goku',
     zoneId: 'time_chamber',
     difficulty: 'sparking_master',
-    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.85 },
-    primaryGoal: 'Surpass Goku in the Hyperbolic Time Chamber',
+    isRaidBoss: true,
+    raidBossId: 'ascended_gohan_raid',
+    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.85, raidBossId: 'ascended_gohan_raid' },
+    primaryGoal: 'Break the Time Chamber Raid Boss and surpass Goku',
     whatIfTitle: 'SPARKING ROUTE: UNLEASHED SSJ2',
     whatIfGoal: 'Awaken Super Saiyan 2 and achieve A-Rank or higher',
     whatIfCheck: (grade, sim) => grade.won && Boolean(sim?.fighters?.[0]?.isAwakened) && (grade.grade === 'S' || grade.grade === 'A'),
@@ -168,20 +172,124 @@ export const CAMPAIGN_CHAPTERS = [
   },
 ];
 
+export const WHAT_IF_CHAPTERS = [
+  {
+    id: 'whatif_saiyan_pride_raid',
+    number: 9,
+    saga: 'WHAT-IF SPARKING',
+    isWhatIfChapter: true,
+    unlockRequiresWhatIf: ['ch1_saiyan_arrival', 'ch3_namek_landing'],
+    title: 'PRINCE OF ALL SAIYANS',
+    subtitle: 'What If Vegeta shattered his limits on Earth before Namek?',
+    briefing: 'Face 3-Phase Raid Boss Saiyan Prince Vegeta in a scorched Gizard Wasteland with escalating canyon rockslides!',
+    playerFighter: 'goku',
+    rivalFighter: 'vegeta',
+    zoneId: 'wasteland',
+    difficulty: 'sparking_master',
+    isRaidBoss: true,
+    raidBossId: 'saiyan_prince_raid',
+    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.0, raidBossId: 'saiyan_prince_raid' },
+    primaryGoal: 'Defeat 3-Phase Raid Boss Vegeta',
+    whatIfTitle: 'SPARKING ROUTE: ROYAL BREAKER',
+    whatIfGoal: 'Trigger >= 2 Boss Stagger-Breaks and win',
+    whatIfCheck: (grade) => grade.won && (grade.bossStaggerBreaks || 0) >= 2,
+    zeniReward: 2400,
+    bpReward: 4200,
+    unlockTitle: 'TIMELINE SHATTERER',
+  },
+  {
+    id: 'whatif_unleashed_prodigy',
+    number: 10,
+    saga: 'WHAT-IF SPARKING',
+    isWhatIfChapter: true,
+    unlockRequiresWhatIf: ['ch7_time_chamber'],
+    title: 'UNLEASHED SSJ2 PRODIGY',
+    subtitle: 'What If Teen Gohan\'s dormant lightning erupted early inside the Chamber?',
+    briefing: 'Survive 4.0x Gravity Pulses and break Ascended SSJ2 Gohan\'s armor gauge in the Hyperbolic Time Chamber!',
+    playerFighter: 'goku',
+    rivalFighter: 'gohan',
+    zoneId: 'time_chamber',
+    difficulty: 'sparking_master',
+    isRaidBoss: true,
+    raidBossId: 'ascended_gohan_raid',
+    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.85, raidBossId: 'ascended_gohan_raid' },
+    primaryGoal: 'Defeat Raid Boss Ascended SSJ2 Gohan',
+    whatIfTitle: 'SPARKING ROUTE: FATHER\'S PRIDE',
+    whatIfGoal: 'Land >= 2 Super Perception Parries and win',
+    whatIfCheck: (grade) => grade.won && (grade.superParries || 0) >= 2,
+    zeniReward: 2800,
+    bpReward: 4800,
+    unlockTitle: 'CHAMBER TRANSCENDENT',
+  },
+  {
+    id: 'whatif_emperor_reborn',
+    number: 11,
+    saga: 'WHAT-IF SPARKING',
+    isWhatIfChapter: true,
+    unlockRequiresWhatIf: ['ch5_crumbling_namek', 'ch6_future_blade'],
+    title: 'GOLDEN EMPEROR REBORN',
+    subtitle: 'What If Frieza arrived on Earth already at Golden Emperor zenith?',
+    briefing: 'Future Trunks clashes with Golden Raid Boss Emperor Frieza across Crumbling Namek\'s volcanic tempest!',
+    playerFighter: 'trunks',
+    rivalFighter: 'frieza',
+    rivalAltCostume: 1,
+    zoneId: 'namek',
+    difficulty: 'sparking_master',
+    isRaidBoss: true,
+    raidBossId: 'emperor_frieza_raid',
+    rules: { timeLimitSec: 165, ringOutEnabled: false, gravityMult: 1.0, volcanicNamekForced: true, raidBossId: 'emperor_frieza_raid' },
+    primaryGoal: 'Sever Golden Raid Boss Frieza\'s reign',
+    whatIfTitle: 'SPARKING ROUTE: SHINING HOPE',
+    whatIfGoal: 'Win with A-Rank or higher',
+    whatIfCheck: (grade) => grade.won && (grade.grade === 'S' || grade.grade === 'A'),
+    zeniReward: 3200,
+    bpReward: 5400,
+    unlockTitle: 'TIMELINE SAVIOR',
+  },
+];
+
+export function isWhatIfChapterUnlocked(chapter, prog = null) {
+  if (!chapter?.isWhatIfChapter) return true;
+  const clearedWhatIf = prog?.campaignWhatIf || {};
+  const reqs = chapter.unlockRequiresWhatIf || [];
+  return reqs.some((id) => Boolean(clearedWhatIf[id]));
+}
+
+export function getUnlockedWhatIfChapters(prog = null) {
+  return WHAT_IF_CHAPTERS.filter((ch) => isWhatIfChapterUnlocked(ch, prog));
+}
+
+export function getAllCampaignChapters(prog = null) {
+  return [...CAMPAIGN_CHAPTERS, ...WHAT_IF_CHAPTERS.map((ch) => ({
+    ...ch,
+    unlocked: isWhatIfChapterUnlocked(ch, prog),
+  }))];
+}
+
 export function getCampaignChapter(chapterId) {
-  return CAMPAIGN_CHAPTERS.find((c) => c.id === chapterId) || CAMPAIGN_CHAPTERS[0];
+  return (
+    CAMPAIGN_CHAPTERS.find((c) => c.id === chapterId) ||
+    WHAT_IF_CHAPTERS.find((c) => c.id === chapterId) ||
+    CAMPAIGN_CHAPTERS[0]
+  );
 }
 
 export function evaluateCampaignResult(chapter, grade, sim) {
   const cleared = Boolean(grade?.won);
   const whatIfCleared = cleared && typeof chapter?.whatIfCheck === 'function' ? Boolean(chapter.whatIfCheck(grade, sim)) : false;
+  const bountyMult = Math.max(1.0, Number(grade?.bountyMultiplier || 1.0));
+  const baseZeni = cleared ? chapter.zeniReward + (whatIfCleared ? 450 : 0) : 250;
+  const baseBp = cleared ? chapter.bpReward + (whatIfCleared ? 800 : 0) : 300;
   return {
     chapterId: chapter.id,
     cleared,
     whatIfCleared,
+    isRaidBoss: Boolean(chapter?.isRaidBoss),
+    raidBossId: chapter?.raidBossId || null,
     grade: grade?.grade || 'C',
-    zeniReward: cleared ? chapter.zeniReward + (whatIfCleared ? 450 : 0) : 250,
-    bpReward: cleared ? chapter.bpReward + (whatIfCleared ? 800 : 0) : 300,
+    zeniReward: Math.round(baseZeni * bountyMult),
+    bpReward: Math.round(baseBp * bountyMult),
+    bountyMultiplier: bountyMult,
     unlockTitle: cleared ? chapter.unlockTitle : null,
   };
 }

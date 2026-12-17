@@ -129,8 +129,35 @@ function decodeWsFrames(buffer) {
 }
 
 const VALID_ZONES = new Set(['wasteland', 'namek', 'tournament', 'time_chamber']);
+const VALID_FIGHTERS = new Set(['goku', 'vegeta', 'piccolo', 'frieza', 'trunks', 'gohan']);
+
 function sanitizeZoneId(raw) {
   return VALID_ZONES.has(raw) ? raw : 'wasteland';
+}
+
+function sanitizeFighterId(raw, fallback = 'goku') {
+  return VALID_FIGHTERS.has(raw) ? raw : fallback;
+}
+
+function sanitizeTeam(rawTeam, fallbackFighter = 'goku', targetSize = 1) {
+  const lead = sanitizeFighterId(fallbackFighter, 'goku');
+  const clean = [];
+  if (Array.isArray(rawTeam)) {
+    for (const item of rawTeam) {
+      const fid = typeof item === 'string' ? item : item?.fighterId;
+      if (VALID_FIGHTERS.has(fid) && !clean.includes(fid)) clean.push(fid);
+      if (clean.length >= 3) break;
+    }
+  }
+  if (!clean.length) clean.push(lead);
+  const desired = targetSize === 3 ? 3 : clean.length >= 3 ? 3 : 1;
+  if (desired === 3 && clean.length < 3) {
+    for (const fid of VALID_FIGHTERS) {
+      if (!clean.includes(fid)) clean.push(fid);
+      if (clean.length >= 3) break;
+    }
+  }
+  return clean.slice(0, desired);
 }
 
 export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.0.1', workspace = process.cwd() } = {}) {
@@ -161,7 +188,12 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       const room = rooms.get(peer.roomCode);
       room.players = room.players.filter((p) => p !== peer);
       for (const other of room.players) {
-        sendJson(other, { type: 'PEER_LEFT', roomCode: room.code });
+        sendJson(other, {
+          type: 'PEER_LEFT',
+          roomCode: room.code,
+          departedSlot: peer.slot,
+          reason: 'disconnect',
+        });
       }
       if (room.players.length === 0) rooms.delete(room.code);
     }
@@ -178,10 +210,14 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       cleanupRoomMembership(peer);
       let code = generateRoomCode();
       while (rooms.has(code)) code = generateRoomCode();
+      const lead = sanitizeFighterId(msg.fighterId, 'goku');
+      const requestedSize = msg.teamSize === 3 || (Array.isArray(msg.team) && msg.team.length >= 3) ? 3 : 1;
+      const team = sanitizeTeam(msg.team, lead, requestedSize);
       const room = {
         code,
         zoneId: sanitizeZoneId(msg.zoneId),
         ringOutEnabled: Boolean(msg.ringOutEnabled),
+        teamSize: requestedSize,
         seed: Math.floor(1000 + Math.random() * 900000),
         players: [peer],
         rematchReady: new Set(),
@@ -189,8 +225,8 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       };
       peer.roomCode = code;
       peer.slot = 0;
-      peer.fighterId = msg.fighterId || 'goku';
-      peer.team = Array.isArray(msg.team) && msg.team.length ? msg.team.slice(0, 3) : [peer.fighterId];
+      peer.fighterId = team[0];
+      peer.team = team;
       rooms.set(code, room);
       sendJson(peer, {
         type: 'ROOM_CREATED',
@@ -198,6 +234,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
         slot: 0,
         zoneId: room.zoneId,
         ringOutEnabled: room.ringOutEnabled,
+        teamSize: room.teamSize,
         seed: room.seed,
         fighterId: peer.fighterId,
         team: peer.team,
@@ -207,18 +244,33 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
 
     if (t === 'QUICK_MATCH') {
       cleanupRoomMembership(peer);
-      // Find first open room with 1 player
+      const desiredSize = msg.teamSize === 3 || (Array.isArray(msg.team) && msg.team.length >= 3) ? 3 : 1;
+      // Prefer open room matching requested format (1v1 or 3v3); fall back to any open room if unspecified
       let openRoom = null;
       for (const r of rooms.values()) {
-        if (r.players.length === 1) {
+        if (r.players.length === 1 && r.teamSize === desiredSize) {
           openRoom = r;
           break;
         }
       }
+      if (!openRoom && !msg.teamSize) {
+        for (const r of rooms.values()) {
+          if (r.players.length === 1) {
+            openRoom = r;
+            break;
+          }
+        }
+      }
       if (openRoom) {
-        joinRoomInternal(peer, openRoom, msg.fighterId || 'vegeta');
+        joinRoomInternal(peer, openRoom, msg.fighterId || 'vegeta', msg.team);
       } else {
-        handleWsMessage(peer, { type: 'CREATE_ROOM', zoneId: msg.zoneId || 'wasteland', fighterId: msg.fighterId || 'goku' });
+        handleWsMessage(peer, {
+          type: 'CREATE_ROOM',
+          zoneId: msg.zoneId || 'wasteland',
+          fighterId: msg.fighterId || 'goku',
+          team: msg.team,
+          teamSize: desiredSize,
+        });
       }
       return;
     }
@@ -235,7 +287,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
         sendJson(peer, { type: 'ERROR', message: `Room ${code} is full.` });
         return;
       }
-      joinRoomInternal(peer, room, msg.fighterId || 'vegeta');
+      joinRoomInternal(peer, room, msg.fighterId || 'vegeta', msg.team);
       return;
     }
 
@@ -243,9 +295,10 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
     if (!room) return;
 
     if (t === 'SELECT_FIGHTER') {
-      peer.fighterId = msg.fighterId || peer.fighterId;
+      peer.fighterId = sanitizeFighterId(msg.fighterId, peer.fighterId);
+      peer.team = sanitizeTeam(msg.team || [peer.fighterId], peer.fighterId, room.teamSize);
       for (const p of room.players) {
-        sendJson(p, { type: 'FIGHTER_UPDATED', slot: peer.slot, fighterId: peer.fighterId });
+        sendJson(p, { type: 'FIGHTER_UPDATED', slot: peer.slot, fighterId: peer.fighterId, team: peer.team });
       }
       return;
     }
@@ -270,6 +323,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
           roomCode: room.code,
           zoneId: room.zoneId,
           ringOutEnabled: room.ringOutEnabled,
+          teamSize: room.teamSize,
           seed: room.seed,
           fighters: [p0.fighterId || 'goku', p1.fighterId || 'vegeta'],
           teams: [p0.team || [p0.fighterId || 'goku'], p1.team || [p1.fighterId || 'vegeta']],
@@ -284,8 +338,15 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       return;
     }
 
-    if (t === 'INPUT_TICK' || t === 'STATE_SNAPSHOT' || t === 'REMATCH') {
-      // Relay immediately to opponent peer with <2ms latency
+    if (
+      t === 'INPUT_TICK' ||
+      t === 'STATE_SNAPSHOT' ||
+      t === 'REMATCH' ||
+      t === 'RTC_OFFER' ||
+      t === 'RTC_ANSWER' ||
+      t === 'RTC_ICE'
+    ) {
+      // Relay immediately to opponent peer with <2ms latency (includes WebRTC SDP/ICE signaling)
       for (const other of room.players) {
         if (other !== peer) {
           sendJson(other, { ...msg, fromSlot: peer.slot });
@@ -306,8 +367,9 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
   function joinRoomInternal(peer, room, fighterId, team = null) {
     peer.roomCode = room.code;
     peer.slot = 1;
-    peer.fighterId = fighterId;
-    peer.team = Array.isArray(team) && team.length ? team.slice(0, 3) : [fighterId];
+    const lead = sanitizeFighterId(fighterId, 'vegeta');
+    peer.team = sanitizeTeam(team, lead, room.teamSize);
+    peer.fighterId = peer.team[0];
     room.players.push(peer);
     const p0 = room.players[0];
     const p1 = room.players[1];
@@ -316,6 +378,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       roomCode: room.code,
       zoneId: room.zoneId,
       ringOutEnabled: room.ringOutEnabled,
+      teamSize: room.teamSize,
       seed: room.seed,
       fighters: [p0.fighterId || 'goku', p1.fighterId || 'vegeta'],
       teams: [p0.team || [p0.fighterId || 'goku'], p1.team || [p1.fighterId || 'vegeta']],
@@ -344,6 +407,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
         const list = Array.from(rooms.values()).map((r) => ({
           code: r.code,
           zoneId: r.zoneId,
+          teamSize: r.teamSize || 1,
           players: r.players.length,
           maxPlayers: 2,
           open: r.players.length < 2,

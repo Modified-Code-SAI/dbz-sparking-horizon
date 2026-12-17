@@ -428,4 +428,31 @@ export class DestructibleFormationSystem {
       }
     }
   }
+
+  exportFullState() {
+    return {
+      shatteredCount: this.shatteredCount || 0,
+      formations: this.formations.map((f) => ({
+        id: f.id,
+        intact: f.intact,
+        hp: f.hp,
+        shatteredAtTick: f.shatteredAtTick,
+      })),
+    };
+  }
+
+  applyFullState(state) {
+    if (!state) return;
+    this.shatteredCount = Number(state.shatteredCount || 0);
+    if (!Array.isArray(state.formations)) return;
+    const byId = new Map(state.formations.map((x) => [x.id, x]));
+    for (const f of this.formations) {
+      const st = byId.get(f.id);
+      if (st) {
+        f.intact = Boolean(st.intact);
+        f.hp = Number(st.hp ?? f.hp);
+        f.shatteredAtTick = Number(st.shatteredAtTick ?? -1);
+      }
+    }
+  }
 }

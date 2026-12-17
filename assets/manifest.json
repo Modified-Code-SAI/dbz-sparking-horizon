@@ -193,9 +193,9 @@
       "category": "environment",
       "path": "assets/models/prop_tournament_arch.glb",
       "dimensions_m": {
-        "width": 14.02,
-        "height": 13.189,
-        "depth": 6.951
+        "width": 13.998,
+        "height": 13.033,
+        "depth": 6.931
       },
       "tolerance_pct": 15.0,
       "max_triangles": 8000,

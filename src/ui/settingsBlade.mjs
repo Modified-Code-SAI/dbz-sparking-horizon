@@ -53,24 +53,24 @@ export function buildSettingsBlade({
       <div id="stab-audio" style="display:none;flex-direction:column;gap:10px;">
         <div class="dbz-sec-label">4-BUS STUDIO MIXER</div>
         ${[
-          ['master', 'MASTER', '#f59e0b'],
-          ['music', 'MUSIC', '#38bdf8'],
-          ['sfx', 'COMBAT SFX', '#f59e0b'],
-          ['voice', 'WARRIOR VOICES', '#a855f7'],
+          ['master', 'MASTER', '#f59e0b', 0.85],
+          ['music', 'MUSIC', '#38bdf8', 0.82],
+          ['sfx', 'COMBAT SFX', '#f59e0b', 0.90],
+          ['voice', 'WARRIOR VOICES', '#a855f7', 0.78],
         ]
           .map(
-            ([k, lbl, col]) => `
+            ([k, lbl, col, defVal]) => `
           <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:700;color:#e2e8f0;">
             <span style="width:110px;">${lbl}</span>
-            <input data-aud="${k}" type="range" min="0" max="100" value="${Math.round((audioSettings[k] ?? 0.85) * 100)}" style="flex:1;accent-color:${col};" />
-            <span data-aud-val="${k}" style="width:34px;text-align:right;color:${col};">${Math.round((audioSettings[k] ?? 0.85) * 100)}%</span>
+            <input data-aud="${k}" type="range" min="0" max="100" value="${Math.round((audioSettings[k] ?? defVal) * 100)}" style="flex:1;accent-color:${col};" />
+            <span data-aud-val="${k}" style="width:34px;text-align:right;color:${col};">${Math.round((audioSettings[k] ?? defVal) * 100)}%</span>
           </label>
         `
           )
           .join('')}
       </div>
 
-      <div id="stab-display" style="display:none;flex-direction:column;gap:9px;">
+      <div id="stab-display" style="display:none;flex-direction:column;gap:8px;">
         <div class="dbz-sec-label">GRAPHICS QUALITY</div>
         <div class="dbz-pill-row" id="dbz-qual-pills">
           ${['auto', 'ultra', 'high', 'balanced', 'performance']
@@ -78,20 +78,26 @@ export function buildSettingsBlade({
             .join('')}
         </div>
 
-        <div class="dbz-sec-label">CAMERA &amp; FEEDBACK</div>
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:700;color:#cbd5e1;">
-          <span style="width:120px;">CAM SENSITIVITY</span>
+        <div class="dbz-sec-label">CAMERA &amp; COMFORT</div>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#cbd5e1;">
+          <span style="width:112px;">BASE FOV</span>
+          <input id="a11y-base-fov" type="range" min="54" max="82" value="${Math.round(inputStore.a11y.baseFov ?? 62)}" style="flex:1;accent-color:#f59e0b;" />
+          <span id="a11y-fov-val" style="width:32px;text-align:right;color:#fde047;">${Math.round(inputStore.a11y.baseFov ?? 62)}DEG</span>
+        </label>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#cbd5e1;">
+          <span style="width:112px;">CAM SENSITIVITY</span>
           <input id="a11y-cam-sens" type="range" min="40" max="200" value="${Math.round((inputStore.a11y.cameraSensitivity ?? 1) * 100)}" style="flex:1;accent-color:#38bdf8;" />
         </label>
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:700;color:#cbd5e1;">
-          <span style="width:120px;">SCREEN SHAKE</span>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#cbd5e1;">
+          <span style="width:112px;">SCREEN SHAKE</span>
           <input id="a11y-shake" type="range" min="0" max="100" value="${Math.round((inputStore.a11y.screenShake ?? 1) * 100)}" style="flex:1;accent-color:#f59e0b;" />
         </label>
 
-        <div class="dbz-sec-label">COLORBLIND GAUGE PALETTE</div>
+        <div class="dbz-sec-label">COLORBLIND PALETTE (SHAPE-SAFE)</div>
         <div class="dbz-pill-row" id="dbz-cb-pills">
           ${[
             ['none', 'STANDARD'],
+            ['protanopia', 'PROTAN'],
             ['deuteranopia', 'DEUTERAN'],
             ['tritanopia', 'TRITAN'],
           ]
@@ -99,11 +105,14 @@ export function buildSettingsBlade({
             .join('')}
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px;font-size:11px;font-weight:700;color:#cbd5e1;">
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="a11y-subtitles" ${inputStore.a11y.subtitles ? 'checked' : ''} style="accent-color:#f59e0b;" />VOICE CAPTIONS</label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="a11y-invert-y" ${inputStore.a11y.invertY ? 'checked' : ''} style="accent-color:#38bdf8;" />INVERT Y-AXIS</label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="a11y-rumble" ${inputStore.a11y.rumbleEnabled ? 'checked' : ''} style="accent-color:#f59e0b;" />PAD RUMBLE</label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="dbz-fps-chk" ${showFpsOverlay ? 'checked' : ''} style="accent-color:#38bdf8;" />SHOW FPS</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:3px;font-size:10px;font-weight:700;color:#cbd5e1;">
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-reduced-flash" ${inputStore.a11y.reducedFlash ? 'checked' : ''} style="accent-color:#f59e0b;" />FLASH RELIEF</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-fog-relief" ${inputStore.a11y.fogRelief ? 'checked' : ''} style="accent-color:#38bdf8;" />FOG RELIEF</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-ptr-lock" ${inputStore.a11y.pointerLockFreeFly ? 'checked' : ''} style="accent-color:#f59e0b;" />FREE-FLY LOCK</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-subtitles" ${inputStore.a11y.subtitles ? 'checked' : ''} style="accent-color:#f59e0b;" />VOICE CAPTIONS</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-invert-y" ${inputStore.a11y.invertY ? 'checked' : ''} style="accent-color:#38bdf8;" />INVERT Y-AXIS</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-rumble" ${inputStore.a11y.rumbleEnabled ? 'checked' : ''} style="accent-color:#f59e0b;" />PAD RUMBLE</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="dbz-fps-chk" ${showFpsOverlay ? 'checked' : ''} style="accent-color:#38bdf8;" />SHOW FPS</label>
         </div>
       </div>
 
@@ -211,12 +220,31 @@ export function buildSettingsBlade({
     });
   });
 
+  wrap.querySelector('#a11y-base-fov').addEventListener('input', (e) => {
+    const fov = Number(e.target.value);
+    const lbl = wrap.querySelector('#a11y-fov-val');
+    if (lbl) lbl.textContent = `${Math.round(fov)}DEG`;
+    inputStore.updateA11y({ baseFov: fov });
+    onA11yChange({ ...inputStore.a11y });
+  });
   wrap.querySelector('#a11y-cam-sens').addEventListener('input', (e) => {
     inputStore.updateA11y({ cameraSensitivity: Number(e.target.value) / 100 });
     onA11yChange({ ...inputStore.a11y });
   });
   wrap.querySelector('#a11y-shake').addEventListener('input', (e) => {
     inputStore.updateA11y({ screenShake: Number(e.target.value) / 100 });
+    onA11yChange({ ...inputStore.a11y });
+  });
+  wrap.querySelector('#a11y-reduced-flash').addEventListener('change', (e) => {
+    inputStore.updateA11y({ reducedFlash: Boolean(e.target.checked) });
+    onA11yChange({ ...inputStore.a11y });
+  });
+  wrap.querySelector('#a11y-fog-relief').addEventListener('change', (e) => {
+    inputStore.updateA11y({ fogRelief: Boolean(e.target.checked) });
+    onA11yChange({ ...inputStore.a11y });
+  });
+  wrap.querySelector('#a11y-ptr-lock').addEventListener('change', (e) => {
+    inputStore.updateA11y({ pointerLockFreeFly: Boolean(e.target.checked) });
     onA11yChange({ ...inputStore.a11y });
   });
   wrap.querySelector('#a11y-subtitles').addEventListener('change', (e) => {

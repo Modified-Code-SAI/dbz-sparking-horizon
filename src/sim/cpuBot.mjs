@@ -77,6 +77,9 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     throwTechChance: lerp(0.08, 0.58, skill01),
     ukemiChance: lerp(0.15, 0.82, skill01),
     revengeCounterChance: lerp(0.10, 0.56, skill01),
+    // v16 Sparking! ZERO counterplay & flank mechanics
+    parryChance: lerp(0.06, 0.44, skill01),
+    zBurstChance: lerp(0.05, 0.34, skill01),
   };
 }
 
@@ -97,8 +100,38 @@ function getCpuSlotState(sim, slotIdx) {
     st.lastUkemiTick = -999;
     st.lastReflectProjId = '';
     st.lastPursuitStamp = -999;
+    st.rivalMashStreak = 0;
+    st.lastRivalSeq = -1;
+    st.lastRivalVarietyTick = -999;
   }
   return st;
+}
+
+function applyArchetypeTuning(cfg, def) {
+  const arch = def?.archetype || 'rushdown';
+  if (arch === 'zoner_pride') {
+    return { ...cfg, kiPokeChance: Math.min(0.85, cfg.kiPokeChance * 1.32), beamFireChance: Math.min(0.65, cfg.beamFireChance * 1.25) };
+  }
+  if (arch === 'strategist') {
+    return { ...cfg, swayChance: Math.min(0.65, cfg.swayChance * 1.35), parryChance: Math.min(0.70, cfg.parryChance * 1.3), grabVsGuardChance: Math.min(0.92, cfg.grabVsGuardChance * 1.28) };
+  }
+  if (arch === 'emperor_sniper') {
+    return { ...cfg, kiPokeChance: Math.min(0.85, cfg.kiPokeChance * 1.35), zBurstChance: Math.min(0.60, cfg.zBurstChance * 1.25) };
+  }
+  if (arch === 'sword_vanguard') {
+    return { ...cfg, parryChance: Math.min(0.68, cfg.parryChance * 1.22), meleeAttackChance: Math.min(0.94, cfg.meleeAttackChance * 1.1) };
+  }
+  if (arch === 'prodigy_burst') {
+    return { ...cfg, pursuitChance: Math.min(0.90, cfg.pursuitChance * 1.22), meleeAttackChance: Math.min(0.95, cfg.meleeAttackChance * 1.12) };
+  }
+  return { ...cfg, zBurstChance: Math.min(0.55, cfg.zBurstChance * 1.15) };
+}
+
+/**
+ * Seamless DDA AI Bot Backfill takeover when a remote multiplayer peer disconnects mid-match.
+ */
+export function computeDisconnectTakeoverInput(sim, slotIdx, difficultyOrSkill = 'dynamic', rng = Math.random) {
+  return computeCpuBotInput(sim, slotIdx, difficultyOrSkill, rng);
 }
 
 export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warrior', rng = Math.random) {
@@ -107,12 +140,64 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
   const rival = sim.fighters[1 - slotIdx];
   if (!me || !rival || sim.matchOver) return inp;
 
-  const cfg = resolveBotProfile(difficultyOrSkill);
-  const st = getCpuSlotState(sim, slotIdx);
   const def = getFighterDef(me.fighterId);
+  const cfg = applyArchetypeTuning(resolveBotProfile(difficultyOrSkill), def);
+  const st = getCpuSlotState(sim, slotIdx);
   const dist = vDist(me.pos, rival.pos);
   const tick = sim.tick;
   const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
+
+  // Track rival predictable button-mashing so CPU punishes degenerate attack-spam cleanly!
+  if (rival.state === 'guard' || rival.state === 'super_perception' || rival.state === 'beam_charge' || rival.state === 'special_cast' || rival.state === 'z_vanish_strike' || rival.state === 'z_burst_flank' || rival.state === 'dragon_dash') {
+    st.rivalMashStreak = Math.max(0, (st.rivalMashStreak || 0) - 2);
+    st.lastRivalVarietyTick = tick;
+  } else if (rival.state === 'attack_rush' && rival.actionSeq !== st.lastRivalSeq) {
+    st.lastRivalSeq = rival.actionSeq;
+    const noVarietyRecently = tick - (st.lastRivalVarietyTick ?? -999) > 48;
+    st.rivalMashStreak = noVarietyRecently ? Math.min(12, (st.rivalMashStreak || 0) + 1) : 1;
+  }
+
+  // 0. RAID BOSS AI PHASE & TELEGRAPH OVERRIDE
+  if (sim.raidBoss?.isBossSlot?.(slotIdx)) {
+    // Full 4.5s Stagger-Break punish window: boss cannot attack/block while staggered!
+    if (sim.raidBoss.staggeredTicks > 0) return inp;
+
+    // Telegraph charging stance (Gold = parryable/vanishable, Red = unblockable!)
+    if (sim.raidBoss.telegraphKind === 'gold' || sim.raidBoss.telegraphKind === 'red') {
+      inp.moveZ = dist > 5.0 ? 0.45 : 0;
+      if (me.pos.y < rival.pos.y - 2.0) inp.ascend = true;
+      else if (me.pos.y > rival.pos.y + 2.5) inp.dive = true;
+      return inp;
+    }
+
+    // Telegraph release frame -> unleash telegraphed Gold or Red boss attack!
+    if (sim.raidBoss.pendingReleaseKind === 'red') {
+      if (dist > 8.0 && me.ki >= 1.5 && me.beamCooldownTicks === 0) {
+        sim.raidBoss.consumePendingRelease();
+        inp.beamPressed = true;
+        return inp;
+      }
+      if (dist <= 8.5) {
+        inp.heavyHold = true;
+        inp.heavyRelease = true;
+        inp.finisherDir = -1;
+        return inp;
+      }
+      inp.dash = true;
+      inp.moveZ = 1.0;
+      return inp;
+    }
+    if (sim.raidBoss.pendingReleaseKind === 'gold') {
+      sim.raidBoss.consumePendingRelease();
+      if (dist > 7.0 && me.ki >= 1.0) {
+        inp.zBurstPressed = true;
+      } else {
+        inp.attackPressed = true;
+        inp.finisherDir = def.preferredFinisherDir || 0;
+      }
+      return inp;
+    }
+  }
 
   // 0a. TRAINING DOJO DUMMY BEHAVIORS (stand | guard | auto_vanish | counter | active_cpu)
   if (sim.matchRules?.rules?.trainingMode && slotIdx === 1) {
@@ -316,16 +401,22 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     if (reactedDelayPassed && st.lastAttackReactKey !== attackKey) {
       st.lastAttackReactKey = attackKey;
       const roll = rng();
-      if ((me.ki >= 0.75 || me.skillStocks >= 1) && roll < cfg.vanishChance) {
+      const mashPunishBoost = (st.rivalMashStreak || 0) >= 3 ? 0.45 : 0.0;
+      const effParry = Math.min(0.82, cfg.parryChance + mashPunishBoost);
+      if (me.vanishWindowTicks === 0 && me.ki >= 0.4 && roll < effParry) {
+        inp.perceptionHold = true;
+        return inp;
+      }
+      if ((me.ki >= 0.75 || me.skillStocks >= 1) && roll < effParry + cfg.vanishChance) {
         inp.vanishPressed = true;
         return inp;
       }
-      if (me.swayCooldownTicks === 0 && roll < cfg.vanishChance + cfg.swayChance) {
+      if (me.swayCooldownTicks === 0 && roll < effParry + cfg.vanishChance + cfg.swayChance) {
         inp.guardHold = true;
         inp.moveX = orbitSign * 0.85;
         return inp;
       }
-      if (roll < cfg.vanishChance + cfg.swayChance + cfg.guardChance) {
+      if (roll < effParry + cfg.vanishChance + cfg.swayChance + cfg.guardChance) {
         st.guardUntilTick = tick + Math.round(lerp(10, 18, cfg.skill01));
       }
     }
@@ -408,6 +499,11 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.vanishPressed = true;
         return inp;
       }
+      if (me.ki >= 1.2 && dist >= 7.0 && dist <= 22.0 && rng() < cfg.zBurstChance * 0.65) {
+        inp.zBurstPressed = true;
+        inp.moveX = orbitSign;
+        return inp;
+      }
       if (me.ki >= 0.4 && rng() < cfg.kiPokeChance) {
         inp.kiBlastTap = true;
       } else if (dist > 11.5 && me.ki > 0.8 && rng() < cfg.dashPursuitChance * 0.75) {
@@ -431,8 +527,11 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       const r = rng();
       if (r < cfg.meleeAttackChance) {
         inp.attackPressed = true;
-        if (me.comboStep >= 4 && cfg.breatherTicks > 18) {
-          st.breatherUntilTick = tick + Math.round(cfg.breatherTicks * 0.65);
+        if (me.comboStep >= 4) {
+          inp.finisherDir = def.preferredFinisherDir ?? 0;
+          if (cfg.breatherTicks > 18 && (st.rivalMashStreak || 0) < 3) {
+            st.breatherUntilTick = tick + Math.round(cfg.breatherTicks * 0.65);
+          }
         }
       } else if (r < cfg.meleeAttackChance + cfg.heavySmashChance) {
         inp.heavyHold = true;

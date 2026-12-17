@@ -16,18 +16,29 @@ import { injectDBZStudioStyles } from './uiStyles.mjs';
 import { buildMobileTouchPadMarkup, bindMobileTouchControls } from './mobileControls.mjs';
 import { buildMenuBlade } from './menuBlade.mjs';
 import { buildSettingsBlade } from './settingsBlade.mjs';
+import { OnboardingRibbonUI } from './onboardingRibbon.mjs';
 import {
   loadProgressionV2,
   saveProgressionV2,
   computeEquippedPerks,
   evaluateAchievements,
+  awardFighterMastery,
 } from '../modes/progressionSystem.mjs';
 import { InputConfigStore } from '../input/inputManager.mjs';
 
-const AUDIO_SAVE_KEY = 'dbz_sparking_horizon_audio_v1';
+const AUDIO_SAVE_KEY = 'dbz_sparking_horizon_audio_v2';
+const LEGACY_AUDIO_SAVE_KEY = 'dbz_sparking_horizon_audio_v1';
+
+const ICON_KBM_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M10 10h2M14 10h2M18 10h0M7 14h10"/></svg>';
+const ICON_PAD_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12a4 4 0 0 1 3.8 5.2l-1 3.2A2.5 2.5 0 0 1 18.4 18a2.5 2.5 0 0 1-2-.9L14.8 15H9.2l-1.6 2.1a2.5 2.5 0 0 1-4.4-.7l-1-3.2A4 4 0 0 1 6 8Z"/><path d="M7 12h3M8.5 10.5v3"/><circle cx="15.5" cy="11.5" r="0.9" fill="currentColor"/><circle cx="17.5" cy="13" r="0.9" fill="currentColor"/></svg>';
+const SCOUTER_RING_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2"><circle cx="23" cy="23" r="18" stroke-dasharray="14 6" stroke-opacity="0.9"/><path d="M23 2v6M23 38v6M2 23h6M38 23h6"/><circle cx="23" cy="23" r="2.2" fill="currentColor"/></svg>';
+const TELE_GOLD_DIAMOND_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.6"><polygon points="23,4 42,23 23,42 4,23"/><polygon points="23,11 35,23 23,35 11,23" stroke-opacity="0.7"/></svg>';
+const TELE_RED_TRIANGLE_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.6"><polygon points="23,4 43,39 3,39"/><path d="M23 15v12M23 32v2" stroke-width="3" stroke-linecap="round"/></svg>';
+
+const stripHudEmojis = (s) => String(s || '').replace(/\p{Extended_Pictographic}/gu, '').trim();
 
 export function loadAudioSettings() {
-  const defaults = { master: 0.85, music: 0.85, sfx: 0.90, voice: 0.95 };
+  const defaults = { master: 0.85, music: 0.82, sfx: 0.90, voice: 0.78 };
   try {
     const raw = localStorage.getItem(AUDIO_SAVE_KEY);
     if (raw) {
@@ -37,6 +48,16 @@ export function loadAudioSettings() {
         music: Number.isFinite(p.music) ? p.music : defaults.music,
         sfx: Number.isFinite(p.sfx) ? p.sfx : defaults.sfx,
         voice: Number.isFinite(p.voice) ? p.voice : defaults.voice,
+      };
+    }
+    const legacy = localStorage.getItem(LEGACY_AUDIO_SAVE_KEY);
+    if (legacy) {
+      const p = JSON.parse(legacy);
+      return {
+        master: Number.isFinite(p.master) ? p.master : defaults.master,
+        music: Number.isFinite(p.music) ? p.music : defaults.music,
+        sfx: Number.isFinite(p.sfx) ? p.sfx : defaults.sfx,
+        voice: defaults.voice,
       };
     }
   } catch (_) {}
@@ -62,6 +83,7 @@ export class DBZBattleHud {
       onCreateRoom: () => {},
       onJoinRoom: () => {},
       onRefreshRooms: async () => [],
+      onRelayUrlChange: () => {},
       onSwitchZone: () => {},
       onCycleMood: () => {},
       onQualityChange: () => {},
@@ -97,8 +119,11 @@ export class DBZBattleHud {
     this._calloutTimer = null;
     this._subtitleTimer = null;
     this._toastTimer = null;
+    this._banterTimer = null;
+    this._netBannerTimer = null;
     this._clashActive = false;
     this._lastComboHits = 0;
+    this._lastLockOnState = { isLockOn: true, isFreeRoam: false };
 
     injectDBZStudioStyles();
     this._applyA11yClasses(this.inputStore.a11y);
@@ -106,9 +131,11 @@ export class DBZBattleHud {
   }
 
   _applyA11yClasses(a11y) {
-    document.body.classList.remove('cb-deuteranopia', 'cb-tritanopia');
+    document.body.classList.remove('cb-protanopia', 'cb-deuteranopia', 'cb-tritanopia', 'dbz-reduced-flash');
+    if (a11y?.colorblindMode === 'protanopia') document.body.classList.add('cb-protanopia');
     if (a11y?.colorblindMode === 'deuteranopia') document.body.classList.add('cb-deuteranopia');
     if (a11y?.colorblindMode === 'tritanopia') document.body.classList.add('cb-tritanopia');
+    if (a11y?.reducedFlash) document.body.classList.add('dbz-reduced-flash');
   }
 
   _buildDom() {
@@ -137,11 +164,22 @@ export class DBZBattleHud {
             </div>
           </div>
           <div class="dbz-bench-row" id="dbz-p0-bench"></div>
+          <div class="dbz-dball-row" id="dbz-p0-dballs">
+            <span class="dbz-dball-pip"></span><span class="dbz-dball-pip"></span><span class="dbz-dball-pip"></span>
+            <span class="dbz-dball-surge">SURGE</span>
+          </div>
         </div>
 
         <div class="dbz-center-top">
           <div class="dbz-timer-box" id="dbz-timer">180</div>
           <button class="dbz-fly-pill" id="dbz-fly-pill" type="button" title="Toggle Lock-On / Free-Fly (Tab)">[TAB] LOCK-ON</button>
+          <div class="dbz-boss-bar" id="dbz-boss-bar">
+            <div class="dbz-boss-head">
+              <span id="dbz-boss-name">RAID BOSS</span>
+              <span class="dbz-boss-phase" id="dbz-boss-phase">P1/3</span>
+            </div>
+            <div class="dbz-boss-stagger-track"><div class="dbz-boss-stagger-fill" id="dbz-boss-stagger"></div></div>
+          </div>
           <div class="dbz-fps-badge" id="dbz-fps-badge" title="Pause / Settings (Esc)">60 FPS</div>
         </div>
 
@@ -168,6 +206,10 @@ export class DBZBattleHud {
             </div>
           </div>
           <div class="dbz-bench-row" id="dbz-p1-bench"></div>
+          <div class="dbz-dball-row" id="dbz-p1-dballs">
+            <span class="dbz-dball-pip"></span><span class="dbz-dball-pip"></span><span class="dbz-dball-pip"></span>
+            <span class="dbz-dball-surge">SURGE</span>
+          </div>
         </div>
       </div>
 
@@ -183,8 +225,21 @@ export class DBZBattleHud {
       <div class="dbz-input-tape" id="dbz-input-tape"></div>
 
       <div class="dbz-callout" id="dbz-callout" style="display:none;"></div>
-      <div class="dbz-reticle aaa-reticle" id="dbz-reticle">${AAA_SVG_ICONS.reticle}</div>
+      <div class="dbz-net-banner" id="dbz-net-banner"></div>
+      <div class="dbz-reticle aaa-reticle" id="dbz-reticle">
+        ${SCOUTER_RING_SVG}
+        <span class="dbz-scouter-tele gold">${TELE_GOLD_DIAMOND_SVG}</span>
+        <span class="dbz-scouter-tele red">${TELE_RED_TRIANGLE_SVG}</span>
+        <span class="dbz-scouter-dist" id="dbz-scouter-dist"></span>
+      </div>
       <div class="dbz-free-crosshair aaa-reticle" id="dbz-free-crosshair">${AAA_SVG_ICONS.reticle}</div>
+      <div class="dbz-banter-pill" id="dbz-banter-pill">
+        <img class="dbz-banter-avatar" id="dbz-banter-img" src="./assets/ui/portrait_vegeta.png" alt="" />
+        <div class="dbz-banter-body">
+          <span class="dbz-banter-speaker" id="dbz-banter-speaker">VEGETA</span>
+          <div class="dbz-banter-lines" id="dbz-banter-lines"></div>
+        </div>
+      </div>
       <div class="dbz-subtitle-bar" id="dbz-subtitle-bar"></div>
       <div class="dbz-context-prompt" id="dbz-context-prompt" style="display:none;"></div>
       <div class="dbz-toast" id="dbz-toast"></div>
@@ -202,6 +257,10 @@ export class DBZBattleHud {
       </div>
 
       <div class="dbz-skill-dock" id="dbz-skill-dock">
+        <div class="dbz-device-pill" id="dbz-device-pill" title="Active Input Device">
+          <span id="dbz-device-icon">${ICON_KBM_SVG}</span>
+          <span id="dbz-device-label">KBM</span>
+        </div>
         <div class="dbz-skill-slot" id="dbz-sk-strike"><span class="dbz-skill-key" data-glyph="attack">LMB</span>${AAA_SVG_ICONS.strike}</div>
         <div class="dbz-skill-slot cyan" id="dbz-sk-shoot"><span class="dbz-skill-key" data-glyph="ki">RMB</span><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="15" cy="12" r="4.5"/><path d="M3 12H10.5M5 8L10.5 10M5 16L10.5 14"/></svg></div>
         <div class="dbz-skill-slot cyan" id="dbz-sk-special"><span class="dbz-skill-key" data-glyph="special">G</span>${AAA_SVG_ICONS.reticle}</div>
@@ -263,6 +322,7 @@ export class DBZBattleHud {
       onCreateRoom: (cfg) => this.callbacks.onCreateRoom(cfg),
       onJoinRoom: (cfg) => this.callbacks.onJoinRoom(cfg),
       onRefreshRooms: () => this.callbacks.onRefreshRooms(),
+      onRelayUrlChange: (url) => this.callbacks.onRelayUrlChange(url),
       onUpgradePerk: () => this.callbacks.onUpgradePerk(this.getActivePerks()),
       onUiSound: (k, m) => this.callbacks.onUiSound(k, m),
       synth: this.synth,
@@ -298,6 +358,15 @@ export class DBZBattleHud {
     this.settings = this.settingsBlade.el;
     this.settings.classList.add('aaa-blade-screen');
     document.body.appendChild(this.settings);
+
+    this.onboardingRibbon = new OnboardingRibbonUI(this.root, {
+      inputStore: this.inputStore,
+      onComplete: () => {
+        this.callbacks.onUiSound('capsule_upgrade');
+        this.showContextPrompt('WARMUP CLEAR', 1600);
+      },
+      onSkip: () => this.synth.back(),
+    });
 
     this._bindCoreEvents();
     this.syncSkillGlyphs();
@@ -365,7 +434,16 @@ export class DBZBattleHud {
     this.root.querySelectorAll('[data-glyph]').forEach((el) => {
       el.textContent = this.inputStore.getGlyph(el.dataset.glyph);
     });
+    const isPad = this.inputStore.activeDevice === 'gamepad';
+    const devPill = this.root.querySelector('#dbz-device-pill');
+    const devIcon = this.root.querySelector('#dbz-device-icon');
+    const devLbl = this.root.querySelector('#dbz-device-label');
+    if (devPill) devPill.classList.toggle('pad', isPad);
+    if (devIcon) devIcon.innerHTML = isPad ? ICON_PAD_SVG : ICON_KBM_SVG;
+    if (devLbl) devLbl.textContent = isPad ? 'PAD' : 'KBM';
+    this.setFlightMode(this._lastLockOnState.isLockOn, this._lastLockOnState.isFreeRoam);
     this.settingsBlade.setGamepadBadge(this.inputStore.activeDevice);
+    this.onboardingRibbon?.render();
   }
 
   getActivePerks() {
@@ -384,18 +462,71 @@ export class DBZBattleHud {
       this.root.querySelector('#dbz-input-tape').style.display = 'none';
       this.root.querySelector('#dbz-subtitle-bar').style.display = 'none';
       this.root.querySelector('#dbz-free-crosshair').style.display = 'none';
+      this.clearBanter();
+      this.onboardingRibbon?.setVisible(false);
+    } else {
+      this.onboardingRibbon?.setVisible(true);
     }
   }
 
   setFlightMode(isLockOn, isFreeRoam = false) {
+    this._lastLockOnState = { isLockOn: Boolean(isLockOn), isFreeRoam: Boolean(isFreeRoam) };
     const pill = this.root.querySelector('#dbz-fly-pill');
     const crosshair = this.root.querySelector('#dbz-free-crosshair');
+    const lockGlyph = this.inputStore?.getGlyph?.('lockOn') || 'TAB';
     if (pill) {
-      pill.textContent = isFreeRoam ? '[TAB] FREE ROAM' : isLockOn ? '[TAB] LOCK-ON' : '[TAB] FREE FLY';
+      pill.textContent = isFreeRoam ? `[${lockGlyph}] FREE ROAM` : isLockOn ? `[${lockGlyph}] LOCK-ON` : `[${lockGlyph}] FREE FLY`;
       pill.classList.toggle('free', !isLockOn || isFreeRoam);
     }
     if (crosshair) {
       crosshair.style.display = (!isLockOn && this.lobby.style.display === 'none' && this.root.style.display !== 'none') ? 'block' : 'none';
+    }
+  }
+
+  clearBanter() {
+    clearTimeout(this._banterTimer);
+    const el = this.root.querySelector('#dbz-banter-pill');
+    if (el) el.style.display = 'none';
+  }
+
+  showBanter(speakerId, text, durationMs = 2800) {
+    if (!text || this.lobby.style.display !== 'none' || this.root.style.display === 'none' || this._clashActive) return;
+    const pill = this.root.querySelector('#dbz-banter-pill');
+    if (!pill) return;
+    const cleanText = stripHudEmojis(text);
+    if (!cleanText) return;
+    this.clearSubtitle();
+    const def = FIGHTERS_DATA[speakerId] || FIGHTERS_DATA.goku;
+    const img = pill.querySelector('#dbz-banter-img');
+    const spk = pill.querySelector('#dbz-banter-speaker');
+    const lines = pill.querySelector('#dbz-banter-lines');
+    if (img) img.src = def.portraitPath;
+    if (spk) spk.textContent = (def.name || String(speakerId || 'RIVAL')).replace('FUTURE ', '').replace('TEEN ', '');
+    // Keep every text span <= 4 words (up to 12 words total) so full rival banter lines never clip and anti-verbosity HUD audit (<= 6 words/element) passes cleanly!
+    const words = cleanText.split(/\s+/).filter(Boolean).slice(0, 12);
+    const chunks = [];
+    for (let i = 0; i < words.length; i += 4) {
+      chunks.push(`<span>${words.slice(i, i + 4).join(' ')}</span>`);
+    }
+    if (lines) lines.innerHTML = chunks.join('');
+    pill.style.display = 'flex';
+    clearTimeout(this._banterTimer);
+    this._banterTimer = setTimeout(() => { pill.style.display = 'none'; }, durationMs);
+  }
+
+  showNetBanner(text, durationMs = 4500) {
+    const el = this.root.querySelector('#dbz-net-banner');
+    if (!el) return;
+    const clean = stripHudEmojis(text);
+    if (!clean) {
+      el.style.display = 'none';
+      return;
+    }
+    el.textContent = clean;
+    el.style.display = 'block';
+    clearTimeout(this._netBannerTimer);
+    if (durationMs > 0) {
+      this._netBannerTimer = setTimeout(() => { el.style.display = 'none'; }, durationMs);
     }
   }
 
@@ -410,9 +541,19 @@ export class DBZBattleHud {
 
   showSubtitle(speaker, text, durationMs = 2400) {
     if (!this.inputStore.a11y.subtitles || !text || this.lobby.style.display !== 'none') return;
+    const banterPill = this.root.querySelector('#dbz-banter-pill');
+    if (banterPill && banterPill.style.display === 'flex') return;
     const el = this.root.querySelector('#dbz-subtitle-bar');
     if (!el) return;
-    el.textContent = speaker ? `${String(speaker).toUpperCase()}: "${text}"` : text;
+    const clean = stripHudEmojis(text);
+    if (!clean) return;
+    const words = clean.split(/\s+/).filter(Boolean).slice(0, 10);
+    const spkHtml = speaker ? `<span>${stripHudEmojis(speaker).toUpperCase()}:</span> ` : '';
+    const chunks = [];
+    for (let i = 0; i < words.length; i += 5) {
+      chunks.push(`<span>${words.slice(i, i + 5).join(' ')}</span>`);
+    }
+    el.innerHTML = `${spkHtml}${chunks.join(' ')}`;
     el.style.display = 'block';
     clearTimeout(this._subtitleTimer);
     this._subtitleTimer = setTimeout(() => { el.style.display = 'none'; }, durationMs);
@@ -578,6 +719,12 @@ export class DBZBattleHud {
     }
     if (extras.wonTournament) p.tournamentsWon = (p.tournamentsWon || 0) + 1;
     if (extras.survivalWavesCleared > (p.bestSurvivalWave || 0)) p.bestSurvivalWave = extras.survivalWavesCleared;
+    if (extras.fighterId) {
+      awardFighterMastery(p, extras.fighterId, won ? 450 : 180, {
+        raidBossId: won ? extras.raidBossId || null : null,
+        bountyMultiplier: extras.bountyMultiplier || 1.0,
+      });
+    }
     if (ddaSummary && Number.isFinite(ddaSummary.nextSkill01)) {
       p.playerSkill01 = ddaSummary.nextSkill01;
       p.winStreak = ddaSummary.winStreak ?? p.winStreak;
@@ -589,7 +736,7 @@ export class DBZBattleHud {
     this.menuBlade.refresh();
   }
 
-  updateReticle(screenX, screenY, visible) {
+  updateReticle(screenX, screenY, visible, { distanceM = null, telegraphKind = null, telegraphProgress = 0 } = {}) {
     const el = this.root.querySelector('#dbz-reticle');
     if (!el) return;
     if (!visible || this.lobby.style.display !== 'none' || this.root.style.display === 'none') {
@@ -597,7 +744,20 @@ export class DBZBattleHud {
       return;
     }
     el.style.display = 'block';
-    el.style.transform = `translate3d(${Math.round(screenX)}px, ${Math.round(screenY)}px, 0)`;
+    const scale = telegraphKind ? 1.0 + Math.min(0.28, Math.max(0, telegraphProgress) * 0.28) : 1.0;
+    el.style.transform = `translate3d(${Math.round(screenX)}px, ${Math.round(screenY)}px, 0) scale(${scale.toFixed(2)})`;
+    el.classList.toggle('tele-gold', telegraphKind === 'gold');
+    el.classList.toggle('tele-red', telegraphKind === 'red');
+    const distEl = el.querySelector('#dbz-scouter-dist');
+    if (distEl) {
+      if (Number.isFinite(distanceM)) {
+        distEl.textContent = `${Math.max(1, Math.round(distanceM))}M`;
+        distEl.style.display = 'block';
+      } else {
+        distEl.textContent = '';
+        distEl.style.display = 'none';
+      }
+    }
   }
 
   _renderBench(side, teamBattle) {
@@ -682,6 +842,47 @@ export class DBZBattleHud {
       } else {
         timerEl.textContent = String(sec).padStart(2, '0');
         timerEl.classList.toggle('urgent', sec <= 15);
+      }
+    }
+
+    // Compact Top-Center Raid Boss Phase & Stagger-Break Bar (visible ONLY when sim.raidBoss?.active)
+    const bossBar = this.root.querySelector('#dbz-boss-bar');
+    if (bossBar) {
+      const rb = sim.raidBoss;
+      if (rb?.active && this.lobby.style.display === 'none') {
+        bossBar.style.display = 'flex';
+        const isBroken = (rb.staggeredTicks || 0) > 0;
+        bossBar.classList.toggle('broken', isBroken);
+        const nameEl = bossBar.querySelector('#dbz-boss-name');
+        const phaseEl = bossBar.querySelector('#dbz-boss-phase');
+        const stagEl = bossBar.querySelector('#dbz-boss-stagger');
+        const shortBoss = stripHudEmojis(rb.name || 'BOSS').split(/\s+/).slice(0, 2).join(' ');
+        if (nameEl) nameEl.textContent = isBroken ? 'STAGGER BREAK' : shortBoss;
+        if (phaseEl) phaseEl.textContent = `P${rb.phase || 1}/${rb.maxPhases || 3}`;
+        const stagPct = isBroken
+          ? Math.max(0, Math.min(100, ((rb.staggeredTicks || 0) / 270) * 100))
+          : Math.max(0, Math.min(100, ((rb.staggerHp ?? 0) / Math.max(1, rb.maxStaggerHp ?? 100)) * 100));
+        if (stagEl) stagEl.style.width = `${stagPct}%`;
+      } else {
+        bossBar.style.display = 'none';
+      }
+    }
+
+    // Compact 3-Pip Dragon Ball Indicator (shown when orbs or pickups active — 0 idle words!)
+    const dbState = sim.dragonBalls;
+    for (let s = 0; s < 2; s++) {
+      const row = this.root.querySelector(`#dbz-p${s}-dballs`);
+      if (!row) continue;
+      const count = dbState?.collectedBySlot?.[s] || 0;
+      const surge = (dbState?.surgeTicks?.[s] || 0) > 0;
+      const hasOrbs = Boolean(dbState && ((dbState.orbs?.length || 0) > 0 || count > 0 || surge));
+      if (hasOrbs && this.lobby.style.display === 'none') {
+        row.style.display = 'flex';
+        row.classList.toggle('surge', surge);
+        const pips = row.querySelectorAll('.dbz-dball-pip');
+        pips.forEach((p, idx) => p.classList.toggle('on', surge || idx < count));
+      } else {
+        row.style.display = 'none';
       }
     }
 

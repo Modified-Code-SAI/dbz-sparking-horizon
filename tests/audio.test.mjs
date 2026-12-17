@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DBZAudioDirector } from '../src/audio/dbzAudioDirector.mjs';
+import { DBZAudioDirector, BASE_BUS_GAINS } from '../src/audio/dbzAudioDirector.mjs';
 import { AAAProceduralAudioStudio } from '../src/core/aaa_gameplay_physics_audio.mjs';
 import { DBZBattleSimulation } from '../src/sim/battleSim.mjs';
 
@@ -85,6 +85,9 @@ function createMockAudioContext() {
       });
       return src;
     },
+    async decodeAudioData() {
+      return { duration: 0.65, sampleRate: 44100, numberOfChannels: 2 };
+    },
     get pannerCreates() { return pannerCreates; },
     get startedSources() { return startedSources; },
     get createdFilters() { return createdFilters; },
@@ -95,10 +98,10 @@ function createMockAudioContext() {
 const MANIFEST_PATH = path.resolve('assets/audio/manifest.json');
 const MANIFEST = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
 
-test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice cues all valid OggS on disk', () => {
+test('1. Audio manifest indexes 108+ SFX/ambience, 8 music suites/stingers, and 160+ voice cues all valid OggS on disk', () => {
   assert.equal(MANIFEST.version, 2);
   const sfxKeys = Object.keys(MANIFEST.sfx);
-  assert.ok(sfxKeys.length >= 92, `Expected >= 92 SFX assets, got ${sfxKeys.length}`);
+  assert.ok(sfxKeys.length >= 108, `Expected >= 108 SFX assets, got ${sfxKeys.length}`);
 
   const requiredNewSfx = [
     'melee_hit_jab_1', 'melee_hit_jab_2', 'melee_hit_jab_3',
@@ -111,6 +114,12 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
     'throw_launch', 'revenge_counter_burst', 'terrain_skid_loop', 'terrain_skid',
     'wall_slam_crater', 'ukemi_snap', 'projectile_whizby_ki', 'projectile_whizby_beam',
     'negative_space_vacuum',
+    // v16.0 zone ambiences, stage hazards, Dragon Balls, counterplay & Raid Boss cues
+    'zone_tournament_ambience', 'zone_time_chamber_ambience',
+    'hazard_lava_geyser', 'hazard_rockslide', 'hazard_gravity_pulse',
+    'dragon_ball_pickup', 'shenron_surge',
+    'super_perception_parry', 'z_burst_flank',
+    'boss_phase_shift', 'boss_stagger_break',
   ];
   for (const k of requiredNewSfx) {
     assert.ok(MANIFEST.sfx[k], `Missing required SFX key in manifest: ${k}`);
@@ -120,7 +129,7 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
   assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'frieza', 'gohan', 'goku', 'piccolo', 'trunks', 'vegeta']);
 
   const totalVoiceCues = Object.values(MANIFEST.voices).reduce((sum, v) => sum + Object.keys(v).length, 0);
-  assert.ok(totalVoiceCues >= 138, `Expected >= 138 voice cues, got ${totalVoiceCues}`);
+  assert.ok(totalVoiceCues >= 160, `Expected >= 160 unified voice cues, got ${totalVoiceCues}`);
 
   const requiredWarriorCues = [
     'select', 'intro_rival', 'kiai_1', 'kiai_2', 'kiai_3', 'kiai_4', 'heavy_smash',
@@ -128,7 +137,7 @@ test('1. Audio manifest indexes 92+ SFX, 6 music suites/stingers, and 106+ voice
     'ukemi', 'special', 'beam_charge', 'beam_fire', 'awaken', 'hit_1', 'hit_2', 'hit_3',
     'low_hp', 'ko', 'victory',
   ];
-  for (const spk of ['goku', 'vegeta', 'piccolo', 'frieza']) {
+  for (const spk of ['goku', 'vegeta', 'piccolo', 'frieza', 'trunks', 'gohan']) {
     for (const cue of requiredWarriorCues) {
       assert.ok(MANIFEST.voices[spk][cue], `Missing required voice cue ${spk}/${cue}`);
     }
@@ -188,6 +197,16 @@ test('2. Character-distinct SFX resolution, non-repeating round-robin variants, 
   assert.equal(audio.director.resolveSfxKey('revenge_counter'), 'revenge_counter_burst');
   assert.equal(audio.director.resolveSfxKey('wall_slam'), 'wall_slam_crater');
   assert.equal(audio.director.resolveSfxKey('ukemi_recovery'), 'ukemi_snap');
+  // v16.0 combat counterplay, stage hazards, Dragon Balls & Raid Boss event mappings
+  assert.equal(audio.director.resolveSfxKey('super_perception_parry'), 'super_perception_parry');
+  assert.equal(audio.director.resolveSfxKey('z_burst_flank'), 'z_burst_flank');
+  assert.equal(audio.director.resolveSfxKey('hazard_lava_geyser'), 'hazard_lava_geyser');
+  assert.equal(audio.director.resolveSfxKey('hazard_rockslide'), 'hazard_rockslide');
+  assert.equal(audio.director.resolveSfxKey('hazard_gravity_pulse'), 'hazard_gravity_pulse');
+  assert.equal(audio.director.resolveSfxKey('dragon_ball_pickup'), 'dragon_ball_pickup');
+  assert.equal(audio.director.resolveSfxKey('shenron_surge'), 'shenron_surge');
+  assert.equal(audio.director.resolveSfxKey('boss_phase_shift'), 'boss_phase_shift');
+  assert.equal(audio.director.resolveSfxKey('boss_stagger_break'), 'boss_stagger_break');
 
   // Verify non-repeating round-robin variants across all 5 sets
   for (const baseKey of ['melee_hit_jab', 'melee_hit_heavy', 'ki_blast_fire', 'explosion_large', 'melee_clash_hit']) {
@@ -214,7 +233,7 @@ test('2. Character-distinct SFX resolution, non-repeating round-robin variants, 
 
   // Set custom user volume, then trigger negative-space cataclysms -> userGain MUST remain preserved!
   audio.setVolumes({ master: 0.75, music: 0.60, sfx: 0.80, voice: 0.90 });
-  const expectedMusicUserGain = 0.50 * 0.60;
+  const expectedMusicUserGain = BASE_BUS_GAINS.music * 0.60;
   assert.ok(Math.abs(audio.director.buses.music.userGain.gain.value - expectedMusicUserGain) < 1e-6);
 
   const ducksBefore = audio.getAudioTelemetry().counters.negativeSpaceDucks;
@@ -476,4 +495,111 @@ test('5. Adaptive music state machine (122/168/174 BPM phase-locked stems) and r
   audio.triggerMatchResultFanfare({ winnerSlot: 0, winnerFighterId: 'goku', localWon: true });
   assert.equal(audio.getAudioTelemetry().music.mode, 'victory');
   assert.equal(audio.getAudioTelemetry().music.bpm, 136);
+});
+
+test('6. v16 rebalanced 5-bus mix, voices high-shelf de-harsh filter, 4-zone ambience switching, and lazy speaker streaming', async () => {
+  const ctx = createMockAudioContext();
+  const dir = new DBZAudioDirector();
+  dir.attachContext(ctx);
+
+  // 1. Rebalanced BASE_BUS_GAINS & default userVolumes.voice === 0.78
+  assert.deepEqual(BASE_BUS_GAINS, {
+    sfx: 0.92,
+    voices: 0.72,
+    music: 0.54,
+    ambience: 0.44,
+    ui: 0.60,
+  });
+  assert.equal(dir.userVolumes.voice, 0.78);
+  assert.ok(Math.abs(dir.buses.voices.userGain.gain.value - (0.72 * 0.78)) < 1e-6);
+
+  // 2. Gentle high-shelf de-harsh filter (-2.5 dB @ 5.2 kHz) wired on voices bus
+  const deharsh = dir.buses.voices.deharshFilter;
+  assert.ok(deharsh, 'voices bus must include a high-shelf de-harsh BiquadFilter');
+  assert.equal(deharsh.type, 'highshelf');
+  assert.equal(deharsh.frequency.value, 5200);
+  assert.equal(deharsh.gain.value, -2.5);
+
+  // 3. 4-zone ambience switching (wasteland / namek / tournament / time_chamber)
+  dir.registerMockBuffers(MANIFEST, { lazySpeakers: ['piccolo', 'frieza', 'trunks', 'gohan'] });
+  const zones = [
+    ['wasteland', 'ambienceWasteland'],
+    ['namek', 'ambienceNamek'],
+    ['tournament', 'ambienceTournament'],
+    ['time_chamber', 'ambienceTimeChamber'],
+  ];
+  for (const [zId, slot] of zones) {
+    assert.equal(dir.setZoneAmbience(zId, { level: 0.52 }), zId);
+    assert.equal(dir.activeAmbienceZone, zId);
+    assert.ok(dir._loops[slot], `Expected loop rig created for ${zId}`);
+    assert.ok(Math.abs(dir._loops[slot].gain.gain.value - 0.52) < 1e-6);
+    for (const [otherId, otherSlot] of zones) {
+      if (otherId !== zId && dir._loops[otherSlot]) {
+        assert.ok(dir._loops[otherSlot].gain.gain.value <= 0.001, `${otherId} ambience should fade down when ${zId} is active`);
+      }
+    }
+  }
+
+  // Verify observeSimFrame routes tournament & time_chamber zones seamlessly
+  const simT = new DBZBattleSimulation({ zoneId: 'tournament', fighter0: 'goku', fighter1: 'vegeta', seed: 1601 });
+  dir.observeSimFrame(simT, 1 / 60, { isAttract: false, localSlot: 0, freeRoam: false });
+  assert.equal(dir.activeAmbienceZone, 'tournament');
+  assert.ok(dir._loops.ambienceTournament.gain.gain.value >= 0.30);
+
+  const simC = new DBZBattleSimulation({ zoneId: 'time_chamber', fighter0: 'trunks', fighter1: 'gohan', seed: 1602 });
+  dir.observeSimFrame(simC, 1 / 60, { isAttract: false, localSlot: 0, freeRoam: false });
+  assert.equal(dir.activeAmbienceZone, 'time_chamber');
+  assert.ok(dir._loops.ambienceTimeChamber.gain.gain.value >= 0.30);
+
+  // 4. Lazy voice streaming via ensureSpeakerLoaded() & priority loadManifest()
+  assert.equal(dir.buffers.voices.has('goku/select'), true);
+  assert.equal(dir.buffers.voices.has('piccolo/special'), false);
+
+  const fetchedUrls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    fetchedUrls.push(String(url));
+    return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) };
+  };
+  try {
+    const okPiccolo = await dir.ensureSpeakerLoaded('piccolo');
+    assert.equal(okPiccolo, true);
+    assert.equal(dir.buffers.voices.has('piccolo/special'), true);
+    assert.equal(dir.playVoice('slot1', 'piccolo', 'special'), true);
+    assert.equal(dir.telemetry.lastVoiceKey, 'piccolo/special');
+
+    const countAfterFirst = fetchedUrls.length;
+    assert.ok(countAfterFirst >= 25, `Expected Piccolo's 25 cues streamed, got ${countAfterFirst}`);
+    // Second call is an instant cached no-op (zero extra fetches)
+    assert.equal(await dir.ensureSpeakerLoaded('piccolo'), true);
+    assert.equal(fetchedUrls.length, countAfterFirst);
+
+    // Priority loadManifest decodes UI, core SFX, active zone, and active 2 fighters + announcer first
+    const ctx2 = createMockAudioContext();
+    const dir2 = new DBZAudioDirector();
+    dir2.attachContext(ctx2);
+    fetchedUrls.length = 0;
+    const loaded = await dir2.loadManifest(MANIFEST, {
+      priorityZone: 'tournament',
+      prioritySpeakers: ['trunks', 'gohan'],
+      backgroundStream: false,
+    });
+    assert.equal(loaded, true);
+    assert.equal(dir2.manifestLoaded, true);
+    assert.equal(dir2.buffers.sfx.has('ui_confirm'), true);
+    assert.equal(dir2.buffers.sfx.has('zone_tournament_ambience'), true);
+    assert.equal(dir2.buffers.sfx.has('zone_time_chamber_ambience'), false, 'Non-active zone ambience deferred from priority batch');
+    assert.equal(dir2.buffers.voices.has('trunks/select'), true);
+    assert.equal(dir2.buffers.voices.has('gohan/select'), true);
+    assert.equal(dir2.buffers.voices.has('announcer/fight'), true);
+    assert.equal(dir2.buffers.voices.has('frieza/select'), false, 'Inactive fighter voice bank deferred from priority batch');
+
+    // On-demand streaming loads Frieza & Time Chamber cleanly when needed
+    assert.equal(await dir2.ensureSpeakerLoaded('frieza'), true);
+    assert.equal(dir2.buffers.voices.has('frieza/select'), true);
+    assert.equal(await dir2.ensureZoneLoaded('time_chamber'), true);
+    assert.equal(dir2.buffers.sfx.has('zone_time_chamber_ambience'), true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

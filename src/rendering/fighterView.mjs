@@ -14,6 +14,7 @@
  */
 
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import {
   createGroundedContactShadow,
   triggerTintedHitFlash,
@@ -21,6 +22,41 @@ import {
 import { AAAAnimationController } from '../core/aaa_gameplay_physics_audio.mjs';
 import { getFighterDef } from '../sim/fightersData.mjs';
 import { sampleFloorOrWaterY } from '../sim/math3d.mjs';
+
+// Shared module-level lazy GLB cache so unused fighters never block initial boot,
+// and mirror matches / 3v3 tag switches never re-download or re-decode Draco GLBs!
+const _sharedFighterGltfCache = new Map();
+const _sharedFighterGltfPromises = new Map();
+
+export async function ensureFighterModel(fighterId, gltfLoader) {
+  const def = getFighterDef(fighterId);
+  const key = def.id || fighterId;
+  if (_sharedFighterGltfCache.has(key)) {
+    return _sharedFighterGltfCache.get(key);
+  }
+  if (_sharedFighterGltfPromises.has(key)) {
+    return _sharedFighterGltfPromises.get(key);
+  }
+  if (!gltfLoader || typeof gltfLoader.loadAsync !== 'function') {
+    throw new Error(`ensureFighterModel(${key}): valid GLTFLoader required`);
+  }
+  const promise = gltfLoader
+    .loadAsync(def.modelPath)
+    .then((gltf) => {
+      _sharedFighterGltfCache.set(key, gltf);
+      return gltf;
+    })
+    .catch((err) => {
+      _sharedFighterGltfPromises.delete(key);
+      throw err;
+    });
+  _sharedFighterGltfPromises.set(key, promise);
+  return promise;
+}
+
+export function getLoadedFighterIds() {
+  return Array.from(_sharedFighterGltfCache.keys());
+}
 
 function createAnimeInkOutlineMaterial(thickness = 0.0064, colorHex = 0x160e14) {
   const mat = new THREE.MeshBasicMaterial({
@@ -75,7 +111,10 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
       mat.metalness = isFrieza ? 0.14 : 0.02;
 
       const uAwakened = { value: 0.0 };
+      const uSparking = { value: 0.0 };
       const uAltCostume = { value: 0.0 };
+      const uBossTelegraph = { value: 0.0 };
+      const uTelegraphPulse = { value: 0.0 };
       const uRimColor = { value: new THREE.Color(rimHex) };
       const uAwakenedRim = { value: new THREE.Color(awakenedRimHex) };
       const hairMinRatio =
@@ -90,7 +129,7 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
       const uIsTrunks = { value: isTrunks ? 1.0 : 0.0 };
       const uIsGohan = { value: isGohan ? 1.0 : 0.0 };
       const uHasBakedAo = { value: hasVertexColor ? 1.0 : 0.0 };
-      uniformsList.push({ uAwakened, uAltCostume, uRimColor, uAwakenedRim });
+      uniformsList.push({ uAwakened, uSparking, uAltCostume, uBossTelegraph, uTelegraphPulse, uRimColor, uAwakenedRim });
 
       if (mat.map) {
         mat.map.anisotropy = 8;
@@ -99,7 +138,10 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
       }
       mat.onBeforeCompile = (shader) => {
         shader.uniforms.uAwakened = uAwakened;
+        shader.uniforms.uSparking = uSparking;
         shader.uniforms.uAltCostume = uAltCostume;
+        shader.uniforms.uBossTelegraph = uBossTelegraph;
+        shader.uniforms.uTelegraphPulse = uTelegraphPulse;
         shader.uniforms.uRimColor = uRimColor;
         shader.uniforms.uAwakenedRim = uAwakenedRim;
         shader.uniforms.uHairMinY = uHairMinY;
@@ -134,7 +176,10 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
              varying vec3 vObjNormal;
              varying float vBakedAo;
              uniform float uAwakened;
+             uniform float uSparking;
              uniform float uAltCostume;
+             uniform float uBossTelegraph;
+             uniform float uTelegraphPulse;
              uniform vec3 uRimColor;
              uniform vec3 uAwakenedRim;
              uniform float uHairMinY;
@@ -251,11 +296,21 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                  gl_FragColor.rgb += sheenCol * kkSpec * vHairZoneMask * 0.24;
                }
 
-               // Crisp anime Fresnel rim highlight (clamped on skin/face/white armor so features stay razor-crisp!)
-               vec3 activeRimCol = mix(uRimColor, uAwakenedRim, uAwakened);
+               // Crisp anime Fresnel rim highlight with v16.0 sharpened silhouette contrast (clamped on skin/face/white armor!)
+               float rimStepped = mix(rim, smoothstep(0.24, 0.68, rim), clamp(max(uAwakened, uSparking) * 0.72 + 0.22, 0.0, 1.0));
+               vec3 activeRimCol = mix(uRimColor, uAwakenedRim, max(uAwakened, uSparking * 0.85));
                float skinRimScale = mix(1.0, 0.14, skinSafe);
-               float rimBoost = mix(0.20, 0.46, uAwakened) * skinRimScale;
-               gl_FragColor.rgb += activeRimCol * rim * rimBoost;
+               float rimBoost = (mix(0.24, 0.56, max(uAwakened, uSparking * 0.85)) + uSparking * 0.14) * skinRimScale;
+               gl_FragColor.rgb += activeRimCol * rimStepped * rimBoost;
+
+               // v16.0 Raid Boss Gold (parryable) / Red (unblockable) / Cyan (stagger-break) rim telegraph
+               if (uBossTelegraph > 0.5) {
+                 vec3 teleCol = uBossTelegraph > 2.5
+                   ? vec3(0.45, 0.88, 1.0)
+                   : (uBossTelegraph > 1.5 ? vec3(1.0, 0.18, 0.28) : vec3(1.0, 0.84, 0.18));
+                 float teleRim = smoothstep(0.18, 0.62, pow(1.0 - ndv, 2.1));
+                 gl_FragColor.rgb += teleCol * teleRim * (0.38 + uTelegraphPulse * 0.52) * mix(1.0, 0.35, skinSafe);
+               }
 
                // Radiant golden shine STRICTLY on Super Saiyan / SSJ2 hair spikes
                if (uAwakened > 0.01 && uIsSaiyan > 0.5) {
@@ -269,7 +324,7 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
              #include <dithering_fragment>`
           );
       };
-      mat.customProgramCacheKey = () => `dbz-anime-cel-v15-${fighterId}-${hasVertexColor ? 'ao' : 'noao'}`;
+      mat.customProgramCacheKey = () => `dbz-anime-cel-v16-${fighterId}-${hasVertexColor ? 'ao' : 'noao'}`;
       mat.needsUpdate = true;
     });
   });
@@ -279,9 +334,25 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
       const f = val ? 1.0 : 0.0;
       for (const u of uniformsList) u.uAwakened.value = f;
     },
+    setSparking(val) {
+      const f = val ? 1.0 : 0.0;
+      for (const u of uniformsList) u.uSparking.value = f;
+    },
     setAltCostume(altIdx) {
       const f = altIdx ? 1.0 : 0.0;
       for (const u of uniformsList) u.uAltCostume.value = f;
+    },
+    setBossTelegraph(kind = 0, pulse = 0) {
+      const code =
+        kind === 'staggered' || kind === 3 ? 3.0
+        : kind === 'red' || kind === 'unblockable' || kind === 2 ? 2.0
+        : kind === 'gold' || kind === 'parryable' || kind === 1 ? 1.0
+        : 0.0;
+      const p = Math.max(0.0, Math.min(1.0, Number(pulse) || 0.0));
+      for (const u of uniformsList) {
+        u.uBossTelegraph.value = code;
+        u.uTelegraphPulse.value = p;
+      }
     },
   };
 }
@@ -453,6 +524,16 @@ export class FighterView {
     return this.getBoneWorldPos('Hand_R', outVec);
   }
 
+  async ensureFighterModel(fighterId) {
+    return ensureFighterModel(fighterId, this.gltfLoader);
+  }
+
+  setBossTelegraph(kind = 0, pulse = 0) {
+    if (this.celShaderCtrl?.setBossTelegraph) {
+      this.celShaderCtrl.setBossTelegraph(kind, pulse);
+    }
+  }
+
   async setFighter(fighterId, { altCostume = 0 } = {}) {
     if (this.fighterId === fighterId && this.modelRoot) {
       this.setAltCostume(altCostume);
@@ -467,109 +548,132 @@ export class FighterView {
       this.modelRoot = null;
     }
 
-    let gltf = this._cache.get(fighterId);
-    if (!gltf) {
-      gltf = await this.gltfLoader.loadAsync(def.modelPath);
-      this._cache.set(fighterId, gltf);
+    // Per-view instance cache backed by module-level lazy GLB cache (`ensureFighterModel`)
+    let instRecord = this._cache.get(fighterId);
+    if (!instRecord) {
+      const gltf = await ensureFighterModel(fighterId, this.gltfLoader);
+      const model = SkeletonUtils.clone(gltf.scene);
+      // Clone materials per FighterView instance so mirror matches have isolated shader uniforms & hitFlash!
+      model.traverse((obj) => {
+        if (obj.isMesh && obj.material) {
+          obj.material = Array.isArray(obj.material)
+            ? obj.material.map((m) => (m?.clone ? m.clone() : m))
+            : (obj.material.clone ? obj.material.clone() : obj.material);
+        }
+      });
+      const box = new THREE.Box3().setFromObject(model);
+      const modelHeight = Math.max(1.2, box.max.y - box.min.y);
+      const boneCache = new Map();
+      let hairAwakenedNode = null;
+      const capeNodes = [];
+      let swordTipNode = null;
+      const bodyMeshes = [];
+
+      model.traverse((obj) => {
+        if (obj.isBone) {
+          const key = normalizeBoneName(obj.name);
+          if (key && !boneCache.has(key)) boneCache.set(key, obj);
+        }
+        if (obj.name === 'tip' || obj.name === 'Sword_Tip' || obj.name === 'Socket_Tip') {
+          swordTipNode = obj;
+        }
+        if (obj.isMesh && !obj.userData.isOutline) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          obj.frustumCulled = false;
+          bodyMeshes.push(obj);
+          if (obj.name === 'Hair_Awakened' || obj.name.includes('AwakenedHair')) {
+            hairAwakenedNode = obj;
+            obj.visible = false;
+          }
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape/i.test(mm.name))) {
+            capeNodes.push(obj);
+          }
+        }
+      });
+
+      const boneAliases = [
+        ['spine1', 'spine'],
+        ['tail1', 'tail01'],
+        ['tail2', 'tail02'],
+        ['tailtip', 'tail02'],
+        ['cape1', 'cape01'],
+        ['cape2', 'cape02'],
+        ['capetip', 'cape02'],
+      ];
+      for (const [alias, src] of boneAliases) {
+        if (!boneCache.has(alias) && boneCache.has(src)) {
+          boneCache.set(alias, boneCache.get(src));
+        }
+      }
+
+      const outlineMat = createAnimeInkOutlineMaterial(0.0064, 0x160e14);
+      for (const m of bodyMeshes) {
+        if (m.userData._hasOutline) continue;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape|AnimeFaceMat/i.test(mm.name))) continue;
+        m.userData._hasOutline = true;
+        let outline;
+        if (m.isSkinnedMesh && m.skeleton) {
+          outline = new THREE.SkinnedMesh(m.geometry, outlineMat);
+          outline.bind(m.skeleton, m.bindMatrix);
+        } else {
+          outline = new THREE.Mesh(m.geometry, outlineMat);
+        }
+        outline.name = `${m.name}_InkOutline`;
+        outline.castShadow = false;
+        outline.receiveShadow = false;
+        outline.frustumCulled = false;
+        outline.userData.isOutline = true;
+        outline.userData.isVFX = true;
+        if (m.parent) {
+          outline.position.copy(m.position);
+          outline.quaternion.copy(m.quaternion);
+          outline.scale.copy(m.scale);
+          m.parent.add(outline);
+        }
+      }
+
+      const celShaderCtrl = applyAnimeCelAndSuperSaiyanShader(model, {
+        fighterId,
+        rimHex: def.auraHex || '#ffb703',
+        awakenedRimHex: def.awakenedAuraHex || '#fde047',
+        modelHeight,
+      });
+
+      const animCtrl = new AAAAnimationController(THREE, model, gltf.animations || []);
+      instRecord = {
+        model,
+        animCtrl,
+        celShaderCtrl,
+        boneCache,
+        hairAwakenedNode,
+        capeNodes,
+        swordTipNode,
+      };
+      this._cache.set(fighterId, instRecord);
     }
 
-    const model = gltf.scene;
-    this.modelRoot = model;
-    this.hairAwakenedNode = null;
-    this.capeNodes = [];
-    this.swordTipNode = null;
-    this._boneCache.clear();
+    this.modelRoot = instRecord.model;
+    this.animCtrl = instRecord.animCtrl;
+    this.celShaderCtrl = instRecord.celShaderCtrl;
+    this.hairAwakenedNode = instRecord.hairAwakenedNode;
+    this.capeNodes = instRecord.capeNodes;
+    this.swordTipNode = instRecord.swordTipNode;
+    this._boneCache = instRecord.boneCache;
     this._aimPitchRad = 0.0;
     this._hasPrevAim = false;
     this._stretchArcTime = 0.0;
     this._armStretched = false;
 
-    // Measure actual metric height for accurate Super Saiyan hair threshold
-    const box = new THREE.Box3().setFromObject(model);
-    const modelHeight = Math.max(1.2, box.max.y - box.min.y);
-
-    // Attach GPU-skinned Distance-Normalized Inverted-Hull Anime Ink Outline meshes & build O(1) normalized bone cache!
-    const outlineMat = createAnimeInkOutlineMaterial(0.0064, 0x160e14);
-    const bodyMeshes = [];
-    model.traverse((obj) => {
-      if (obj.isBone) {
-        const key = normalizeBoneName(obj.name);
-        if (key && !this._boneCache.has(key)) {
-          this._boneCache.set(key, obj);
-        }
-      }
-      if (obj.name === 'tip' || obj.name === 'Sword_Tip' || obj.name === 'Socket_Tip') {
-        this.swordTipNode = obj;
-      }
-      if (obj.isMesh && !obj.userData.isOutline) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-        obj.frustumCulled = false;
-        bodyMeshes.push(obj);
-        if (obj.name === 'Hair_Awakened' || obj.name.includes('AwakenedHair')) {
-          this.hairAwakenedNode = obj;
-          obj.visible = false;
-        }
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape/i.test(mm.name))) {
-          this.capeNodes.push(obj);
-        }
-      }
-    });
-
-    // Register canonical normalized bone aliases (e.g. spine1 -> Spine, tail1/tail2/tailtip -> Tail_01/Tail_02)
-    const boneAliases = [
-      ['spine1', 'spine'],
-      ['tail1', 'tail01'],
-      ['tail2', 'tail02'],
-      ['tailtip', 'tail02'],
-      ['cape1', 'cape01'],
-      ['cape2', 'cape02'],
-      ['capetip', 'cape02'],
-    ];
-    for (const [alias, src] of boneAliases) {
-      if (!this._boneCache.has(alias) && this._boneCache.has(src)) {
-        this._boneCache.set(alias, this._boneCache.get(src));
-      }
-    }
-
-    for (const m of bodyMeshes) {
-      if (m.userData._hasOutline) continue;
-      // Skip inverted-hull dark outline on thin double-sided PiccoloWeightedCapeMat AND flush AnimeFaceMat patches so ZERO black borders poke across capes or cheeks!
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape|AnimeFaceMat/i.test(mm.name))) continue;
-      m.userData._hasOutline = true;
-      let outline;
-      if (m.isSkinnedMesh && m.skeleton) {
-        outline = new THREE.SkinnedMesh(m.geometry, outlineMat);
-        outline.bind(m.skeleton, m.bindMatrix);
-      } else {
-        outline = new THREE.Mesh(m.geometry, outlineMat);
-      }
-      outline.name = `${m.name}_InkOutline`;
-      outline.castShadow = false;
-      outline.receiveShadow = false;
-      outline.frustumCulled = false;
-      outline.userData.isOutline = true;
-      outline.userData.isVFX = true; // Excluded from primitive checks
-      if (m.parent) {
-        outline.position.copy(m.position);
-        outline.quaternion.copy(m.quaternion);
-        outline.scale.copy(m.scale);
-        m.parent.add(outline);
-      }
-    }
-
-    this.celShaderCtrl = applyAnimeCelAndSuperSaiyanShader(model, {
-      fighterId,
-      rimHex: def.auraHex || '#ffb703',
-      awakenedRimHex: def.awakenedAuraHex || '#fde047',
-      modelHeight,
-    });
     this.setAltCostume(altCostume);
+    if (this.hairAwakenedNode) this.hairAwakenedNode.visible = false;
+    this.celShaderCtrl?.setAwakened?.(false);
+    this.celShaderCtrl?.setSparking?.(false);
+    this.celShaderCtrl?.setBossTelegraph?.(0, 0);
 
-    this.root.add(model);
-    this.animCtrl = new AAAAnimationController(THREE, model, gltf.animations || []);
+    this.root.add(this.modelRoot);
     this.animCtrl.play('Idle', { fadeSec: 0.05 });
     this.currentClip = 'Idle';
     this.lastActionSeq = -1;
@@ -640,7 +744,7 @@ export class FighterView {
     }, 90);
   }
 
-  syncFromSim(fighterState, alpha, dt, zoneId = 'wasteland', rivalPos = null) {
+  syncFromSim(fighterState, alpha, dt, zoneId = 'wasteland', rivalPos = null, raidBossState = null) {
     if (!fighterState || !this.modelRoot) return;
 
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
@@ -668,7 +772,7 @@ export class FighterView {
     this.root.position.set(ix + shudderX, iy, iz + shudderZ);
     this.root.rotation.set(fighterState.pitchTilt * 0.55, fighterState.yaw, fighterState.bankRoll * 0.45, 'YXZ');
 
-    // Super Saiyan / Golden Awakening visual shift via dedicated GPU shader (crisp golden hair + golden rim!)
+    // Super Saiyan / Golden Awakening + Sparking + Raid Boss Telegraph rim shader sync!
     if (fighterState.isAwakened !== this.isAwakenedVisual) {
       this.isAwakenedVisual = fighterState.isAwakened;
       if (this.hairAwakenedNode) {
@@ -676,6 +780,25 @@ export class FighterView {
       }
       if (this.celShaderCtrl) {
         this.celShaderCtrl.setAwakened(this.isAwakenedVisual);
+      }
+    }
+    if (this.celShaderCtrl?.setSparking) {
+      this.celShaderCtrl.setSparking(Boolean(fighterState.sparkingMode || fighterState.shenronSurge));
+    }
+    if (raidBossState && this.celShaderCtrl?.setBossTelegraph) {
+      const bossSlot = raidBossState.slot ?? 1;
+      if (raidBossState.active && fighterState.slot === bossSlot) {
+        if ((raidBossState.staggeredTicks || 0) > 0) {
+          this.celShaderCtrl.setBossTelegraph('staggered', 0.85);
+        } else if (raidBossState.telegraphKind) {
+          const kind = String(raidBossState.telegraphKind).toLowerCase();
+          const prog = Math.max(0.25, Math.min(1.0, Number(raidBossState.telegraphProgress) || 0.6));
+          this.celShaderCtrl.setBossTelegraph(kind.includes('red') || kind.includes('unblock') ? 'red' : 'gold', prog);
+        } else {
+          this.celShaderCtrl.setBossTelegraph(0, 0);
+        }
+      } else {
+        this.celShaderCtrl.setBossTelegraph(0, 0);
       }
     }
 

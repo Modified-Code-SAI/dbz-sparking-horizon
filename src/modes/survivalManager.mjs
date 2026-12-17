@@ -5,6 +5,12 @@
 import { FIGHTER_IDS, ZONE_IDS, getFighterDef } from '../sim/fightersData.mjs';
 import { createSeededRng } from '../sim/prng.mjs';
 
+const SURVIVAL_BOSS_ROTATION = [
+  { raidBossId: 'saiyan_prince_raid', rivalFighterId: 'vegeta', zoneId: 'wasteland' },
+  { raidBossId: 'emperor_frieza_raid', rivalFighterId: 'frieza', zoneId: 'namek' },
+  { raidBossId: 'ascended_gohan_raid', rivalFighterId: 'gohan', zoneId: 'time_chamber' },
+];
+
 export class SurvivalManager {
   constructor() {
     this.active = false;
@@ -32,24 +38,33 @@ export class SurvivalManager {
 
   getCurrentWaveConfig() {
     if (!this.active) return null;
+    const isBossWave = this.wave % 3 === 0;
+    const bossSlot = isBossWave ? SURVIVAL_BOSS_ROTATION[Math.floor((this.wave / 3) - 1) % SURVIVAL_BOSS_ROTATION.length] : null;
     const rivals = FIGHTER_IDS.filter((id) => id !== this.playerFighterId);
-    const rivalId = rivals[(this.wave - 1 + Math.floor(this._rng() * rivals.length)) % rivals.length] || 'vegeta';
-    const zoneId = ZONE_IDS[(this.wave - 1) % ZONE_IDS.length];
+    const rivalId = bossSlot
+      ? bossSlot.rivalFighterId
+      : (rivals[(this.wave - 1 + Math.floor(this._rng() * rivals.length)) % rivals.length] || 'vegeta');
+    const zoneId = bossSlot ? bossSlot.zoneId : ZONE_IDS[(this.wave - 1) % ZONE_IDS.length];
     const skill01 = Math.min(0.95, 0.24 + (this.wave - 1) * 0.11);
     return {
       wave: this.wave,
+      isBossWave,
+      raidBossId: bossSlot?.raidBossId || null,
       playerFighterId: this.playerFighterId,
       playerAltCostume: this.playerAltCostume,
       playerStartHp: Math.max(120, Math.round(this.carryHp)),
       rivalFighterId: rivalId,
-      rivalAltCostume: this.wave % 3 === 0 ? 1 : 0,
+      rivalAltCostume: isBossWave ? 1 : 0,
       zoneId,
       difficulty: skill01,
       rules: {
-        timeLimitSec: 150,
+        timeLimitSec: isBossWave ? 180 : 150,
         ringOutEnabled: zoneId === 'tournament',
-        gravityMult: zoneId === 'time_chamber' ? 1.5 : 1.0,
-        volcanicNamekForced: zoneId === 'namek' && this.wave >= 4,
+        gravityMult: zoneId === 'time_chamber' ? 1.85 : 1.0,
+        volcanicNamekForced: zoneId === 'namek' && (this.wave >= 4 || isBossWave),
+        hazardsEnabled: true,
+        dragonBallsEnabled: true,
+        raidBossId: bossSlot?.raidBossId || null,
       },
     };
   }

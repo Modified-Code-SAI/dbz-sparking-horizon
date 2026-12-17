@@ -4,7 +4,22 @@ import assert from 'node:assert/strict';
 import { DBZBattleSimulation, createEmptyInput, PHYSICS } from '../src/sim/battleSim.mjs';
 import { FIGHTERS_DATA } from '../src/sim/fightersData.mjs';
 import { MELEE_CLASH_DURATION_TICKS } from '../src/sim/meleeClash.mjs';
-import { computeCpuBotInput, resolveBotProfile } from '../src/sim/cpuBot.mjs';
+import { computeCpuBotInput, computeDisconnectTakeoverInput, resolveBotProfile } from '../src/sim/cpuBot.mjs';
+import {
+  JUST_GUARD_WINDOW_MS,
+  WARD_BUFFER_MS,
+  Z_VANISH_KI_COSTS,
+  getZVanishKiCost,
+  FINISHER_DIRS,
+} from '../src/sim/combatCounters.mjs';
+import { RAID_BOSS_DEFS, STAGGER_BREAK_DURATION_TICKS, STAGGER_BREAK_DMG_MULT } from '../src/sim/raidBoss.mjs';
+import { SHENRON_SURGE_DURATION_TICKS, SHENRON_BOUNTY_MULTIPLIER } from '../src/sim/dragonBallStakes.mjs';
+import {
+  captureSimSnapshot,
+  restoreSimSnapshot,
+  computeAdaptiveInputDelay,
+  RollbackController,
+} from '../src/sim/rollbackNet.mjs';
 import { DynamicDifficultyDirector, DEFAULT_PLAYER_SKILL, MIN_SKILL, MAX_SKILL } from '../src/sim/dynamicDifficulty.mjs';
 import { createSeededRng } from '../src/sim/prng.mjs';
 import { ARENA_HALF_SPAN, vLen, vDist, sampleTerrainHeight, sampleFloorOrWaterY, getWaterLevel } from '../src/sim/math3d.mjs';
@@ -1345,4 +1360,326 @@ test('43. DDA-scaled CPU bot reacts cleanly to melee clash, grab tech, revenge c
     sim.step([createEmptyInput(), cpuIn]);
   }
   assert.ok(cpuMashes >= 1, 'Master CPU must mash during active Melee Clash');
+});
+
+test('44. v16 Super Perception & Just-Guard (242ms parry + 104ms ward, stamina drain, melee parry & beam deflection)', () => {
+  assert.equal(JUST_GUARD_WINDOW_MS, 242);
+  assert.equal(WARD_BUFFER_MS, 104);
+
+  // Part A: Timed Just-Guard / Super Perception parries melee, drains attacker Ki, staggers attacker, and drains perception Ki
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1601 });
+  sim.fighters[0].pos = { x: 0, y: 18, z: 2.0 };
+  sim.fighters[1].pos = { x: 0, y: 18, z: 0.0 };
+  sim.fighters[1].ki = 3.0;
+  const hpBefore = sim.fighters[1].hp;
+  let parryEv = null;
+  for (let t = 0; t < 12; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.attackPressed = true;
+    if (t >= 2 && t <= 6) in1.perceptionHold = true;
+    const evs = sim.step([in0, in1]);
+    const p = evs.find((e) => e.type === 'super_perception_parry' && e.kind === 'melee_parry');
+    if (p) parryEv = p;
+  }
+  assert.ok(parryEv, 'Holding perceptionHold against incoming melee must emit super_perception_parry');
+  assert.equal(sim.fighters[1].hp, hpBefore, 'Parry must negate all melee damage');
+  assert.equal(sim.fighters[0].state, 'hitstun', 'Parried attacker must be staggered into hitstun');
+
+  // Verify counter-stance continuous stamina/Ki drain while holding perceptionHold
+  const simDrain = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1602 });
+  simDrain.fighters[0].ki = 2.0;
+  for (let t = 0; t < 30; t++) {
+    const inp = createEmptyInput();
+    inp.perceptionHold = true;
+    simDrain.step([inp, createEmptyInput()]);
+  }
+  assert.ok(simDrain.fighters[0].ki < 1.8, `Super Perception hold must drain Ki/stamina, got ${simDrain.fighters[0].ki}`);
+
+  // Part B: Super Perception Ki-Beam Deflection deflects an incoming Super Beam cleanly!
+  const simBeam = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1603 });
+  simBeam.fighters[0].pos = { x: 0, y: 20, z: 14 };
+  simBeam.fighters[1].pos = { x: 0, y: 20, z: 0 };
+  simBeam.fighters[0].ki = 4.0;
+  simBeam.fighters[1].ki = 4.0;
+  const hp1 = simBeam.fighters[1].hp;
+  let deflected = false;
+  for (let t = 0; t < 30; t++) {
+    const in0 = createEmptyInput();
+    const in1 = createEmptyInput();
+    if (t === 0) in0.beamPressed = true;
+    if (t >= 14 && t <= 22) in1.perceptionHold = true;
+    const evs = simBeam.step([in0, in1]);
+    if (evs.some((e) => e.type === 'super_perception_parry' && e.kind === 'beam_deflect')) deflected = true;
+  }
+  assert.ok(deflected, 'Super Perception stance must deflect incoming Super Beam');
+  assert.equal(simBeam.fighters[1].hp, hp1, 'Deflected Super Beam must deal zero damage');
+});
+
+test('45. v16 Directional Rush Finishers (Neutral 0, Up 1, Down -1, Forward Gut-Stun 2)', () => {
+  const runFinisher = (dirCode) => {
+    const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1610 + dirCode + 5 });
+    sim.fighters[0].pos = { x: 0, y: 28, z: 1.9 };
+    sim.fighters[1].pos = { x: 0, y: 28, z: 0.0 };
+    sim.fighters[0].comboStep = 4;
+    sim.fighters[0].comboWindowTicks = 20;
+    let finEv = null;
+    for (let t = 0; t < 24; t++) {
+      const in0 = createEmptyInput();
+      if (t === 0) {
+        in0.attackPressed = true;
+        in0.finisherDir = dirCode;
+      }
+      const evs = sim.step([in0, createEmptyInput()]);
+      const f = evs.find((e) => e.type === 'directional_finisher');
+      if (f) { finEv = f; break; }
+    }
+    return { finEv, victim: sim.fighters[1] };
+  };
+
+  const up = runFinisher(FINISHER_DIRS.UP);
+  assert.equal(up.finEv?.kind, 'up_launcher');
+  assert.ok(up.victim.vel.y >= 24.0, 'Up-Launcher must launch rival sharply upward');
+
+  const down = runFinisher(FINISHER_DIRS.DOWN);
+  assert.equal(down.finEv?.kind, 'meteor_down_slam');
+  assert.ok(down.victim.vel.y <= -24.0, 'Meteor Down-Slam must spike rival sharply downward');
+
+  const gut = runFinisher(FINISHER_DIRS.FORWARD);
+  assert.equal(gut.finEv?.kind, 'forward_gut_stun');
+  assert.equal(gut.victim.hitstunClip, 'Hitstun_Gut');
+  assert.ok(gut.victim.hitstunTicks >= 34, 'Forward Gut-Stun must inflict extended crumple hitstun');
+  assert.ok(vLen(gut.victim.vel) <= 9.0, 'Forward Gut-Stun must keep rival close for follow-ups');
+});
+
+test('46. v16 Z-Burst Dash Flank (1.0 Ki curved arc behind target) & 3v3 Tag-Combo Switch Cancel', () => {
+  // Part A: Z-Burst Flank
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1620 });
+  sim.fighters[0].pos = { x: 0, y: 20, z: 14 };
+  sim.fighters[1].pos = { x: 0, y: 20, z: 0 };
+  sim.fighters[0].ki = 3.0;
+  const in0 = createEmptyInput();
+  in0.zBurstPressed = true;
+  in0.moveX = 1;
+  const evs = sim.step([in0, createEmptyInput()]);
+  assert.ok(evs.some((e) => e.type === 'z_burst_flank' && e.slot === 0), 'zBurstPressed must emit z_burst_flank');
+  assert.ok(sim.fighters[0].ki <= 2.01, 'Z-Burst Flank must cost 1.0 Ki');
+  for (let t = 0; t < 24; t++) sim.step([createEmptyInput(), createEmptyInput()]);
+  assert.ok(sim.fighters[0].pos.z < sim.fighters[1].pos.z + 1.0, 'Z-Burst Flank must curve behind target');
+
+  // Part B: 3v3 Tag-Combo Switch Cancel
+  const simTag = new DBZBattleSimulation({
+    zoneId: 'wasteland',
+    team0: ['goku', 'trunks', 'gohan'],
+    team1: ['vegeta', 'piccolo', 'frieza'],
+    seed: 1621,
+  });
+  simTag.fighters[0].pos = { x: 0, y: 20, z: 2.0 };
+  simTag.fighters[1].pos = { x: 0, y: 20, z: 0.0 };
+  simTag.fighters[0].ki = 3.0;
+  simTag.fighters[0].state = 'attack_rush';
+  simTag.fighters[1].hitstunTicks = 18;
+  simTag.fighters[1].state = 'hitstun';
+  const tagIn = createEmptyInput();
+  tagIn.tagSwitchSlot = 1;
+  const tagEvs = simTag.step([tagIn, createEmptyInput()]);
+  assert.ok(tagEvs.some((e) => e.type === 'tag_combo_switch' && e.toFighterId === 'trunks'), 'Must emit tag_combo_switch');
+  assert.equal(simTag.fighters[0].fighterId, 'trunks');
+  assert.equal(simTag.fighters[0].state, 'dragon_pursuit', 'Incoming tag-combo ally must pursue juggled rival');
+  assert.ok(simTag.fighters[1].hitstunTicks >= 20, 'Tag-combo cancel must extend rival hitstun');
+});
+
+test('47. v16 Escalating Z-Vanish Ki costs (0.50 -> 0.85 -> 1.25 -> 1.75) prevent infinite vanish loops', () => {
+  assert.deepEqual([...Z_VANISH_KI_COSTS], [0.50, 0.85, 1.25, 1.75]);
+  assert.equal(getZVanishKiCost(0), 0.50);
+  assert.equal(getZVanishKiCost(1), 0.85);
+  assert.equal(getZVanishKiCost(2), 1.25);
+  assert.equal(getZVanishKiCost(3), 1.75);
+
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1630 });
+  sim.fighters[0].ki = 5.0;
+  sim.fighters[1].ki = 5.0;
+  sim._executeZVanish(sim.fighters[0], sim.fighters[1]);
+  assert.ok(Math.abs(sim.fighters[0].ki - 4.50) < 1e-4, '1st vanish must cost 0.50 Ki');
+  sim._executeZVanish(sim.fighters[1], sim.fighters[0]);
+  assert.ok(Math.abs(sim.fighters[1].ki - 4.15) < 1e-4, '2nd vanish in chain must cost 0.85 Ki');
+  sim._executeZVanish(sim.fighters[0], sim.fighters[1]);
+  assert.ok(Math.abs(sim.fighters[0].ki - 3.25) < 1e-4, '3rd vanish in chain must cost 1.25 Ki');
+  sim._executeZVanish(sim.fighters[1], sim.fighters[0]);
+  assert.ok(Math.abs(sim.fighters[1].ki - 2.40) < 1e-4, '4th vanish in chain must cost 1.75 Ki');
+});
+
+test('48. v16 Stage Hazards: Wasteland rockslides/scorchedCrater, Namek lava geysers, Tournament ring slabs, Time Chamber 4.0x gravity pulse', () => {
+  // Wasteland rockslide & Ultimate scorchedCrater
+  const sW = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1640 });
+  const rEvs = [];
+  sW.stageHazards.spawnHazard(sW, 'rockslide', { x: 0, z: 0 }, rEvs);
+  assert.ok(rEvs.some((e) => e.type === 'hazard_rockslide'));
+  assert.equal(sW.stageHazards.scorchedCrater, false);
+  const cEvs = [];
+  sW.stageHazards.triggerScorchedCrater(sW, { x: 4, y: 2, z: -4 }, cEvs);
+  assert.equal(sW.stageHazards.scorchedCrater, true);
+  assert.ok(cEvs.some((e) => e.type === 'stage_scorched_crater'));
+
+  // Namek volcanic lava geyser
+  const sN = new DBZBattleSimulation({ zoneId: 'namek', seed: 1641, rules: { volcanicNamekForced: true } });
+  const lEvs = [];
+  sN.stageHazards.spawnHazard(sN, 'lava_geyser', { x: 2, z: 2 }, lEvs);
+  assert.ok(lEvs.some((e) => e.type === 'hazard_lava_geyser'));
+
+  // Tournament cracked/shattered perimeter ring slabs
+  const sT = new DBZBattleSimulation({ zoneId: 'tournament', seed: 1642 });
+  assert.equal(sT.stageHazards.crackedRingTiles.length, 12);
+  sT.stageHazards.damageRingSlabs({ x: 14.5, z: 14.5 }, 4.0, 60, [], 1);
+  assert.ok(sT.stageHazards.crackedRingTiles.some((t) => t.state === 'cracked'));
+  sT.stageHazards.damageRingSlabs({ x: 14.5, z: 14.5 }, 4.0, 60, [], 2);
+  assert.ok(sT.stageHazards.crackedRingTiles.some((t) => t.state === 'shattered'));
+
+  // Time Chamber 1.85x -> 4.0x Gravity Surge Pulse
+  const sC = new DBZBattleSimulation({ zoneId: 'time_chamber', seed: 1643, rules: { gravityMult: 1.85 } });
+  assert.equal(sC.stageHazards.gravityPulseActive, false);
+  const gEvs = [];
+  sC.stageHazards.triggerGravityPulse(sC, gEvs, true);
+  assert.equal(sC.stageHazards.gravityPulseActive, true);
+  assert.equal(sC.stageHazards.getEffectiveGravityMult(1.85), 4.0);
+  assert.ok(gEvs.some((e) => e.type === 'hazard_gravity_pulse' && e.gravityMult === 4.0));
+});
+
+test('49. v16 Dragon Ball Stakes: collecting 3 landmark orbs triggers Shenron Surge (Max Ki, +2 Stocks, 15s 1.35x Overdrive)', () => {
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', seed: 1650 });
+  sim.fighters[0].ki = 1.0;
+  sim.fighters[0].skillStocks = 1;
+  let pickups = 0;
+  let surgeEv = null;
+  for (let i = 0; i < 3; i++) {
+    sim.dragonBalls.spawnOrbNow(sim, i + 1, { x: sim.fighters[0].pos.x, y: sim.fighters[0].pos.y + 1.0, z: sim.fighters[0].pos.z });
+    const evs = sim.step([createEmptyInput(), createEmptyInput()]);
+    pickups += evs.filter((e) => e.type === 'dragon_ball_pickup' && e.slot === 0).length;
+    const s = evs.find((e) => e.type === 'shenron_surge' && e.slot === 0);
+    if (s) surgeEv = s;
+  }
+  assert.equal(pickups, 3, 'Must emit 3 dragon_ball_pickup events');
+  assert.ok(surgeEv, 'Collecting 3 Dragon Balls must emit shenron_surge');
+  assert.equal(sim.fighters[0].ki, sim.fighters[0].maxKi, 'Shenron Surge must instantly fill Max Ki');
+  assert.equal(sim.fighters[0].skillStocks, 3, 'Shenron Surge must grant +2 Skill Stocks');
+  assert.ok(sim.dragonBalls.surgeTicks[0] >= SHENRON_SURGE_DURATION_TICKS - 2);
+  assert.equal(sim.dragonBalls.overdriveMultiplier[0], SHENRON_BOUNTY_MULTIPLIER);
+});
+
+test('50. v16 3-Phase Raid Bosses: 66%/33% phase shifts, Gold vs Red telegraphs, and 4.5s 1.5x Stagger-Break punish window', () => {
+  assert.ok(RAID_BOSS_DEFS.emperor_frieza_raid);
+  assert.ok(RAID_BOSS_DEFS.ascended_gohan_raid);
+  assert.ok(RAID_BOSS_DEFS.saiyan_prince_raid);
+
+  const sim = new DBZBattleSimulation({
+    zoneId: 'namek',
+    fighter0: 'goku',
+    fighter1: 'frieza',
+    seed: 1660,
+    rules: { raidBossId: 'emperor_frieza_raid' },
+  });
+  assert.equal(sim.raidBoss.active, true);
+  assert.equal(sim.raidBoss.phase, 1);
+  assert.equal(sim.raidBoss.maxPhases, 3);
+  assert.ok(sim.raidBoss.staggerHp > 200);
+
+  // Drop HP below 66% -> Phase 2 shift + volcanic escalation
+  sim.fighters[1].hp = Math.floor(sim.fighters[1].maxHp * 0.60);
+  const evP2 = sim.step([createEmptyInput(), createEmptyInput()]);
+  assert.equal(sim.raidBoss.phase, 2);
+  assert.ok(evP2.some((e) => e.type === 'boss_phase_shift' && e.phase === 2));
+  assert.equal(sim.matchRules.volcanicNamekActive, true, 'Frieza Raid Phase 2 must escalate volcanic Namek');
+
+  // Drop HP below 33% -> Phase 3 shift + Sparking mode
+  sim.fighters[1].hp = Math.floor(sim.fighters[1].maxHp * 0.28);
+  const evP3 = sim.step([createEmptyInput(), createEmptyInput()]);
+  assert.equal(sim.raidBoss.phase, 3);
+  assert.ok(evP3.some((e) => e.type === 'boss_phase_shift' && e.phase === 3));
+  assert.equal(sim.fighters[1].sparkingMode, true);
+
+  // Break staggerHp gauge -> 4.5s (270 ticks) 1.5x Stagger-Break punish window!
+  const breakEvs = [];
+  sim.raidBoss.applyStaggerDamage(sim, sim.raidBoss.maxStaggerHp + 10, breakEvs);
+  assert.ok(breakEvs.some((e) => e.type === 'boss_stagger_break' && e.damageMult === STAGGER_BREAK_DMG_MULT));
+  assert.equal(sim.raidBoss.staggeredTicks, STAGGER_BREAK_DURATION_TICKS);
+  assert.equal(sim.raidBoss.getIncomingDamageMultiplier(1), 1.5);
+});
+
+test('51. v16 Deterministic Rollback Netcode: 6-frame rollback re-simulation matches ideal zero-latency sim bit-identically', () => {
+  assert.equal(computeAdaptiveInputDelay(25), 2);
+  assert.equal(computeAdaptiveInputDelay(70), 3);
+  assert.equal(computeAdaptiveInputDelay(130), 4);
+
+  const refSim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1670 });
+  const rbSim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 1670 });
+  const ctrl = new RollbackController({ maxRollbackFrames: 6, localSlot: 0, initialDelayFrames: 2 });
+
+  // Prepare 16 ticks of inputs where slot 1's inputs arrive 4 frames late!
+  const localSeq = [];
+  const remoteSeq = [];
+  for (let t = 0; t < 16; t++) {
+    const l = createEmptyInput();
+    l.moveZ = 1;
+    if (t === 3 || t === 9) l.attackPressed = true;
+    const r = createEmptyInput();
+    r.moveX = t >= 4 ? -1 : 1;
+    if (t === 5) r.kiBlastTap = true;
+    if (t === 8) r.vanishPressed = true;
+    localSeq.push(l);
+    remoteSeq.push(r);
+  }
+
+  for (let t = 0; t < 16; t++) {
+    refSim.step([localSeq[t], remoteSeq[t]]);
+    // Deliver remote input from 4 ticks ago (forces 4-frame rollback on prediction mismatch!)
+    if (t >= 4) {
+      ctrl.receiveRemoteInput(t - 4, remoteSeq[t - 4]);
+    }
+    ctrl.step(rbSim, localSeq[t], createEmptyInput());
+  }
+  // Deliver remaining 4 late remote inputs and run 1 final reconciliation step
+  for (let t = 12; t < 16; t++) ctrl.receiveRemoteInput(t, remoteSeq[t]);
+  const idle = createEmptyInput();
+  refSim.step([idle, idle]);
+  ctrl.receiveRemoteInput(16, idle);
+  ctrl.step(rbSim, idle, idle);
+
+  assert.ok(ctrl.getStats().rollbackCount >= 1, 'Late divergent remote inputs must trigger deterministic rollback');
+  assert.deepEqual(rbSim.exportSnapshot(), refSim.exportSnapshot(), 'Rolled-back sim must match zero-latency reference bit-identically');
+
+  // Verify direct captureSimSnapshot / restoreSimSnapshot round-trip
+  const snap = captureSimSnapshot(refSim);
+  refSim.step([localSeq[3], remoteSeq[5]]);
+  restoreSimSnapshot(refSim, snap);
+  assert.equal(refSim.tick, snap.tick);
+  assert.deepEqual(refSim.exportSnapshot(), rbSim.exportSnapshot());
+});
+
+test('52. v16 Physics Polish (jumpImpulse=14.5, 0.82x hurtbox, altCostume reset, air-brake) & Anti-Masher / Disconnect Bot Takeover', () => {
+  assert.equal(PHYSICS.jumpImpulseMps, 14.5);
+  assert.equal(PHYSICS.hurtboxFairnessScale, 0.82);
+
+  // Verify altCostume propagates cleanly in reset() via perks or alt0/alt1!
+  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'frieza', alt0: 1, alt1: 1, seed: 1680 });
+  assert.equal(sim.fighters[0].altCostume, 1);
+  assert.equal(sim.fighters[1].altCostume, 1);
+  sim.reset({ zoneId: 'namek', fighter0: 'vegeta', fighter1: 'trunks', perks0: { altCostume: 1 }, perks1: { altCostume: 1 }, seed: 1681 });
+  assert.equal(sim.fighters[0].altCostume, 1);
+  assert.equal(sim.fighters[1].altCostume, 1);
+
+  // Verify crisp 6-DOF air-braking drops flight velocity quickly on neutral stick
+  sim.fighters[0].isFlying = true;
+  sim.fighters[0].vel = { x: 20, y: 10, z: 0 };
+  for (let t = 0; t < 10; t++) sim.step([createEmptyInput(), createEmptyInput()]);
+  assert.ok(vLen(sim.fighters[0].vel) < 3.0, `Air-braking must settle velocity crisply (<3 m/s), got ${vLen(sim.fighters[0].vel).toFixed(2)}`);
+
+  // Verify MP disconnect takeover bot produces active valid inputs cleanly
+  const rng = createSeededRng(1682);
+  let activeActions = 0;
+  for (let t = 0; t < 45; t++) {
+    const botIn = computeDisconnectTakeoverInput(sim, 1, 'super_warrior', rng);
+    if (botIn.moveZ !== 0 || botIn.moveX !== 0 || botIn.attackPressed || botIn.kiBlastTap || botIn.dash) activeActions++;
+    sim.step([createEmptyInput(), botIn]);
+  }
+  assert.ok(activeActions >= 20, 'Disconnect takeover bot must take over seamlessly');
 });

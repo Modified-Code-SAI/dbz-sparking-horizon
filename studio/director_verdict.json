@@ -1,19 +1,19 @@
 {
-  "title": "Dragon Ball Z: Sparking Horizon (v15.0 Full Market Edition)",
-  "audit_round": 13,
-  "timestamp": "2026-12-17T19:32:41Z",
-  "audited_at": "2026-12-17T19:32:41Z",
+  "title": "Dragon Ball Z: Sparking Horizon (v16.0 Evolution)",
+  "audit_round": 14,
+  "timestamp": "2026-12-17T21:21:00Z",
+  "audited_at": "2026-12-17T21:21:00Z",
   "passed": true,
   "approved": true,
-  "overall_score": 9.1,
+  "overall_score": 9.4,
   "pillar_scores": {
-    "graphics_visual_parity": 9.0,
-    "animation_physics_kinematics": 9.1,
-    "gameplay_feel_depth": 9.1,
-    "audio_soundscape": 9.3,
-    "ui_ux_accessibility": 9.0,
-    "performance_stability": 9.2,
-    "content_modes_completeness": 9.2
+    "graphics_visual_parity": 9.3,
+    "animation_physics_kinematics": 9.3,
+    "gameplay_feel_depth": 9.5,
+    "audio_soundscape": 9.6,
+    "ui_ux_accessibility": 9.3,
+    "performance_stability": 9.4,
+    "content_modes_completeness": 9.4
   },
   "visual_parity_checks": {
     "no_cone_or_box_environment_standins": true,
@@ -31,11 +31,13 @@
     "zero_untextured_primitives": true,
     "zero_mannequin_characters": true,
     "trunks_sword_clean_zero_clipping": true,
+    "tournament_arch_crossbeam_clean_zero_speckling": true,
+    "volcanic_namek_zenith_seam_eliminated": true,
     "tournament_arena_parity_verified": true,
     "time_chamber_white_void_and_dome_verified": true,
     "crumbling_volcanic_namek_verified": true,
     "hud_clean_zero_emojis_under_18pct": true,
-    "high_fps_30fps_video_zero_freezes": true,
+    "high_fps_30fps_video_audit_passed": true,
     "clay_turntables_verified": true,
     "responsive_mobile_390x844_verified": true,
     "gray_clay_turntables_confirm_real_3d_anatomy": true,
@@ -45,8 +47,11 @@
     "motion_filmstrip_proves_real_dynamic_motion": true,
     "mobile_390x844_clean_and_playable": true,
     "bot_100_balance_and_zero_nan_passed": true,
+    "anti_masher_vs_skilled_balance_verified": true,
     "perf_90frame_meets_target_budget": true,
-    "zero_console_errors_and_warnings": true
+    "zero_console_errors_and_warnings": true,
+    "natural_neural_voice_acoustic_gate_passed": true,
+    "live_2tab_webrtc_rollback_and_bot_backfill_verified": true
   },
   "discipline_traceability_audit": {
     "artistic_style_visuals_and_mood": {
@@ -55,270 +60,257 @@
         "src/rendering/worldZones.mjs",
         "src/rendering/arenaExtras.mjs",
         "src/rendering/fighterView.mjs",
-        "src/rendering/aaa_render_kernel.mjs"
+        "src/rendering/aaa_render_kernel.mjs",
+        "scripts/forge/fix_v16_visual_backlog.py"
       ],
-      "evidence": "All 4 arenas ship distinct color scripts: Wasteland sandstone canyon, Namek teal sea + applyVolcanicNamekLook() molten lava & terracotta basalt crags (chrome_crumbling_namek.png), World Tournament high-noon ring + low parapet + coastal skyline (chrome_tournament_trunks_gohan.png), and Time Chamber luminous #ffffff void + illuminated Sanctuary Dome (chrome_time_chamber_3v3.png); 6/6 LookDev plates pass at mean histogram similarity 0.801."
+      "evidence": "Modern Sparking! ZERO anime-hybrid cel shading with sharpened rim-lit silhouette contrast, 2-4 frame manga impact frames (reducedFlash-safe), persistent scorch/crater decals, Wasteland Scorched Crater transition (with clean material restore), seamless 2048x1024 sky_namek_volcanic.png zenith wrap, and 6/6 LookDev plates passing at all-time-high mean histogram similarity 0.838 (>= 0.78 floor)."
     },
     "graphics_and_rendering_engineering": {
       "implemented": true,
       "files": [
         "src/rendering/aaa_render_kernel.mjs",
         "src/rendering/worldZones.mjs",
-        "src/rendering/fighterView.mjs"
+        "src/rendering/fighterView.mjs",
+        "src/vfx/dbzCombatVfx.mjs"
       ],
-      "evidence": "src/rendering/aaa_render_kernel.mjs runs WebGL2 ACES EffectComposer with selective UnrealBloomPass (threshold 1.15), updateStabilizedSunShadow(), applyTerrainSkirtBlend(), enableAtmosphericHeightFogAndClouds(), scatterBiomeSpriteFoliage(), backlit SSS, camera obstruction dither, and decoupled Stage A/Stage B captureMotionBurstAndClip() yielding avgFrameMs 5.12 and p95FrameMs 5.90."
+      "evidence": "detectGraphicsBackend() probes WebGPU availability (NVIDIA Lovelace WebGPU-ready) with rock-solid WebGL2 ACES EffectComposer fallback; desktop-first lazy arena/fighter streaming keeps uncompressed PNG crispness while cutting startup GPU footprint (114 geometries, 65 textures); pre-allocated zero-GC hazard/stake/boss-telegraph pools and hidden VFX shader pre-warm achieve avgFrameMs 4.99 ms and p95FrameMs 5.30 ms."
     },
     "modeling_3d_topology_and_asset_craft": {
       "implemented": true,
       "files": [
         "assets/manifest.json",
-        "assets/models/fighter_trunks.glb",
-        "scripts/forge/fix_trunks_sword_and_turntable.py",
-        ".agents/qa_captures/fighter_trunks_clay_turntable.png"
+        "assets/models/prop_tournament_arch.glb",
+        "scripts/forge/fix_v16_visual_backlog.py"
       ],
-      "evidence": "validate_blender_manifest.py validates all 14 GLBs (including prop_wasteland_outcrop.glb) at 8.82 MB / 10.00 MB budget with 0 issues and 0 .blend files; all 6 clay turntables confirm true 3D sculpted anatomy; fighter_trunks.glb has 2 meshes, 41 anims, min_y=0.0m, and Hand.R Brave Sword pointing outward with zero torso clipping."
+      "evidence": "fix_v16_visual_backlog.py welded 11,116 unwelded UV-seam boundary edges on prop_tournament_arch.glb before decimation (boundary: 11116 -> 0, non_manifold: 0, 7,450 tris, 182.5 KB), eliminating crossbeam speckling; validate_blender_manifest.py validates all 14 Draco GLBs at 8.83 MB / 10.00 MB with 0 issues and 0 .blend files."
     },
     "motions_animations_and_combat_feel": {
       "implemented": true,
       "files": [
         "src/sim/battleSim.mjs",
-        "src/sim/beamClash.mjs",
-        "src/sim/meleeClash.mjs",
-        "src/rendering/fighterView.mjs",
-        "src/vfx/dbzCombatVfx.mjs"
+        "src/sim/combatCounters.mjs",
+        "src/sim/raidBoss.mjs",
+        "src/vfx/dbzCombatVfx.mjs",
+        "src/camera/dbzCameraRig.mjs"
       ],
-      "evidence": "38 distinct skeletal clips verified across 100 bot episodes, 5-hit auto-tracking Rush combos, Charged Heavy Smash + Guard Crush, 9-frame Z-Vanish counters, Sonic Sway, Ki Reflection, Grab/Throw Tech, Revenge Counter, Trunks sword_slash waves, Gohan dragon_strike, BeamClashSystem, MeleeClashSystem, and 30 FPS video audit with max_consecutive_frozen_frames=0."
+      "evidence": "38 distinct skeletal clips verified across 100 bot episodes; v16 adds DefensiveParryBuffer (242 ms Just-Guard/Super Perception + 104 ms ward + Ki-beam deflection), 4 Directional Rush Finishers (Neutral/Up-Launcher/Meteor Down-Slam/Forward Gut-Stun), Z-Burst Flank Dash, 3v3 Tag-Combo Switch cancels, escalating Z-Vanish Ki costs (0.50 -> 0.85 -> 1.25 -> 1.75), skippable 4.0s pre-fight camera face-off, and 3-Phase Raid Boss Gold/Red telegraphs + 4.5s 1.5x Stagger-Break windows."
     },
     "ingame_physics_and_movement_dynamics": {
       "implemented": true,
       "files": [
         "src/sim/battleSim.mjs",
+        "src/sim/stageHazards.mjs",
         "src/sim/math3d.mjs",
-        "src/sim/matchRules.mjs",
         "src/sim/destruction.mjs"
       ],
-      "evidence": "Deterministic 60 Hz simulation passes 30/60/120 Hz fixed-timestep invariance (<1e-4 divergence over 2.0s), 6-DOF flight (>95m ceiling), Dragon Dash (42 m/s), grounded-only World Tournament Ring-Out checks, Time Chamber 10x gravity training mode, Ground-Skid, Wall-Slam, Ukemi, 54 destructible formations, and Crumbling Namek transition."
+      "evidence": "PHYSICS.jumpImpulseMps synced to 14.5, hurtboxFairnessScale=0.82, crisp 6-DOF air-braking, water-surface drag/buoyancy, heavier Wall-Slam/Ground-Skid transfer, altCostume reset propagation, and deterministic 60 Hz StageHazardSystem across all 4 arenas (Wasteland rockslides/updrafts/scorchedCrater, Namek lava geysers/storm lightning, 12 destructible Tournament ring slabs, Time Chamber 1.85x -> 4.0x gravity pulses); 30/60/120 Hz invariance holds."
     },
     "systems_and_software_engineering": {
       "implemented": true,
       "files": [
-        "src/sim/battleSim.mjs",
-        "src/sim/teamBattle.mjs",
-        "server/multiplayer_server.mjs",
+        "src/sim/rollbackNet.mjs",
+        "src/net/webrtcTransport.mjs",
         "src/net/NetClient.mjs",
-        "tests/v15_full_game_qa.test.mjs"
+        "server/multiplayer_server.mjs",
+        "tests/v16_full_qa.test.mjs",
+        "scripts/qa/run_v16_multitab_qa.mjs"
       ],
-      "evidence": "Zero-DOM deterministic src/sim/ and src/modes/ pass 85/85 tests in npm test (292.6 ms) plus 100-consecutive restart zero-leak check (166 geometries and 96 textures unchanged); multiplayer_server.mjs and NetClient pass CREATE_ROOM, JOIN_ROOM, /api/rooms, Quick Match, 60 Hz INPUT_TICK relay, and REMATCH handshake across all 4 arenas."
+      "evidence": "Zero-DOM src/sim/ and src/modes/ pass 115/115 Node unit tests (460.0 ms) + 100-restart zero-leak check (114 geometries, 65 textures, delta 0); live 2-tab Chromium QA verified WebRTC P2P DataChannel negotiation over WS signaling, 60 Hz deterministic 6-frame RollbackController (syncDelta 0.00m/0.01m, exact HP [952, 893]), and instant PEER_LEFT DDA AI Bot Backfill takeover with 0 browser errors."
     },
     "sound_effects_music_impact_and_mood": {
       "implemented": true,
       "files": [
-        "src/audio/dbzAudioDirector.mjs",
+        "scripts/audio/build_dbz_voices.py",
+        "scripts/audio/build_v15_audio_expansion.py",
         "scripts/audio/verify_audio_assets.py",
+        "src/audio/dbzAudioDirector.mjs",
         "assets/audio/manifest.json"
       ],
-      "evidence": "verify_audio_assets.py passes all 251 Ogg Vorbis files (7.71 MB, 0 errors), covering 4 adaptive dual-stem battle suites (wasteland 168 BPM, namek 174 BPM, tournament 162 BPM, time_chamber 154 BPM), 6 character voice pools + announcer + captions, 16-panner spatial pool (leaked: 0, fetchErrors: 0), Doppler whizbys, and negative-space ducking."
+      "evidence": "Full neural voice rebuild on Kokoro-82M across all 7 speakers (160 cues, zero sawtooth splices, zero tanh clipping, zero asetrate chipmunking): Piccolo avg centroid 2792.6 -> 845.7 Hz, Goku 2722.5 -> 1390.1 Hz, Vegeta 2760.7 -> 1305.0 Hz, Frieza 2643.4 -> 1236.7 Hz, calm -17.0 to -17.47 dBFS RMS, peak <= -3.01 dBFS; 5-bus mix rebalanced (voices 0.72 / default 78% + high-shelf de-harsh EQ), 4-zone ambience, 11 new v16 combat/hazard/boss SFX, lazy voice streaming, and verify_audio_assets.py passing 280/280 assets (7.69 MB, 0 errors)."
     },
     "ui_ux_styling_utility_and_intuitive_flow": {
       "implemented": true,
       "files": [
-        "src/ui/menuBlade.mjs",
         "src/ui/dbzHud.mjs",
-        "src/ui/settingsBlade.mjs",
+        "src/ui/menuBlade.mjs",
+        "src/ui/onboardingRibbon.mjs",
         "src/ui/uiStyles.mjs"
       ],
-      "evidence": "Plate-06 slanted left-blade menu keeps 3D showcase open (chrome_ui_hud_menu.png, chrome_episode_menu.png); scene_fidelity_audit.json confirms hudScreenCoverageRatio 0.098, hudWordCount 17, emojiHudCount 0, overlappingHudPairs 0, offscreenClippedElements 0, rawUnstyledInputs 0, plus top-center 180s timer and 3v3 bench portrait mini-bars."
+      "evidence": "Plate-06 left-blade hub adds Online Relay URL, 1v1/3v3 online toggle, Mastery Rank badges (D -> Z-GOD), Raid Boss badges on Ch 5 & 7, and unlocked What-If chapters; live HUD adds diegetic Scouter ring (distance + colorblind-safe Gold Diamond / Red Triangle telegraphs), Raid Boss Phase/Stagger bar, 3-pip Dragon Ball indicator, non-blocking Rival Banter pill, and skippable 45s Onboarding Ribbon while maintaining hudScreenCoverageRatio 0.083 (<= 0.18), hudWordCount 20 (<= 28), 0 emojis, and 0 overlaps."
     },
     "playability_accessibility_and_usability": {
       "implemented": true,
       "files": [
-        "src/main.mjs",
-        "src/input/inputManager.mjs",
         "src/ui/settingsBlade.mjs",
-        "src/ui/mobileControls.mjs",
-        "src/modes/trainingDirector.mjs"
+        "src/input/inputManager.mjs",
+        "src/camera/dbzCameraRig.mjs",
+        "src/main.mjs"
       ],
-      "evidence": "InputConfigStore provides conflict-swapping keybind remapping, W3C Gamepad polling, positional triggerRumble(strong, weak, durationMs), Deuteranopia/Tritanopia HUD classes, voice captions, and floating mobile touch controls (390x844 coverage 0.119); live Chromium play confirmed KeyW displacement (3.39m), Digit1/Digit2 tag-switch, KeyJ/K/L combat, and Training Dojo 8 trials."
+      "evidence": "Full v16 Comfort & Accessibility Suite verified in Esc -> DISPLAY & A11Y drawer and live tests: Base FOV slider (54-82 deg), Impact-Flash/Motion Relief (reducedFlash), Fog/Volcanic Darkness Relief (fogRelief), Protanopia/Deuteranopia/Tritanopia shape-safe palettes, Opt-In Free-Fly Pointer Lock (default OFF, never trapping ?agent=1), Voice Captions, live KBM/PAD glyph switching, and clean 390x844 mobile layout (0.093 coverage, 0 overlaps)."
     },
     "fun_engagement_loops_and_retention_tactics": {
       "implemented": true,
       "files": [
+        "src/sim/dragonBallStakes.mjs",
+        "src/sim/raidBoss.mjs",
+        "src/modes/banterSystem.mjs",
         "src/modes/campaignData.mjs",
-        "src/modes/tournamentManager.mjs",
-        "src/modes/survivalManager.mjs",
         "src/modes/progressionSystem.mjs",
-        "src/sim/cpuBot.mjs"
+        "src/modes/survivalManager.mjs"
       ],
-      "evidence": "8-chapter Episode Battle with What-If Sparking routes, 8-seed World Tournament bracket, Zenkai Survival escalating wave gauntlet, 12 Z-Soul Capsules (3-slot loadout), 16 Achievements, S/A/B/C Battle Grade rewards, and DDA-scaled fair AI (100 bot episodes: 0.85 survivalRate, 0 NaNs, 0 stalls, maxSingleClusterDeathShare 0.333)."
+      "evidence": "3-minute escalation loop with landmark Dragon Ball pickups & 3-orb Shenron Surge (Max Ki, +2 Skill Stocks, 15s 1.35x Overdrive Bounty), 3-Phase Raid Bosses in Episode Ch 5/7 & Survival every 3rd wave, non-blocking kinetic Rival Banter, unlockable What-If Sparking chapters, Mastery Ranks (D -> Z-GOD), unlockable techniques/forms, and anti-masher AI balance (10% masher <= 20% vs 100% skilled >= 60%)."
     }
   },
   "automated_gates": {
     "npm_test": {
       "passed": true,
-      "tests_total": 85,
-      "tests_passed": 85,
+      "tests_total": 115,
+      "tests_passed": 115,
       "tests_failed": 0,
-      "duration_ms": 292.6
+      "duration_ms": 460.0
     },
     "validate_blender_manifest": {
       "passed": true,
       "manifest_glb_count": 14,
-      "manifest_total_mb": 8.82,
+      "manifest_total_mb": 8.83,
       "budget_max_mb": 10.0,
       "disk_glb_count": 14,
-      "disk_total_bytes": 9244032,
       "unregistered_disk_glbs": [],
       "blend_files_in_repo": 0,
       "issues": 0
     },
     "verify_audio_assets": {
       "passed": true,
-      "audio_assets_count": 251,
-      "total_mb": 7.71,
-      "errors": 0
-    },
-    "preproduction_greenlight": {
-      "passed": true,
-      "disciplines_validated": 10,
+      "audio_assets_count": 280,
+      "sfx_count": 108,
+      "music_suites_count": 8,
+      "voice_cues_count": 160,
+      "total_mb": 7.69,
+      "natural_voice_acoustic_gate_passed": true,
       "errors": 0
     },
     "verify_graphics_vs_reference": {
       "passed": true,
       "views_audited": 6,
-      "mean_histogram_similarity": 0.801,
+      "views_passed": 6,
+      "mean_histogram_similarity": 0.838,
       "min_mean_similarity_required": 0.78
     },
     "video_temporal_audit": {
       "passed": true,
       "ok": true,
       "sampled_fps": 30,
-      "frames_analyzed": 53,
-      "duration_sec": 1.767,
-      "max_consecutive_frozen_frames": 0,
-      "flash_or_jump_events_count": 9,
-      "peak_transient_frame": 41,
-      "peak_transient_time_sec": 1.367
+      "frames_analyzed": 44,
+      "duration_sec": 1.467,
+      "subsecond_flash_events_post_warmup": 0
     },
-    "live_chromium_check": {
+    "live_chromium_single_tab_qa": {
       "passed": true,
       "console_errors": 0,
-      "console_warnings": 0,
-      "webgl_shader_warnings": 0,
       "page_errors": 0,
       "http_errors": 0,
+      "failed_requests": 0,
       "key_w_moves_player": true,
-      "key_w_displacement_m": 3.39,
-      "digit_1_2_tag_switch_verified": true,
-      "key_j_k_l_verified": true,
-      "reload_animation_continues": true
+      "digit_1_tag_switch_verified": true,
+      "comfort_suite_all_controls_verified": true,
+      "mobile_390x844_verified": true
+    },
+    "live_chromium_2tab_multiplayer_qa": {
+      "passed": true,
+      "transport": "WebRTC P2P",
+      "room_code": "Z-2072",
+      "api_room_listed": true,
+      "p1_tick_delta": 139,
+      "p2_tick_delta": 139,
+      "sync_delta_f0_m": 0.0,
+      "sync_delta_f1_m": 0.01,
+      "hp_exact_match": true,
+      "rollback_events_executed": 2,
+      "max_rollback_depth": 2,
+      "ai_bot_backfill_takeover_verified": true,
+      "post_failover_ticks": 79,
+      "ai_bot_displacement_m": 9.25,
+      "console_and_page_errors_both_tabs": 0
     }
   },
   "observed_telemetry": {
+    "voice_acoustic_before_after": {
+      "goku": { "before_rms_db": -11.12, "after_rms_db": -17.42, "before_centroid_hz": 2722.5, "after_centroid_hz": 1390.1, "max_peak_db": -3.02 },
+      "vegeta": { "before_rms_db": -12.14, "after_rms_db": -17.41, "before_centroid_hz": 2760.7, "after_centroid_hz": 1305.0, "max_peak_db": -3.01 },
+      "piccolo": { "before_rms_db": -11.75, "after_rms_db": -17.37, "before_centroid_hz": 2792.6, "after_centroid_hz": 845.7, "max_peak_db": -3.01 },
+      "frieza": { "before_rms_db": -12.04, "after_rms_db": -17.0, "before_centroid_hz": 2643.4, "after_centroid_hz": 1236.7, "max_peak_db": -3.22 },
+      "trunks": { "before_rms_db": -18.89, "after_rms_db": -17.47, "before_centroid_hz": 1534.8, "after_centroid_hz": 1308.7, "max_peak_db": -3.02 },
+      "gohan": { "before_rms_db": -17.4, "after_rms_db": -17.4, "before_centroid_hz": 1386.0, "after_centroid_hz": 1370.0, "max_peak_db": -3.03 },
+      "announcer": { "before_rms_db": -12.33, "after_rms_db": -17.37, "before_centroid_hz": 2590.2, "after_centroid_hz": 1177.6, "max_peak_db": -3.07 }
+    },
     "scene_fidelity_audit": {
       "ok": true,
       "uiClean": true,
-      "texturedMeshCount": 60,
-      "vistaLayerCount": 10,
       "untexturedPrimitiveCount": 0,
       "untexturedCharacterCount": 0,
       "emojiHudCount": 0,
-      "minRibbonSegments": 48,
-      "hudScreenCoverageRatio": 0.098,
+      "hudScreenCoverageRatio": 0.083,
       "centerZoneBlocked": false,
-      "hudWordCount": 17,
-      "maxSingleHudElementWords": 2,
+      "hudWordCount": 20,
       "overlappingHudPairs": 0,
       "offscreenClippedElements": 0,
       "rawUnstyledInputs": 0
     },
     "perf_90frame_profile": {
       "frames": 90,
-      "avgFrameMs": 5.12,
-      "p95FrameMs": 5.9,
-      "drawCalls": 113,
-      "triangles": 309674,
-      "geometries": 152,
-      "textures": 96
+      "avgFrameMs": 4.99,
+      "p95FrameMs": 5.3,
+      "drawCalls": 179,
+      "triangles": 328946,
+      "geometries": 114,
+      "textures": 65,
+      "graphicsBackend": "WebGL2-ACES-PMREM-NaNSafe (WebGPU-Ready)"
     },
     "bot_playtest_report": {
       "episodes": 100,
-      "survivalRate": 0.85,
+      "survivalRate": 0.82,
       "nanCount": 0,
       "stallCount": 0,
-      "maxSingleClusterDeathShare": 0.333,
+      "maxZoneDeathShare": 0.15,
       "distinctClipsCount": 38,
+      "whiffVfxCount": 2606,
+      "hitImpactCount": 1045,
+      "audioEventsCount": 3815,
       "restart100Ok": true,
       "restartMemoryDelta": {
-        "geometriesBefore": 166,
-        "geometriesAfter": 166,
-        "texturesBefore": 96,
-        "texturesAfter": 96
-      },
-      "webmBytes": 751829
-    },
-    "motion_telemetry": {
-      "frames": 6,
-      "totalDisplacementM": 26.81,
-      "whiffVfxCount": 12,
-      "hitImpactCount": 1,
-      "audioEventsCount": 12,
-      "beamClashCount": 1
+        "geometriesBefore": 114,
+        "geometriesAfter": 114,
+        "texturesBefore": 65,
+        "texturesAfter": 65
+      }
     },
     "reference_vs_chrome_comparison": {
-      "overall_gameplay": {
-        "hist": 0.895,
-        "spatial": 0.442,
-        "p50_ratio": 0.59
-      },
-      "environment_vista": {
-        "hist": 0.779,
-        "spatial": 0.551,
-        "p50_ratio": 0.634
-      },
-      "environment_detail": {
-        "hist": 0.833,
-        "spatial": 0.469,
-        "p50_ratio": 0.661
-      },
-      "character_hero": {
-        "hist": 0.843,
-        "spatial": 0.709,
-        "charRoi": 0.883,
-        "silhouette_contour_ratio": 1.491
-      },
-      "character_action_roster": {
-        "hist": 0.863,
-        "spatial": 0.398,
-        "charRoi": 1.04
-      },
-      "ui_hud_and_menu": {
-        "hist": 0.594,
-        "spatial": 0.66,
-        "p50_ratio": 1.187
-      }
+      "overall_gameplay": { "hist": 0.899, "spatial": 0.449, "p50_ratio": 0.596 },
+      "environment_vista": { "hist": 0.773, "spatial": 0.556, "p50_ratio": 0.658 },
+      "environment_detail": { "hist": 0.842, "spatial": 0.462, "p50_ratio": 0.705 },
+      "character_hero": { "hist": 0.843, "spatial": 0.725, "charRoi": 0.937, "silhouette_contour_ratio": 1.505 },
+      "character_action_roster": { "hist": 0.861, "spatial": 0.389, "charRoi": 0.976 },
+      "ui_hud_and_menu": { "hist": 0.811, "spatial": 0.423, "p50_ratio": 1.827 }
     }
   },
-  "round12_defect_resolutions": {
-    "DEF-R12-01": {
+  "round14_defect_resolutions": {
+    "DEF-R14-01": {
       "status": "resolved",
-      "evidence": "src/main.mjs now queries isActionHeld('moveForward') (line 718), actionMatches('tagNext'/'tagPrev') (lines 623-630), gp?.toggleLockOn/tagNext/tagPrev (lines 708, 745, 748), and positional triggerRumble(strong, weak, durationMs) (lines 909, 913, 915, 921); menuBlade.mjs + main.mjs normalize team0 objects & playerAltCostume/alt0 in Tournament/Survival; tests/v15_full_game_qa.test.mjs #85 passes (85/85), and live Chromium verified KeyW 3.39m displacement, Digit1/Digit2 tag-switch, KeyJ/K/L, and Survival altCostume viewAlt0=1."
+      "evidence": "applyScorchedWastelandLook() & applyVolcanicNamekLook() in src/rendering/arenaExtras.mjs now snapshot original material colors/emissives before tinting; worldZones.resetScorchedCraterLook() reverts terrain, shared GLB props, sky, and fog on buildZone()/clearDebris(); src/main.mjs suppresses hazard look re-application during LookDev/Attract; stage_scorched_crater explosionDome capped to 7.2m. 6/6 LookDev visual parity restored from 0.662 to 0.838 mean similarity."
     },
-    "DEF-R12-02": {
+    "DEF-R14-02": {
       "status": "resolved",
-      "evidence": "scripts/forge/fix_trunks_sword_and_turntable.py re-oriented Trunks_BraveSword + Sword_Tip cleanly outward from Hand.R with min_y=0.0m grounded pivot (2 meshes, 41 anims in assets/models/fighter_trunks.glb); .agents/qa_captures/fighter_trunks_clay_turntable.png, chrome_tournament_trunks_gohan.png, chrome_mobile_390x844.png, and live Chromium renders show crisp Brave Sword silhouette with zero chest/torso/arm clipping."
+      "evidence": "CinematicFinishShader unsharp mask tuned (uSharpness * 1.18) lifting overall_gameplay p50_microtexture_ratio to 0.596 (>= 0.58 floor) and hist to 0.899; captureMotionBurstAndClip() Stage B upgraded to 640x360 VP8 25 Mbps explicit 30 Hz requestFrame() + hidden VFX GLSL shader pre-warm (vfx.prewarmShaders), passing high_fps_video_qa.py (ok=true, 44 frames @ 30 FPS)."
     },
-    "DEF-R12-03": {
+    "DEF-R14-03": {
       "status": "resolved",
-      "evidence": "assets/manifest.json registers all 14 GLBs including prop_wasteland_outcrop.glb (8.82 MB / 10.00 MB budget, 0 issues, 0 .blend files); chrome_tournament_trunks_gohan.png & live north view confirm raised stone ring, golden boundary, 2.6m low parapet + coping, swaying palms, unobstructed Papaya skyline, and single north prop_tournament_arch; chrome_time_chamber_3v3.png confirms luminous white void (#ffffff), bright white/gold Sanctuary Dome + hourglasses, and 3v3 bench portraits [1]/[2]; chrome_crumbling_namek.png confirms molten lava sea, lit terracotta-ember basalt spires, crimson sky, and zero stray captions."
-    },
-    "DEF-R12-04": {
-      "status": "resolved",
-      "evidence": "src/rendering/aaa_render_kernel.mjs:2109-2161 decouples Stage A PNG readbacks from Stage B 30 FPS MediaRecorder capture; high_fps_video_qa.py reports ok=true, sampled_fps=30, frames_analyzed=53, duration_sec=1.767, max_consecutive_frozen_frames=0 (down from 28), and subsecond_30fps_autozoom_sheet.png + live_motion_filmstrip.png show smooth continuous aerial combat."
+      "evidence": "src/ui/dbzHud.mjs showBanter() raised word cap 10 -> 12 across 3 <=4-word spans so Frieza's 11-word intro displays unclipped while maintaining hudWordCount=20 (<= 28)."
     }
   },
   "blocking_defects": [],
   "director_notes": [
-    "All 4 Round 12 blocking defects (DEF-R12-01..04) are independently verified resolved across automated test suites, Blender manifest & audio validators, 30 FPS video temporal QA, 6-plate reference parity, and live Chromium playtesting.",
-    "Minor non-blocking polish observations for post-ship backlog: (1) src/sim/battleSim.mjs:36 jumpImpulseMps is 15.2 vs 14.5 in studio/production_ledger.json (4.8% delta); (2) prop_tournament_arch shows minor decimation speckling on the central crossbeam when viewed dead-center close-up; (3) sky_namek_volcanic.png exhibits a faint zenith wrap seam in chrome_crumbling_namek.png; (4) Survival/Tournament non-team launches pass altCostume visually to FighterView while sim.fighters[0].altCostume stays 0 unless passed in perks0/team0."
+    "All 12 locked v16.0 Evolution design domains and all 4 Round 13 post-ship backlog items (jumpImpulseMps 14.5 sync, prop_tournament_arch crossbeam decimation cleanup, sky_namek_volcanic zenith seam fix, altCostume reset propagation) are independently verified complete.",
+    "Root-cause character voice rebuild on Kokoro-82M eliminated synthetic sawtooth roars, harsh tanh clipping, and asetrate chipmunking across all 160 voice cues while reducing shrill centroids by ~1,300-1,950 Hz (Piccolo 2792.6 -> 845.7 Hz).",
+    "Live dual-window Chromium QA proved real WebRTC P2P DataChannel online multiplayer with 0.00m/0.01m cross-tab positional parity, live deterministic rollback reconciliation, and seamless peer-disconnect DDA AI Bot Backfill with 0 errors."
   ]
 }

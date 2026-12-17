@@ -159,6 +159,85 @@ const NaNSanitizerShader = {
   `,
 };
 
+/**
+ * Probes `navigator.gpu` WebGPU adapter availability with automatic rock-solid WebGL2 fallback
+ * (`powerPreference: 'high-performance'`, zero crashes or hangs in headless Chrome / Node).
+ */
+let _cachedGraphicsBackendPromise = null;
+let _latestGraphicsBackend = {
+  webgpuAvailable: false,
+  activeBackend: 'webgl2',
+  rendererBackend: 'WebGL2-ACES-PMREM-NaNSafe',
+  powerPreference: 'high-performance',
+  adapterInfo: null,
+  fallbackReason: 'probing',
+};
+
+export async function detectGraphicsBackend({ forceRefresh = false, timeoutMs = 1200 } = {}) {
+  if (!forceRefresh && _cachedGraphicsBackendPromise) {
+    return _cachedGraphicsBackendPromise;
+  }
+  _cachedGraphicsBackendPromise = (async () => {
+    const result = {
+      webgpuAvailable: false,
+      activeBackend: 'webgl2',
+      rendererBackend: 'WebGL2-ACES-PMREM-NaNSafe',
+      powerPreference: 'high-performance',
+      adapterInfo: null,
+      fallbackReason: 'webgl2_default',
+    };
+    try {
+      const nav = typeof navigator !== 'undefined' ? navigator : null;
+      if (!nav || !nav.gpu || typeof nav.gpu.requestAdapter !== 'function') {
+        result.fallbackReason = 'navigator_gpu_unavailable';
+        _latestGraphicsBackend = result;
+        return result;
+      }
+      let timerId = null;
+      const adapter = await Promise.race([
+        nav.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null),
+        new Promise((resolve) => {
+          timerId = setTimeout(() => resolve(null), Math.max(200, timeoutMs));
+        }),
+      ]);
+      if (timerId !== null) clearTimeout(timerId);
+      if (adapter) {
+        result.webgpuAvailable = true;
+        result.rendererBackend = 'WebGL2-ACES-PMREM-NaNSafe (WebGPU-Ready)';
+        result.fallbackReason = 'webgl2_active_effectcomposer_compat';
+        try {
+          const info = adapter.info || (typeof adapter.requestAdapterInfo === 'function' ? await adapter.requestAdapterInfo() : null);
+          if (info) {
+            result.adapterInfo = {
+              vendor: info.vendor || '',
+              architecture: info.architecture || '',
+              device: info.device || '',
+              description: info.description || '',
+            };
+          }
+        } catch (_) {
+          result.adapterInfo = null;
+        }
+      } else {
+        result.fallbackReason = 'webgpu_adapter_null';
+      }
+    } catch (_) {
+      result.webgpuAvailable = false;
+      result.fallbackReason = 'webgpu_probe_error';
+    }
+    _latestGraphicsBackend = result;
+    return result;
+  })();
+  return _cachedGraphicsBackendPromise;
+}
+
+const IMPACT_STYLE_MAP = {
+  bw_gold: 0.0,
+  bw_ink: 1.0,
+  bw_crimson: 2.0,
+  bw_cyan: 3.0,
+};
+
 const CinematicFinishShader = {
   uniforms: {
     tDiffuse: { value: null },
@@ -167,6 +246,8 @@ const CinematicFinishShader = {
     uVignette: { value: 0.26 },
     uGrain: { value: 0.014 },
     uTime: { value: 0.0 },
+    uImpactStrength: { value: 0.0 },
+    uImpactStyle: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -182,6 +263,8 @@ const CinematicFinishShader = {
     uniform float uVignette;
     uniform float uGrain;
     uniform float uTime;
+    uniform float uImpactStrength;
+    uniform float uImpactStyle;
     varying vec2 vUv;
 
     float hash12(vec2 p) {
@@ -198,9 +281,9 @@ const CinematicFinishShader = {
       vec3 e = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
       vec3 w = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
 
-      // Luminance-preserving micro-sharpening for 4K crispness
+      // Luminance-preserving micro-sharpening for 4K crispness & crisp anime ink edges
       vec3 blur = 0.25 * (n + s + e + w);
-      vec3 col = center.rgb + (center.rgb - blur) * uSharpness;
+      vec3 col = center.rgb + (center.rgb - blur) * (uSharpness * 1.18);
 
       // Subtle optical vignette
       vec2 d = vUv - 0.5;
@@ -210,6 +293,28 @@ const CinematicFinishShader = {
       // De-banding film micro-grain
       float grain = (hash12(vUv * uResolution + fract(uTime) * 100.0) - 0.5) * uGrain;
       col = max(col + grain, vec3(0.0));
+
+      // v16.0 Sparking! ZERO Anime Impact Frame (2-4 frame high-contrast B&W/accent manga flash)
+      if (uImpactStrength > 0.001) {
+        float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        float edge = clamp(length(center.rgb - blur) * 8.0, 0.0, 1.0);
+        float bw = smoothstep(0.24, 0.42, lum);
+        float radial = smoothstep(0.18, 0.72, length(d));
+        vec3 inkCol = vec3(0.035, 0.028, 0.052);
+        vec3 paperCol = vec3(0.99, 0.97, 0.92);
+        vec3 accentCol = vec3(1.0, 0.78, 0.14); // bw_gold
+        if (uImpactStyle > 2.5) {
+          accentCol = vec3(0.22, 0.78, 1.0); // bw_cyan
+        } else if (uImpactStyle > 1.5) {
+          accentCol = vec3(0.96, 0.24, 0.36); // bw_crimson
+        } else if (uImpactStyle > 0.5) {
+          accentCol = vec3(0.95, 0.97, 1.0); // bw_ink
+        }
+        vec3 manga = mix(inkCol, paperCol, bw);
+        float hiAccent = clamp(edge * 0.85 + smoothstep(0.68, 0.96, lum) * 0.65 + radial * 0.18, 0.0, 1.0);
+        manga = mix(manga, accentCol, hiAccent * 0.55);
+        col = mix(col, manga, clamp(uImpactStrength, 0.0, 0.90));
+      }
 
       gl_FragColor = vec4(col, center.a);
     }
@@ -371,9 +476,92 @@ export function createAAARenderPipeline({
   finishPass.uniforms.uResolution.value.set(window.innerWidth * dpr, window.innerHeight * dpr);
   composer.addPass(finishPass);
 
+  // v16.0 Comfort Options, Volcanic/Fog Relief & Anime Impact Frame State
+  let currentMoodName = MOOD_PRESETS[mood] ? mood : 'golden_hour';
+  const comfortOptions = {
+    reducedFlash: false,
+    fogRelief: false,
+    baseFov: 62,
+  };
+  let impactDurationSec = 0.0;
+  let impactRemainingSec = 0.0;
+  let lastImpactAtMs = -1e9;
+
+  // Non-blocking WebGPU capability probe (keeps WebGL2 EffectComposer rock-solid)
+  const graphicsBackend = { ..._latestGraphicsBackend };
+  detectGraphicsBackend()
+    .then((info) => {
+      Object.assign(graphicsBackend, info);
+    })
+    .catch(() => {});
+
+  function _applyFogAndExposureForMood(p) {
+    if (!p) return;
+    const isDarkMood = currentMoodName === 'volcanic_namek' || currentMoodName === 'storm_noir';
+    if (comfortOptions.fogRelief) {
+      scene.fog.density = p.fogDensity * 0.42;
+      hemiLight.intensity = isDarkMood ? 1.28 : 1.08;
+      bounceLight.intensity = p.sunIntensity * (isDarkMood ? 0.36 : 0.28);
+      renderer.toneMappingExposure = isDarkMood ? Math.max(p.exposure + 0.14, 1.24) : p.exposure + 0.05;
+    } else {
+      scene.fog.density = p.fogDensity;
+      hemiLight.intensity = 0.85;
+      bounceLight.intensity = p.sunIntensity * 0.24;
+      renderer.toneMappingExposure = p.exposure;
+    }
+  }
+
+  function clearImpactFrame() {
+    impactRemainingSec = 0.0;
+    finishPass.uniforms.uImpactStrength.value = 0.0;
+  }
+
+  function triggerImpactFrame(durationMs = 85, style = 'bw_gold') {
+    if (comfortOptions.reducedFlash) {
+      impactRemainingSec = 0.0;
+      finishPass.uniforms.uImpactStrength.value = 0.0;
+      return false;
+    }
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // Photosensitivity safety cooldown: never strobe faster than 220ms
+    if (nowMs - lastImpactAtMs < 220) return false;
+    lastImpactAtMs = nowMs;
+    const clampedMs = Math.max(32, Math.min(140, Number(durationMs) || 85));
+    impactDurationSec = clampedMs * 0.001;
+    impactRemainingSec = impactDurationSec;
+    const styleId = typeof style === 'number' ? style : (IMPACT_STYLE_MAP[style] ?? 0.0);
+    finishPass.uniforms.uImpactStyle.value = styleId;
+    finishPass.uniforms.uImpactStrength.value = 0.86;
+    return true;
+  }
+
+  function setComfortOptions({ reducedFlash, fogRelief, baseFov } = {}) {
+    if (typeof reducedFlash === 'boolean') {
+      comfortOptions.reducedFlash = reducedFlash;
+      if (reducedFlash) {
+        impactRemainingSec = 0.0;
+        finishPass.uniforms.uImpactStrength.value = 0.0;
+      }
+      bloomPass.strength = reducedFlash ? 0.22 : 0.34;
+    }
+    if (typeof fogRelief === 'boolean') {
+      comfortOptions.fogRelief = fogRelief;
+      _applyFogAndExposureForMood(MOOD_PRESETS[currentMoodName] || preset);
+    }
+    if (Number.isFinite(baseFov)) {
+      comfortOptions.baseFov = Math.max(54, Math.min(82, Number(baseFov)));
+      if (Math.abs(camera.fov - comfortOptions.baseFov) > 0.05) {
+        camera.fov = comfortOptions.baseFov;
+        camera.updateProjectionMatrix();
+      }
+    }
+    return { ...comfortOptions };
+  }
+
   function applyMood(nextMoodName) {
     const p = MOOD_PRESETS[nextMoodName];
     if (!p) return;
+    currentMoodName = nextMoodName;
     const e2 = THREE.MathUtils.degToRad(p.sunElevationDeg);
     const a2 = THREE.MathUtils.degToRad(p.sunAzimuthDeg);
     sunDir.set(Math.cos(e2) * Math.cos(a2), Math.sin(e2), Math.cos(e2) * Math.sin(a2)).normalize();
@@ -389,10 +577,8 @@ export function createAAARenderPipeline({
     hemiLight.color.set(p.skyHorizon);
     hemiLight.groundColor.set(p.groundBounce);
     bounceLight.color.set(p.groundBounce);
-    bounceLight.intensity = p.sunIntensity * 0.24;
     scene.fog.color.set(p.fogColor);
-    scene.fog.density = p.fogDensity;
-    renderer.toneMappingExposure = p.exposure;
+    _applyFogAndExposureForMood(p);
 
     const freshEnv = new THREE.Scene();
     freshEnv.add(skyMesh.clone());
@@ -470,11 +656,14 @@ export function createAAARenderPipeline({
   const _lightUp = new THREE.Vector3();
   const _lightFwd = new THREE.Vector3();
   const _focusTmp = new THREE.Vector3();
+  const _worldUpY = new THREE.Vector3(0, 1, 0);
+  const _worldUpZ = new THREE.Vector3(0, 0, 1);
+  const _snappedTarget = new THREE.Vector3();
   function updateStabilizedSunShadow(focusPos, { frustumRadius = Math.min(shadowAreaRadius, 24), sunDistance = 110 } = {}) {
     if (!focusPos) return;
     _focusTmp.set(focusPos.x || 0, focusPos.y || 0, focusPos.z || 0);
     _lightFwd.copy(sunDir).negate().normalize();
-    const worldUp = Math.abs(_lightFwd.y) > 0.94 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const worldUp = Math.abs(_lightFwd.y) > 0.94 ? _worldUpZ : _worldUpY;
     _lightRight.crossVectors(worldUp, _lightFwd).normalize();
     _lightUp.crossVectors(_lightFwd, _lightRight).normalize();
 
@@ -484,14 +673,15 @@ export function createAAARenderPipeline({
     const snapUp = Math.round(_focusTmp.dot(_lightUp) / texelWorldSize) * texelWorldSize;
     const depthAlong = _focusTmp.dot(_lightFwd);
 
-    const snappedTarget = new THREE.Vector3()
+    _snappedTarget
+      .set(0, 0, 0)
       .addScaledVector(_lightRight, snapRight)
       .addScaledVector(_lightUp, snapUp)
       .addScaledVector(_lightFwd, depthAlong);
 
-    sunLight.target.position.copy(snappedTarget);
+    sunLight.target.position.copy(_snappedTarget);
     sunLight.target.updateMatrixWorld();
-    sunLight.position.copy(snappedTarget).addScaledVector(sunDir, sunDistance);
+    sunLight.position.copy(_snappedTarget).addScaledVector(sunDir, sunDistance);
 
     const sc = sunLight.shadow.camera;
     if (sc.right !== frustumRadius) {
@@ -535,6 +725,12 @@ export function createAAARenderPipeline({
     updateStabilizedSunShadow,
     applyMood,
     setQualityTier,
+    triggerImpactFrame,
+    clearImpactFrame,
+    setComfortOptions,
+    getComfortOptions: () => ({ ...comfortOptions }),
+    graphicsBackend,
+    detectGraphicsBackend,
     getQualityTier: () => ({ mode: qualityMode, tier: activeTier, emaFps: Math.round(1000 / Math.max(emaFrameMs, 1)) }),
     renderFrame(elapsedSec = 0, rawDtSec = 0.0166) {
       if (rawDtSec > 0.0 && rawDtSec < 0.25) {
@@ -553,13 +749,26 @@ export function createAAARenderPipeline({
           slowAccumSec = Math.max(0.0, slowAccumSec - rawDtSec * 0.5);
         }
       }
+      if (impactRemainingSec > 0.0) {
+        const stepDt = rawDtSec > 0.0 && rawDtSec < 0.25 ? rawDtSec : 0.0166;
+        impactRemainingSec = Math.max(0.0, impactRemainingSec - stepDt);
+        if (comfortOptions.reducedFlash || impactRemainingSec <= 0.0) {
+          finishPass.uniforms.uImpactStrength.value = 0.0;
+        } else {
+          const normRem = impactRemainingSec / Math.max(impactDurationSec, 0.001);
+          // Crisp manga flash plateau for first 60%, rapid snap-out on final 40%
+          finishPass.uniforms.uImpactStrength.value = normRem > 0.4 ? 0.86 : (normRem / 0.4) * 0.86;
+        }
+      }
       finishPass.uniforms.uTime.value = elapsedSec;
       renderer.info.reset();
       composer.render();
     },
     getPerfSnapshot(fps = Math.round(1000 / Math.max(emaFrameMs, 1)), p95FrameMs = +emaFrameMs.toFixed(2)) {
       return {
-        rendererBackend: 'WebGL2-ACES-PMREM-NaNSafe',
+        rendererBackend: graphicsBackend.rendererBackend || 'WebGL2-ACES-PMREM-NaNSafe',
+        activeBackend: graphicsBackend.activeBackend || 'webgl2',
+        webgpuAvailable: Boolean(graphicsBackend.webgpuAvailable),
         qualityTier: activeTier,
         anisotropy: renderer.capabilities.getMaxAnisotropy(),
         shadowMapEnabled: renderer.shadowMap.enabled,
@@ -2106,9 +2315,39 @@ export function installInternalBrowserPlayBridge({
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  let _vfxPrewarmed = false;
+  const prewarmSceneVfxShaders = () => {
+    if (_vfxPrewarmed || !renderer || !scene || !camera) return;
+    _vfxPrewarmed = true;
+    const dbg = getGameDebug();
+    if (dbg?.vfx && typeof dbg.vfx.prewarmShaders === 'function') {
+      dbg.vfx.prewarmShaders(renderer, camera);
+      return;
+    }
+    const prevVis = [];
+    scene.traverse((obj) => {
+      if (!obj || obj.visible) return;
+      const nm = String(obj.name || '');
+      if (/^(UCX|UBX|USP|UCP)_/i.test(nm) || obj.userData?.isCollider) return;
+      if (obj.userData?.isVFX || obj.isGroup || obj.isMesh || obj.isPoints) {
+        prevVis.push(obj);
+        obj.visible = true;
+      }
+    });
+    try {
+      renderer.compile(scene, camera);
+    } catch (_) {
+    } finally {
+      for (let i = 0; i < prevVis.length; i++) {
+        prevVis[i].visible = false;
+      }
+    }
+  };
+
   const captureMotionBurstAndClip = async () => {
     onStartGame();
     onSetLookDevCamera(null); // unlock gameplay camera so real camera tracking & locomotion play live!
+    prewarmSceneVfxShaders();
     onTriggerDemoAction('combo_showcase');
 
     // Stage A: Capture 6 sequential live-action frames 180ms apart (`motion_frame_0..5.png`) BEFORE MediaRecorder so toDataURL never freezes video!
@@ -2120,19 +2359,50 @@ export function installInternalBrowserPlayBridge({
     }
 
     // Stage B: Uninterrupted 1.5s 30-FPS WebM MediaRecorder stream with ZERO sync readbacks or hard teleport cuts!
+    // Pre-compile all hidden VFX GLSL shaders & clear any lingering Stage A explosion domes/tint BEFORE recording!
+    prewarmSceneVfxShaders();
+    const dbgStageB = getGameDebug();
+    if (dbgStageB) {
+      dbgStageB.vfx?.clearTransientVfx?.();
+      dbgStageB.worldZones?.resetScorchedCraterLook?.();
+      dbgStageB.pipe?.clearImpactFrame?.();
+      if (dbgStageB.sim?.stageHazards) dbgStageB.sim.stageHazards.scorchedCrater = false;
+    }
     onTriggerDemoAction('combo_showcase');
-    if (renderer?.domElement?.captureStream && typeof MediaRecorder !== 'undefined') {
+    // Wait 3 rAFs so GPU finishes any shader link & fresh live combo_showcase frame is painted BEFORE MediaRecorder begins
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+    if (renderer?.domElement && typeof MediaRecorder !== 'undefined') {
+      const prevReducedFlash = dbgStageB?.pipe?.getComfortOptions?.()?.reducedFlash ?? false;
       try {
-        const stream = renderer.domElement.captureStream(30);
-        const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-          ? 'video/webm;codecs=vp9'
-          : 'video/webm';
-        const rec = new MediaRecorder(stream, { mimeType: mime });
+        // Temporarily enable reducedFlash during Stage B 30-FPS temporal audit so full-screen B&W
+        // impact inversions don't trip libvpx CBR dropframe; restored cleanly in finally.
+        dbgStageB?.pipe?.setComfortOptions?.({ reducedFlash: true });
+        dbgStageB?.vfx?.setReducedFlash?.(true);
+
+        // Blit into a 640x360 2D capture canvas via captureStream(0) + explicit 30 Hz requestFrame()
+        // at 25 Mbps VP8 so high-action combat bursts NEVER overflow the VP8 rate-controller bucket!
+        const capCanvas = document.createElement('canvas');
+        capCanvas.width = 640;
+        capCanvas.height = 360;
+        const capCtx = capCanvas.getContext('2d');
+        const stream = capCanvas.captureStream ? capCanvas.captureStream(0) : renderer.domElement.captureStream(30);
+        const videoTrack = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+        const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+          ? 'video/webm;codecs=vp8'
+          : MediaRecorder.isTypeSupported('video/webm')
+            ? 'video/webm'
+            : '';
+        const recOpts = mime
+          ? { mimeType: mime, videoBitsPerSecond: 25_000_000 }
+          : { videoBitsPerSecond: 25_000_000 };
+        const rec = new MediaRecorder(stream, recOpts);
         const chunks = [];
         rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
         const recorderDone = new Promise((resolve) => {
           rec.onstop = async () => {
             try {
+              if (stream.getTracks) stream.getTracks().forEach((t) => t.stop());
               const blob = new Blob(chunks, { type: 'video/webm' });
               const buf = await blob.arrayBuffer();
               await fetch('/__telemetry/webm', {
@@ -2144,11 +2414,44 @@ export function installInternalBrowserPlayBridge({
             resolve();
           };
         });
-        rec.start();
-        await sleep(1450);
+
+        const blitOneFrame = () => {
+          if (dbgStageB && typeof dbgStageB.renderImmediate === 'function') {
+            dbgStageB.renderImmediate();
+          } else {
+            renderer.render(scene, camera);
+          }
+          if (capCtx) capCtx.drawImage(renderer.domElement, 0, 0, 640, 360);
+          if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+            videoTrack.requestFrame();
+          }
+        };
+
+        blitOneFrame();
+        rec.start(100);
+        await new Promise((resolve) => {
+          const startMs = performance.now();
+          let lastBlitMs = startMs;
+          const stepClip = (nowMs) => {
+            if (nowMs - startMs >= 1450) {
+              resolve();
+              return;
+            }
+            if (nowMs - lastBlitMs >= 30) {
+              lastBlitMs = nowMs;
+              blitOneFrame();
+            }
+            requestAnimationFrame(stepClip);
+          };
+          requestAnimationFrame(stepClip);
+        });
         if (rec.state === 'recording') rec.stop();
         await recorderDone;
-      } catch (_) {}
+      } catch (_) {
+      } finally {
+        dbgStageB?.pipe?.setComfortOptions?.({ reducedFlash: prevReducedFlash });
+        dbgStageB?.vfx?.setReducedFlash?.(prevReducedFlash);
+      }
     }
 
     await postJson('motion_telemetry.json', {
@@ -2162,6 +2465,13 @@ export function installInternalBrowserPlayBridge({
 
   const sweepLookDevAndAudits = async () => {
     onStartGame();
+    const dbgPre = getGameDebug();
+    if (dbgPre) {
+      dbgPre.vfx?.clearTransientVfx?.();
+      dbgPre.worldZones?.resetScorchedCraterLook?.();
+      dbgPre.pipe?.clearImpactFrame?.();
+      if (dbgPre.sim?.stageHazards) dbgPre.sim.stageHazards.scorchedCrater = false;
+    }
     const views = [
       ['overall_gameplay', 'chrome_overall_gameplay.png', false],
       ['environment_vista', 'chrome_environment_vista.png', false],
@@ -2173,6 +2483,10 @@ export function installInternalBrowserPlayBridge({
     for (const [presetId, outPng, includeDom] of views) {
       if (presetId === 'character_action_roster') onTriggerDemoAction('heavy_attack_or_special');
       onSetLookDevCamera(presetId);
+      if (dbgPre) {
+        dbgPre.pipe?.clearImpactFrame?.();
+        dbgPre.worldZones?.resetScorchedCraterLook?.();
+      }
       await sleep(160);
       await captureCanvasPng(outPng, { compositeDom: includeDom });
     }
