@@ -206,6 +206,96 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
   };
 }
 
+function normalizeBoneName(name) {
+  return String(name || '').replace(/[._\s-]/g, '').toLowerCase();
+}
+
+const STRIKE_CLIPS = new Set([
+  'Attack_Jab',
+  'Rush_2_Cross',
+  'Rush_3_Kick',
+  'Rush_4_KneeBarrage',
+  'Rush_5_SpinKick',
+  'Attack_Heavy',
+  'Heavy_Up_Kick',
+  'Heavy_Down_Spike',
+  'ZVanish_Strike',
+  'Ki_Blast_L',
+  'Ki_Blast_R',
+  'DeathBeam_Pose',
+  'Beam_Charge',
+  'Beam_Fire',
+  'Transform_Awaken',
+  'Special_Cast',
+  'Dragon_Pursuit',
+  'Melee_Clash_Flurry',
+  'Sonic_Sway_Weave',
+  'Ki_Deflect_Swat',
+  'Grab_Attempt',
+  'Throw_Execute',
+  'Revenge_Counter',
+  'Hitstun_Gut',
+  'Hitstun_Launch',
+  'Wall_Slam_Pin',
+  'KO_Sprawl',
+  'Ukemi_Flip',
+]);
+
+const CLAMPED_ABILITY_CLIPS = new Set([
+  'Beam_Charge',
+  'Beam_Fire',
+  'Transform_Awaken',
+  'Special_Cast',
+  'Rush_5_SpinKick',
+  'Heavy_Down_Spike',
+  'Sonic_Sway_Weave',
+  'Ki_Deflect_Swat',
+  'Grab_Attempt',
+  'Throw_Execute',
+  'Revenge_Counter',
+  'Wall_Slam_Pin',
+  'KO_Sprawl',
+  'Ukemi_Flip',
+]);
+
+const CLIP_TIME_SCALES = {
+  Beam_Charge: 3.30,
+  Beam_Fire: 1.85,
+  Special_Cast: 2.55,
+  Transform_Awaken: 1.72,
+  Rush_5_SpinKick: 1.85,
+  Attack_Jab: 2.10,
+  Rush_2_Cross: 2.10,
+  Rush_3_Kick: 2.10,
+  Rush_4_KneeBarrage: 2.10,
+  Attack_Heavy: 1.75,
+  Heavy_Up_Kick: 1.75,
+  Heavy_Down_Spike: 1.85,
+  ZVanish_Strike: 1.75,
+  Ki_Blast_L: 2.35,
+  Ki_Blast_R: 2.35,
+  DeathBeam_Pose: 2.35,
+  Dragon_Pursuit: 1.55,
+  Melee_Clash_Flurry: 2.35,
+  Sonic_Sway_Weave: 2.15,
+  Ki_Deflect_Swat: 2.30,
+  Grab_Attempt: 2.15,
+  Throw_Execute: 2.50,
+  Revenge_Counter: 2.35,
+  Hitstun_Gut: 1.65,
+  Hitstun_Launch: 1.35,
+  Wall_Slam_Pin: 2.10,
+  KO_Sprawl: 1.25,
+  Ukemi_Flip: 2.45,
+};
+
+const AIM_PITCH_CLIPS = new Set([
+  'Hover_Air',
+  'FlyCruise',
+  'Beam_Charge',
+  'Beam_Fire',
+]);
+
 export class FighterView {
   constructor(scene, gltfLoader) {
     this.scene = scene;
@@ -226,27 +316,37 @@ export class FighterView {
     this.lastActionSeq = -1;
     this.studioFloorY = null;
     this._cache = new Map();
+    this._boneCache = new Map();
+
+    // Pre-allocated procedural kinesthetics scratch state (zero per-frame heap allocs!)
+    this._aimPitchRad = 0.0;
+    this._prevSpineAimQ = new THREE.Quaternion();
+    this._prevChestAimQ = new THREE.Quaternion();
+    this._hasPrevAim = false;
+    this._tmpAimQ = new THREE.Quaternion();
+    this._tmpInvQ = new THREE.Quaternion();
+    this._axisX = new THREE.Vector3(1, 0, 0);
+    this._shudderPhase = 0.0;
+    this._stretchArcTime = 0.0;
+    this._armStretched = false;
   }
 
   setStudioFloorY(yVal) {
     this.studioFloorY = yVal;
   }
 
-  getBoneWorldPos(boneName) {
-    if (!this.modelRoot) return null;
-    this.root.updateMatrixWorld(true);
-    // Normalize dots/underscores/spaces because Three.js GLTFLoader sanitizes "Hand.L" -> "HandL"!
-    const norm = (s) => String(s || '').replace(/[._\s-]/g, '').toLowerCase();
-    const target = norm(boneName);
-    let found = null;
-    this.modelRoot.traverse((obj) => {
-      if (found) return;
-      if (obj.isBone && norm(obj.name) === target) {
-        found = new THREE.Vector3();
-        obj.getWorldPosition(found);
-      }
-    });
-    return found;
+  getBoneNode(boneName) {
+    if (!this.modelRoot || !boneName) return null;
+    return this._boneCache.get(normalizeBoneName(boneName)) || null;
+  }
+
+  getBoneWorldPos(boneName, outVec = null) {
+    const bone = this.getBoneNode(boneName);
+    if (!bone) return null;
+    bone.updateWorldMatrix(true, false);
+    const out = outVec || new THREE.Vector3();
+    bone.getWorldPosition(out);
+    return out;
   }
 
   async setFighter(fighterId) {
@@ -255,6 +355,7 @@ export class FighterView {
     const def = getFighterDef(fighterId);
 
     if (this.modelRoot) {
+      this._resetProceduralBones();
       this.root.remove(this.modelRoot);
       this.modelRoot = null;
     }
@@ -268,15 +369,26 @@ export class FighterView {
     const model = gltf.scene;
     this.modelRoot = model;
     this.hairAwakenedNode = null;
+    this._boneCache.clear();
+    this._aimPitchRad = 0.0;
+    this._hasPrevAim = false;
+    this._stretchArcTime = 0.0;
+    this._armStretched = false;
 
     // Measure actual metric height for accurate Super Saiyan hair threshold
     const box = new THREE.Box3().setFromObject(model);
     const modelHeight = Math.max(1.2, box.max.y - box.min.y);
 
-    // Attach GPU-skinned Inverted-Hull Anime Ink Outline meshes to every fighter body mesh!
+    // Attach GPU-skinned Inverted-Hull Anime Ink Outline meshes & build O(1) normalized bone cache!
     const outlineMat = createAnimeInkOutlineMaterial(0.0078, 0x160e12);
     const bodyMeshes = [];
     model.traverse((obj) => {
+      if (obj.isBone) {
+        const key = normalizeBoneName(obj.name);
+        if (key && !this._boneCache.has(key)) {
+          this._boneCache.set(key, obj);
+        }
+      }
       if (obj.isMesh && !obj.userData.isOutline) {
         obj.castShadow = true;
         obj.receiveShadow = true;
@@ -288,6 +400,22 @@ export class FighterView {
         }
       }
     });
+
+    // Register canonical normalized bone aliases (e.g. spine1 -> Spine, tail1/tail2/tailtip -> Tail_01/Tail_02)
+    const boneAliases = [
+      ['spine1', 'spine'],
+      ['tail1', 'tail01'],
+      ['tail2', 'tail02'],
+      ['tailtip', 'tail02'],
+      ['cape1', 'cape01'],
+      ['cape2', 'cape02'],
+      ['capetip', 'cape02'],
+    ];
+    for (const [alias, src] of boneAliases) {
+      if (!this._boneCache.has(alias) && this._boneCache.has(src)) {
+        this._boneCache.set(alias, this._boneCache.get(src));
+      }
+    }
 
     for (const m of bodyMeshes) {
       if (m.userData._hasOutline) continue;
@@ -331,20 +459,65 @@ export class FighterView {
     this.isAwakenedVisual = false;
   }
 
+  _resetProceduralBones() {
+    if (this._hasPrevAim) {
+      const spine = this._boneCache.get('spine') || this._boneCache.get('spine1');
+      const chest = this._boneCache.get('chest');
+      if (spine) {
+        this._tmpInvQ.copy(this._prevSpineAimQ).invert();
+        spine.quaternion.multiply(this._tmpInvQ);
+      }
+      if (chest) {
+        this._tmpInvQ.copy(this._prevChestAimQ).invert();
+        chest.quaternion.multiply(this._tmpInvQ);
+      }
+      this._hasPrevAim = false;
+    }
+    if (this._armStretched) {
+      const faL = this._boneCache.get('forearml');
+      const faR = this._boneCache.get('forearmr');
+      const haL = this._boneCache.get('handl');
+      const haR = this._boneCache.get('handr');
+      if (faL) faL.scale.set(1, 1, 1);
+      if (faR) faR.scale.set(1, 1, 1);
+      if (haL) haL.scale.set(1, 1, 1);
+      if (haR) haR.scale.set(1, 1, 1);
+      this._armStretched = false;
+    }
+  }
+
   triggerHitFlash() {
     if (this.modelRoot) {
       triggerTintedHitFlash(this.modelRoot, { tintHex: 0xffd28a, intensity: 0.30, durationMs: 95 });
     }
   }
 
-  syncFromSim(fighterState, alpha, dt, zoneId = 'wasteland') {
+  syncFromSim(fighterState, alpha, dt, zoneId = 'wasteland', rivalPos = null) {
     if (!fighterState || !this.modelRoot) return;
 
+    const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     const ix = fighterState.prevPos.x + (fighterState.pos.x - fighterState.prevPos.x) * alpha;
     const iy = fighterState.prevPos.y + (fighterState.pos.y - fighterState.prevPos.y) * alpha;
     const iz = fighterState.prevPos.z + (fighterState.pos.z - fighterState.prevPos.z) * alpha;
 
-    this.root.position.set(ix, iy, iz);
+    // Victim hitstop/impact micro-shudder during fresh damage (hitstun / wall_slam with hitstunTicks > 10)
+    let shudderX = 0.0;
+    let shudderZ = 0.0;
+    const isFreshVictim =
+      (fighterState.state === 'hitstun' || fighterState.state === 'wall_slam') &&
+      (fighterState.hitstunTicks || 0) > 10;
+    if (isFreshVictim) {
+      this._shudderPhase += Math.max(safeDt, 1 / 60);
+      const damp = Math.min(1.0, ((fighterState.hitstunTicks || 0) - 10) / 14.0);
+      const vib = Math.sin(this._shudderPhase * 92.0) * 0.03 * damp;
+      const yaw = Number.isFinite(fighterState.yaw) ? fighterState.yaw : 0;
+      shudderX = Math.cos(yaw) * vib;
+      shudderZ = -Math.sin(yaw) * vib;
+    } else {
+      this._shudderPhase = 0.0;
+    }
+
+    this.root.position.set(ix + shudderX, iy, iz + shudderZ);
     this.root.rotation.set(fighterState.pitchTilt * 0.55, fighterState.yaw, fighterState.bankRoll * 0.45, 'YXZ');
 
     // Super Saiyan / Golden Awakening visual shift via dedicated GPU shader (crisp golden hair + golden rim!)
@@ -358,50 +531,28 @@ export class FighterView {
       }
     }
 
+    // Undo previous frame's procedural spine/chest aim pitch BEFORE mixer update so rotations never accumulate!
+    if (this._hasPrevAim) {
+      const spine = this._boneCache.get('spine') || this._boneCache.get('spine1');
+      const chest = this._boneCache.get('chest');
+      if (spine) {
+        this._tmpInvQ.copy(this._prevSpineAimQ).invert();
+        spine.quaternion.multiply(this._tmpInvQ);
+      }
+      if (chest) {
+        this._tmpInvQ.copy(this._prevChestAimQ).invert();
+        chest.quaternion.multiply(this._tmpInvQ);
+      }
+      this._hasPrevAim = false;
+    }
+
+    const targetClip = fighterState.animClip || 'Idle';
     if (this.animCtrl) {
-      const targetClip = fighterState.animClip || 'Idle';
       const seq = Number.isFinite(fighterState.actionSeq) ? fighterState.actionSeq : -1;
       const seqChanged = seq >= 0 && seq !== this.lastActionSeq;
       if (targetClip !== this.currentClip || seqChanged) {
-        const isStrike =
-          targetClip === 'Attack_Jab' ||
-          targetClip === 'Rush_2_Cross' ||
-          targetClip === 'Rush_3_Kick' ||
-          targetClip === 'Rush_4_KneeBarrage' ||
-          targetClip === 'Rush_5_SpinKick' ||
-          targetClip === 'Attack_Heavy' ||
-          targetClip === 'Heavy_Up_Kick' ||
-          targetClip === 'ZVanish_Strike' ||
-          targetClip === 'Ki_Blast_L' ||
-          targetClip === 'Ki_Blast_R' ||
-          targetClip === 'DeathBeam_Pose' ||
-          targetClip === 'Beam_Charge' ||
-          targetClip === 'Beam_Fire' ||
-          targetClip === 'Transform_Awaken' ||
-          targetClip === 'Special_Cast';
-        const isClampedAbility =
-          targetClip === 'Beam_Charge' ||
-          targetClip === 'Beam_Fire' ||
-          targetClip === 'Transform_Awaken' ||
-          targetClip === 'Special_Cast' ||
-          targetClip === 'Rush_5_SpinKick';
-        const CLIP_TIME_SCALES = {
-          Beam_Charge: 3.30,
-          Beam_Fire: 1.85,
-          Special_Cast: 2.55,
-          Transform_Awaken: 1.72,
-          Rush_5_SpinKick: 1.85,
-          Attack_Jab: 2.10,
-          Rush_2_Cross: 2.10,
-          Rush_3_Kick: 2.10,
-          Rush_4_KneeBarrage: 2.10,
-          Attack_Heavy: 1.75,
-          Heavy_Up_Kick: 1.75,
-          ZVanish_Strike: 1.75,
-          Ki_Blast_L: 2.35,
-          Ki_Blast_R: 2.35,
-          DeathBeam_Pose: 2.35,
-        };
+        const isStrike = STRIKE_CLIPS.has(targetClip);
+        const isClampedAbility = CLAMPED_ABILITY_CLIPS.has(targetClip);
         const clipTimeScale = CLIP_TIME_SCALES[targetClip] || 1.0;
         const played = this.animCtrl.play(targetClip, {
           fadeSec: isStrike ? 0.045 : 0.11,
@@ -418,6 +569,67 @@ export class FighterView {
       }
       const horizSpeed = Math.hypot(fighterState.vel.x, fighterState.vel.z);
       this.animCtrl.update(dt, horizSpeed, 12.0);
+    }
+
+    // Post-mixer procedural kinesthetic (a): 3D aerial spine/chest aim pitch (±0.38 rad) toward steep elevated/lower facingDir.y
+    let targetAimPitch = 0.0;
+    if (AIM_PITCH_CLIPS.has(targetClip)) {
+      let aimY = Number.isFinite(fighterState.facingDir?.y) ? fighterState.facingDir.y : 0.0;
+      if (rivalPos && Number.isFinite(rivalPos.y) && Math.abs(aimY) < 0.01) {
+        const dx = rivalPos.x - ix;
+        const dy = rivalPos.y - iy;
+        const dz = rivalPos.z - iz;
+        const d = Math.hypot(dx, dy, dz);
+        if (d > 0.25) aimY = dy / d;
+      }
+      const clampedY = Math.max(-1.0, Math.min(1.0, aimY));
+      // Negative local-X pitches torso upward toward elevated target; positive pitches downward
+      targetAimPitch = Math.max(-0.38, Math.min(0.38, -Math.asin(clampedY) * 0.65));
+    }
+    const aimBlend = safeDt > 0 ? (1.0 - Math.exp(-12.0 * safeDt)) : 1.0;
+    this._aimPitchRad += (targetAimPitch - this._aimPitchRad) * aimBlend;
+    if (Math.abs(this._aimPitchRad) > 1e-4) {
+      const spine = this._boneCache.get('spine') || this._boneCache.get('spine1');
+      const chest = this._boneCache.get('chest');
+      this._prevSpineAimQ.setFromAxisAngle(this._axisX, this._aimPitchRad * 0.45);
+      this._prevChestAimQ.setFromAxisAngle(this._axisX, this._aimPitchRad * 0.55);
+      if (spine) spine.quaternion.multiply(this._prevSpineAimQ);
+      if (chest) chest.quaternion.multiply(this._prevChestAimQ);
+      this._hasPrevAim = true;
+    }
+
+    // Post-mixer procedural kinesthetic (c): Piccolo Demon Stretch-Arm ForeArm Y-scale (up to 2.25x) + 1/stretch Hand compensation
+    const faL = this._boneCache.get('forearml');
+    const faR = this._boneCache.get('forearmr');
+    const haL = this._boneCache.get('handl');
+    const haR = this._boneCache.get('handr');
+    if (this.fighterId === 'piccolo' && fighterState.state === 'grab_attempt') {
+      this._stretchArcTime += safeDt;
+      let u;
+      if (Number.isFinite(fighterState.actionTotalTicks) && fighterState.actionTotalTicks > 0) {
+        u = Math.max(0.0, Math.min(1.0, (fighterState.actionTicks || 0) / fighterState.actionTotalTicks));
+      } else {
+        u = Math.max(0.0, Math.min(1.0, this._stretchArcTime / 0.22));
+      }
+      const arc = u < 0.55
+        ? Math.sin((u / 0.55) * Math.PI * 0.5)
+        : Math.cos(((u - 0.55) / 0.45) * Math.PI * 0.5);
+      const stretch = 1.0 + 1.25 * Math.max(0.0, Math.min(1.0, arc));
+      const invStretch = 1.0 / stretch;
+      if (faL) faL.scale.set(1.0, stretch, 1.0);
+      if (faR) faR.scale.set(1.0, stretch, 1.0);
+      if (haL) haL.scale.set(1.0, invStretch, 1.0);
+      if (haR) haR.scale.set(1.0, invStretch, 1.0);
+      this._armStretched = true;
+    } else {
+      this._stretchArcTime = 0.0;
+      if (this._armStretched) {
+        if (faL) faL.scale.set(1.0, 1.0, 1.0);
+        if (faR) faR.scale.set(1.0, 1.0, 1.0);
+        if (haL) haL.scale.set(1.0, 1.0, 1.0);
+        if (haR) haR.scale.set(1.0, 1.0, 1.0);
+        this._armStretched = false;
+      }
     }
 
     const floorY = this.studioFloorY !== null ? this.studioFloorY : sampleFloorOrWaterY(zoneId, ix, iz);

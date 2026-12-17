@@ -2327,6 +2327,523 @@ def author_dbz_animations(arm_obj, fighter_id):
         return (0, -0.08 * p, 0.09 * p)
     build_clip("Rush_5_SpinKick", 20, pose_rush5_spinkick)
 
+    # Helper to convert armature/world-space Hips translation (dx, dy, dz) into Hips pose-bone local space
+    hips_bone_ref = arm_obj.data.bones.get("Hips")
+    hips_inv_mat3 = hips_bone_ref.matrix_local.to_3x3().inverted() if hips_bone_ref else Matrix.Identity(3)
+    hips_rest_z = hips_bone_ref.head.z if hips_bone_ref else 0.90
+
+    def hips_world_off(dx, dy, dz):
+        v = hips_inv_mat3 @ Vector((dx, dy, dz))
+        return (v.x, v.y, v.z)
+
+    # -------------------------------------------------------------------------
+    # 13 NEW EXPRESSIVE ANATOMICAL CLIPS (Sparking! ZERO / BT3 Combat Overhaul)
+    # -------------------------------------------------------------------------
+
+    # 27. Heavy_Down_Spike (22f: high arched back + clasped overhead double-axe windup -> explosive downward pike meteor slam)
+    def pose_heavy_down_spike(t):
+        if t < 0.36:
+            w = smoothstep(0.0, 0.36, t)
+            arc = -1.0 * w  # arched high back windup
+        elif t < 0.70:
+            arc = -1.0 + smoothstep(0.36, 0.70, t) * 2.0  # violent downward pike slam (-1 -> +1)
+        else:
+            arc = 1.0 - 0.06 * math.sin((t - 0.70) / 0.30 * math.pi)
+        slam = max(0.0, arc)
+        wind = max(0.0, -arc)
+        set_pose_rot(arm_obj, "Hips", (24 * slam - 14 * wind, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (30 * slam - 24 * wind, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (20 * slam - 18 * wind, 0, 0))
+        look_head_neck(arm_obj, 14 * slam - 16 * wind, 0, 0)
+        # Clasped overhead double-axe handle hammering down into a fierce meteor pike!
+        arm_z = 0.96 * wind - 0.86 * slam + 0.08 * (1.0 - abs(arc))
+        arm_y = -0.22 * wind - 0.62 * slam - 0.85 * (1.0 - abs(arc))
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * (0.18 + 0.08 * wind), arm_y, arm_z))
+            set_bone_world_dir(arm_obj, f"Forearm.{side}", (-sgn * 0.16, arm_y - 0.12, arm_z - 0.08 * slam + 0.12 * wind))
+            set_bone_world_dir(arm_obj, f"Hand.{side}", (-sgn * 0.12, arm_y - 0.14, arm_z - 0.14 * slam))
+            curl_fist(arm_obj, side, 1.0)
+        # Mid-air pike leg tuck: knees drive up during windup and whip straight/pike on downward spike
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, -0.68 * wind - 0.44 * slam, -0.70 * wind - 0.88 * slam))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.58 * wind + 0.25 * slam, -0.80 * wind - 0.95 * slam))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, -0.45 * wind + 0.42 * slam, -0.86))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.64 * wind + 0.56 * slam, -0.76))
+        sway_extras(t, 0.95)
+        return hips_world_off(0.0, -0.10 * slam + 0.05 * wind, 0.10 * wind - 0.08 * slam)
+    build_clip("Heavy_Down_Spike", 22, pose_heavy_down_spike)
+
+    # 28. Dragon_Pursuit (16f loop: aerodynamic forward torpedo lean, tucked rear knee, trailing arms)
+    def pose_dragon_pursuit(t):
+        b = s2(t)
+        c = c2(t)
+        set_pose_rot(arm_obj, "Hips", (60 + 2.5 * b, 0, 2.0 * c))
+        set_pose_rot(arm_obj, "Spine", (16 + 1.5 * c, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (8, 0, 0))
+        look_head_neck(arm_obj, -36, 0, 0)
+        # Both arms swept sleekly backward along the supersonic slipstream
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * 0.38, 0.88, -0.26 + 0.03 * b * sgn))
+            set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * 0.28, 0.94, -0.18 + 0.03 * c * sgn))
+            set_bone_world_dir(arm_obj, f"Hand.{side}", (sgn * 0.24, 0.95, -0.16))
+            curl_fist(arm_obj, side, 1.0)
+        # Extended aerodynamic lead leg + tightly tucked rear pursuit knee
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.10, 0.90, -0.42 + 0.03 * b))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.08, 0.96, -0.26 + 0.03 * b))
+        set_bone_world_dir(arm_obj, "Foot.L", (0.06, 0.98, -0.18))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.14, -0.36, -0.92 + 0.03 * c))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.10, 0.88, -0.46))
+        sway_extras(t, 1.0)
+        return hips_world_off(0.0, -0.04, 0.025 * b)
+    build_clip("Dragon_Pursuit", 16, pose_dragon_pursuit)
+
+    # 29. Melee_Clash_Flurry (14f loop: high-speed alternating L/R cross punches, rapid torso twist & forearm parries)
+    def pose_melee_clash_flurry(t):
+        cy = s2(t)
+        cc = c2(t)
+        rp = smoothstep(-0.25, 0.85, cy)   # Right arm punch phase
+        lp = smoothstep(-0.25, 0.85, -cy)  # Left arm punch phase
+        set_pose_rot(arm_obj, "Hips", (8, 0, 20 * cy))
+        set_pose_rot(arm_obj, "Spine", (12, 0, 22 * cy))
+        set_pose_rot(arm_obj, "Chest", (8, 0, 16 * cy))
+        look_head_neck(arm_obj, -10, 0, -24 * cy)
+        # Right arm alternates between full-extension cross punch (-Y) and high forearm parry guard
+        set_bone_world_dir(
+            arm_obj, "UpperArm.R",
+            (-0.06 * rp - 0.44 * (1.0 - rp), -0.98 * rp - 0.56 * (1.0 - rp), 0.14 * rp - 0.52 * (1.0 - rp))
+        )
+        set_bone_world_dir(
+            arm_obj, "Forearm.R",
+            (-0.04 * rp + 0.46 * (1.0 - rp), -0.99 * rp - 0.54 * (1.0 - rp), 0.12 * rp + 0.66 * (1.0 - rp))
+        )
+        set_bone_world_dir(arm_obj, "Hand.R", (-0.02 * rp + 0.40 * (1.0 - rp), -0.98 * rp - 0.52 * (1.0 - rp), 0.12 * rp + 0.68 * (1.0 - rp)))
+        curl_fist(arm_obj, "R", 1.0)
+        # Left arm alternates out of phase: high forearm parry <-> blistering straight cross punch
+        set_bone_world_dir(
+            arm_obj, "UpperArm.L",
+            (0.06 * lp + 0.44 * (1.0 - lp), -0.98 * lp - 0.56 * (1.0 - lp), 0.14 * lp - 0.52 * (1.0 - lp))
+        )
+        set_bone_world_dir(
+            arm_obj, "Forearm.L",
+            (0.04 * lp - 0.46 * (1.0 - lp), -0.99 * lp - 0.54 * (1.0 - lp), 0.12 * lp + 0.66 * (1.0 - lp))
+        )
+        set_bone_world_dir(arm_obj, "Hand.L", (0.02 * lp - 0.40 * (1.0 - lp), -0.98 * lp - 0.52 * (1.0 - lp), 0.12 * lp + 0.68 * (1.0 - lp)))
+        curl_fist(arm_obj, "L", 1.0)
+        # Active combat stance legs pumping cleanly with torso clash rhythm
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.20, -0.50 - 0.10 * cc, -0.84))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.38, -0.91))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.20, 0.30 + 0.10 * cc, -0.93))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.46, -0.87))
+        sway_extras(t, 0.90)
+        return hips_world_off(0.03 * cy, -0.05, 0.02 * abs(cy))
+    build_clip("Melee_Clash_Flurry", 14, pose_melee_clash_flurry)
+
+    # 30. Sonic_Sway_Weave (16f: hands dropped low + sharp ultra-instinct lateral torso/head slip dodge)
+    def pose_sonic_sway_weave(t):
+        slip = smoothstep(0.0, 0.24, t) * (1.0 - 0.28 * smoothstep(0.72, 1.0, t))
+        micro = math.sin(t * math.pi * 2.0) * 0.22 * (1.0 - 0.5 * t)
+        lat = slip + micro
+        set_pose_rot(arm_obj, "Hips", (4 * slip, -16 * lat, -20 * slip))
+        set_pose_rot(arm_obj, "Spine", (8 * slip, -24 * lat, -16 * slip))
+        set_pose_rot(arm_obj, "Chest", (4 * slip, -16 * lat, -10 * slip))
+        # Ultra-Instinct calm gaze locked dead onto whiffing attacker
+        look_head_neck(arm_obj, -4 * slip, 16 * lat, 24 * slip)
+        # Hands dropped low & relaxed at sides (effortless dodge confidence!)
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.48, 0.18, -0.86))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.36, -0.22, -0.90))
+        set_bone_world_dir(arm_obj, "Hand.L", (0.30, -0.28, -0.91))
+        curl_fist(arm_obj, "L", 0.30)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.42, 0.12, -0.90))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.28, -0.26, -0.92))
+        set_bone_world_dir(arm_obj, "Hand.R", (-0.24, -0.32, -0.91))
+        curl_fist(arm_obj, "R", 0.30)
+        # Planted athletic lateral evade stance
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.28, -0.28, -0.92))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.16, 0.22, -0.96))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.24, 0.20, -0.95))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.16, 0.28, -0.94))
+        sway_extras(t, 0.70)
+        return hips_world_off(-0.18 * lat, 0.05 * slip, -0.05 * slip)
+    build_clip("Sonic_Sway_Weave", 16, pose_sonic_sway_weave)
+
+    # 31. Ki_Deflect_Swat (12f: wide cross-body backhand Ki-swat sweep on Hand.L)
+    def pose_ki_deflect_swat(t):
+        sw = smoothstep(0.10, 0.62, t)
+        # Coiled across chest at sw=0 -> violent wide backhand swat out to +X at sw=1
+        yaw_deg = 22.0 * (1.0 - sw) - 28.0 * sw
+        set_pose_rot(arm_obj, "Hips", (4, 0, yaw_deg * 0.45))
+        set_pose_rot(arm_obj, "Spine", (8 * sw, 0, yaw_deg * 0.65))
+        set_pose_rot(arm_obj, "Chest", (6 * sw, 0, yaw_deg * 0.40))
+        look_head_neck(arm_obj, -4, 0, max(-26.0, min(26.0, -yaw_deg * 0.75)))
+        # Left arm executes wide cross-body backhand Ki-swat sweep (matches VFX Hand.L trail!)
+        set_bone_world_dir(
+            arm_obj, "UpperArm.L",
+            (-0.42 * (1.0 - sw) + 0.90 * sw, -0.86 * (1.0 - sw) - 0.36 * sw, -0.22 * (1.0 - sw) + 0.22 * sw)
+        )
+        set_bone_world_dir(
+            arm_obj, "Forearm.L",
+            (-0.56 * (1.0 - sw) + 0.94 * sw, -0.80 * (1.0 - sw) - 0.26 * sw, -0.10 * (1.0 - sw) + 0.20 * sw)
+        )
+        set_bone_world_dir(
+            arm_obj, "Hand.L",
+            (-0.52 * (1.0 - sw) + 0.95 * sw, -0.82 * (1.0 - sw) - 0.22 * sw, 0.16)
+        )
+        curl_fist(arm_obj, "L", 0.08)
+        # Right arm pulled tightly back in counterbalance
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.54, 0.26 * sw - 0.14, -0.80))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.24, -0.84, 0.46))
+        curl_fist(arm_obj, "R", 0.95)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.22, -0.36, -0.90))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.28, -0.95))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.22, 0.24, -0.94))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.34, -0.93))
+        sway_extras(t, 0.75)
+        return hips_world_off(0.06 * sw, -0.04 * sw, 0.0)
+    build_clip("Ki_Deflect_Swat", 12, pose_ki_deflect_swat)
+
+    # 32. Grab_Attempt (14f: lunging grapple reach; tailored by --id: Piccolo dual Demon-Arm stretch, Frieza telekinetic claw)
+    def pose_grab_attempt(t):
+        lunge = smoothstep(0.08, 0.56, t)
+        if fighter_id == "piccolo":
+            # Piccolo dual forward Demon-Arm stretch pose (pairs with FighterView ForeArm 2.25x Y-stretch!)
+            set_pose_rot(arm_obj, "Hips", (8 * lunge, 0, 0))
+            set_pose_rot(arm_obj, "Spine", (14 * lunge, 0, 0))
+            set_pose_rot(arm_obj, "Chest", (8 * lunge, 0, 0))
+            look_head_neck(arm_obj, -16 * lunge, 0, 0)
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * (0.34 * (1.0 - lunge) + 0.10 * lunge), -0.36 * (1.0 - lunge) - 0.98 * lunge, -0.76 * (1.0 - lunge) + 0.12 * lunge))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * 0.06, -0.99, 0.10))
+                set_bone_world_dir(arm_obj, f"Hand.{side}", (sgn * 0.04, -0.96, 0.26 * lunge + 0.10))
+                curl_fist(arm_obj, side, 0.22)
+        elif fighter_id == "frieza":
+            # Frieza extended telekinetic claw reach
+            set_pose_rot(arm_obj, "Hips", (4 * lunge, 0, 14 * lunge))
+            set_pose_rot(arm_obj, "Spine", (8 * lunge, 0, 18 * lunge))
+            look_head_neck(arm_obj, -8 * lunge, 0, -22 * lunge)
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.36 * (1.0 - lunge) - 0.05 * lunge, -0.32 * (1.0 - lunge) - 0.98 * lunge, -0.78 * (1.0 - lunge) + 0.16 * lunge))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.04, -0.99, 0.14))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.0, -0.76, 0.64 * lunge + 0.12))
+            curl_fist(arm_obj, "R", 0.36)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.56, 0.34 * lunge, -0.76))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.28, -0.72, 0.62))
+            curl_fist(arm_obj, "L", 0.50)
+        else:
+            # Goku / Vegeta lunging martial-arts collar/wrist grapple reach
+            set_pose_rot(arm_obj, "Hips", (8 * lunge, 0, 10 * lunge))
+            set_pose_rot(arm_obj, "Spine", (16 * lunge, 0, 12 * lunge))
+            set_pose_rot(arm_obj, "Chest", (8 * lunge, 0, 8 * lunge))
+            look_head_neck(arm_obj, -16 * lunge, 0, -16 * lunge)
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.38 * (1.0 - lunge) - 0.08 * lunge, -0.34 * (1.0 - lunge) - 0.98 * lunge, -0.76 * (1.0 - lunge) + 0.14 * lunge))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.06, -0.99, 0.14))
+            set_bone_world_dir(arm_obj, "Hand.R", (-0.04, -0.88, 0.46))
+            curl_fist(arm_obj, "R", 0.32)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.40 * (1.0 - lunge) + 0.18 * lunge, -0.36 * (1.0 - lunge) - 0.94 * lunge, -0.76 * (1.0 - lunge) + 0.06 * lunge))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.12, -0.97, 0.18))
+            set_bone_world_dir(arm_obj, "Hand.L", (0.08, -0.88, 0.44))
+            curl_fist(arm_obj, "L", 0.32)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.18, -0.56 * lunge - 0.16, -0.80))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.12, 0.42 * lunge + 0.12, -0.88))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.18, 0.36 * lunge + 0.12, -0.90))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.12, 0.50 * lunge + 0.18, -0.84))
+        sway_extras(t, 0.75)
+        if fighter_id == "frieza" and "Tail_01" in arm_obj.pose.bones:
+            set_pose_rot(arm_obj, "Tail_01", (16 * lunge, 0, -28 * lunge))
+            set_pose_rot(arm_obj, "Tail_02", (18 * lunge, 0, -34 * lunge))
+        return hips_world_off(0.0, -0.14 * lunge, -0.04 * lunge)
+    build_clip("Grab_Attempt", 14, pose_grab_attempt)
+
+    # 33. Throw_Execute (20f tailored by --id: goku 360 giant spin; vegeta rising knee + downward Galick slam; piccolo overhead whip slam; frieza tail-whip sweep + telekinetic heave)
+    def pose_throw_execute(t):
+        if fighter_id == "goku":
+            # Giant Meteor Throw: 360-deg hammer-throw spin release (release around t=0.62)
+            spin = smoothstep(0.04, 0.64, t) * 360.0
+            rel = smoothstep(0.56, 0.78, t)
+            spin_m = Matrix.Rotation(math.radians(spin), 3, "Z")
+            rdir = lambda v: spin_m @ Vector(v)
+            set_pose_rot(arm_obj, "Hips", (-10 * (1.0 - rel) + 12 * rel, 0, spin))
+            set_pose_rot(arm_obj, "Spine", (-14 * (1.0 - rel) + 16 * rel, 0, 14 * (1.0 - rel) - 18 * rel))
+            look_head_neck(arm_obj, 8 * (1.0 - rel) - 10 * rel, 0, -16 * (1.0 - rel) + 16 * rel)
+            # Both arms swing wide forward-outward rotating WITH the 360-deg spin, then whip skyward-forward on release!
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", rdir((sgn * (0.28 * (1.0 - rel) + 0.14 * rel), -0.94, 0.10 * (1.0 - rel) + 0.36 * rel)))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", rdir((sgn * 0.08 * (1.0 - rel), -0.96, 0.14 * (1.0 - rel) + 0.42 * rel)))
+                set_bone_world_dir(arm_obj, f"Hand.{side}", rdir((0.0, -0.94, 0.32 * rel + 0.10)))
+                curl_fist(arm_obj, side, 1.0 - 0.85 * rel)
+            set_bone_world_dir(arm_obj, "Thigh.L", rdir((0.26, -0.44, -0.86)))
+            set_bone_world_dir(arm_obj, "Shin.L", rdir((0.18, 0.36, -0.91)))
+            set_bone_world_dir(arm_obj, "Thigh.R", rdir((-0.26, 0.34, -0.90)))
+            set_bone_world_dir(arm_obj, "Shin.R", rdir((-0.18, 0.46, -0.86)))
+            sway_extras(t, 1.0)
+            return hips_world_off(0.0, -0.08 * rel, 0.06 * (1.0 - rel))
+        elif fighter_id == "vegeta":
+            # Galick Knee Breaker: Phase 1 rising knee (0..0.44) -> Phase 2 downward Galick slam (0.44..1.0)
+            knee = snap(min(1.0, t / 0.48), 0.55) if t < 0.48 else 0.0
+            slam = smoothstep(0.46, 0.74, t)
+            set_pose_rot(arm_obj, "Hips", (-16 * knee + 18 * slam, 0, 16 * knee))
+            set_pose_rot(arm_obj, "Spine", (-14 * knee + 28 * slam, 0, 14 * knee))
+            set_pose_rot(arm_obj, "Chest", (-10 * knee + 18 * slam, 0, 8 * knee))
+            look_head_neck(arm_obj, 10 * knee - 12 * slam, 0, -14 * knee)
+            # Rising knee strike then braced slam stance
+            set_bone_world_dir(arm_obj, "Thigh.R", (-0.10, -0.90 * knee + 0.30 * slam - 0.10, 0.42 * knee - 0.86 * slam - 0.50 * (1.0 - knee - slam)))
+            set_bone_world_dir(arm_obj, "Shin.R", (-0.08, 0.72 * knee + 0.44 * slam, -0.68 * knee - 0.88 * slam - 0.80 * (1.0 - knee - slam)))
+            set_bone_world_dir(arm_obj, "Thigh.L", (0.20, -0.42 * slam + 0.24 * knee, -0.88))
+            set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.42, -0.89))
+            # Arms hoist during knee -> smash violently downward on Galick slam!
+            arm_z = 0.72 * knee - 0.80 * slam + 0.12
+            arm_y = -0.62 * knee - 0.66 * slam - 0.30
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * 0.20, arm_y, arm_z))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", (-sgn * 0.12, arm_y - 0.14, arm_z - 0.10 * slam))
+                set_bone_world_dir(arm_obj, f"Hand.{side}", (-sgn * 0.08, arm_y - 0.14, arm_z - 0.14 * slam))
+                curl_fist(arm_obj, side, 1.0 - 0.6 * slam)
+            sway_extras(t, 0.95)
+            return hips_world_off(0.0, -0.09 * slam, 0.10 * knee - 0.06 * slam)
+        elif fighter_id == "piccolo":
+            # Mystic Arm Whip Slam: dramatic arched overhead hoist -> savage whip slam straight down!
+            if t < 0.40:
+                hoist = smoothstep(0.0, 0.40, t)
+                slam = 0.0
+            else:
+                hoist = 1.0 - smoothstep(0.40, 0.68, t)
+                slam = smoothstep(0.40, 0.72, t)
+            set_pose_rot(arm_obj, "Hips", (-16 * hoist + 20 * slam, 0, 0))
+            set_pose_rot(arm_obj, "Spine", (-24 * hoist + 32 * slam, 0, 0))
+            set_pose_rot(arm_obj, "Chest", (-16 * hoist + 22 * slam, 0, 0))
+            look_head_neck(arm_obj, -16 * hoist + 12 * slam, 0, 0)
+            arm_z = 0.96 * hoist - 0.84 * slam
+            arm_y = -0.24 * hoist - 0.64 * slam - 0.35 * (1.0 - hoist - slam)
+            for side, sgn in (("L", 1.0), ("R", -1.0)):
+                set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * 0.24, arm_y, arm_z))
+                set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * 0.10, arm_y - 0.12, arm_z - 0.08 * slam))
+                set_bone_world_dir(arm_obj, f"Hand.{side}", (sgn * 0.06, arm_y - 0.14, arm_z - 0.12 * slam))
+                curl_fist(arm_obj, side, 0.45 * hoist + 0.15 * slam)
+            set_bone_world_dir(arm_obj, "Thigh.L", (0.24, -0.50, -0.83))
+            set_bone_world_dir(arm_obj, "Shin.L", (0.16, 0.40, -0.90))
+            set_bone_world_dir(arm_obj, "Thigh.R", (-0.24, 0.34, -0.90))
+            set_bone_world_dir(arm_obj, "Shin.R", (-0.16, 0.46, -0.87))
+            sway_extras(t, 1.0)
+            return hips_world_off(0.0, -0.10 * slam + 0.05 * hoist, 0.08 * hoist - 0.08 * slam)
+        else:
+            # Frieza Emperor Telekinesis Hurl: tail-whip sweep (0..0.46) -> violent telekinetic claw heave (0.46..1.0)!
+            whip = snap(min(1.0, t / 0.50), 0.50) if t < 0.50 else 0.0
+            heave = smoothstep(0.45, 0.74, t)
+            set_pose_rot(arm_obj, "Hips", (6 * heave, 0, -58 * whip + 24 * heave))
+            set_pose_rot(arm_obj, "Spine", (10 * heave - 8 * whip, 0, -34 * whip + 22 * heave))
+            look_head_neck(arm_obj, -6 * heave, 0, max(-26.0, min(26.0, 26 * whip - 24 * heave)))
+            # Right arm coils back during tail-whip then snaps forward-upward in a cruel telekinetic hurl!
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.68 * (1.0 - heave) - 0.06 * heave, 0.18 * whip - 0.96 * heave - 0.35 * (1.0 - whip - heave), -0.35 * whip + 0.28 * heave))
+            set_bone_world_dir(arm_obj, "Forearm.R", (-0.54 * (1.0 - heave) - 0.04 * heave, -0.97 * heave - 0.42 * (1.0 - heave), 0.32 * heave + 0.10))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.0, -0.78 * heave - 0.60 * (1.0 - heave), 0.62 * heave + 0.25))
+            curl_fist(arm_obj, "R", 0.10)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.62, 0.38, -0.68))
+            set_bone_world_dir(arm_obj, "Forearm.L", (0.34, -0.68, 0.64))
+            curl_fist(arm_obj, "L", 0.55)
+            set_bone_world_dir(arm_obj, "Thigh.L", (0.20, -0.44, -0.87))
+            set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.36, -0.92))
+            set_bone_world_dir(arm_obj, "Thigh.R", (-0.20, 0.28, -0.93))
+            set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.40, -0.90))
+            sway_extras(t, 0.90)
+            if "Tail_01" in arm_obj.pose.bones:
+                set_pose_rot(arm_obj, "Tail_01", (24 * whip + 8 * heave, 0, -68 * whip + 22 * heave))
+                set_pose_rot(arm_obj, "Tail_02", (30 * whip + 10 * heave, 0, -76 * whip + 28 * heave))
+            return hips_world_off(0.0, -0.08 * heave, 0.04 * whip)
+    build_clip("Throw_Execute", 20, pose_throw_execute)
+
+    # 34. Revenge_Counter (18f: tight defensive crouch -> explosive chest-out Kiai shockburst roar)
+    def pose_revenge_counter(t):
+        crouch = 1.0 - smoothstep(0.26, 0.52, t)
+        burst = smoothstep(0.28, 0.56, t)
+        vib = s2(t * 5.0) * 0.03 * burst
+        set_pose_rot(arm_obj, "Hips", (18 * crouch - 10 * burst, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (22 * crouch - 20 * burst, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (14 * crouch - 18 * burst, 0, 0))
+        look_head_neck(arm_obj, 16 * crouch - 22 * burst + 3 * vib, 0, 0)
+        # Arms explode from tight crossed chest guard outward into wide roaring Kiai shockburst!
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            set_bone_world_dir(
+                arm_obj, f"UpperArm.{side}",
+                (sgn * (0.34 * crouch + (0.88 + vib) * burst), -0.78 * crouch + 0.36 * burst, -0.50 * crouch + 0.14 * burst)
+            )
+            set_bone_world_dir(
+                arm_obj, f"Forearm.{side}",
+                (sgn * (-0.50 * crouch + 0.82 * burst), -0.56 * crouch + 0.24 * burst, 0.64 * crouch + 0.44 * burst)
+            )
+            set_bone_world_dir(
+                arm_obj, f"Hand.{side}",
+                (sgn * (-0.44 * crouch + 0.78 * burst), -0.52 * crouch + 0.18 * burst, 0.70 * crouch + 0.48 * burst)
+            )
+            curl_fist(arm_obj, side, 1.0)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.32, -0.62 * crouch - 0.42 * burst, -0.72 * crouch - 0.85 * burst))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.20, 0.56 * crouch + 0.34 * burst, -0.80 * crouch - 0.91 * burst))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.32, -0.62 * crouch - 0.42 * burst, -0.72 * crouch - 0.85 * burst))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.20, 0.56 * crouch + 0.34 * burst, -0.80 * crouch - 0.91 * burst))
+        sway_extras(t, 1.0)
+        return hips_world_off(0.0, 0.06 * crouch - 0.06 * burst, -0.16 * crouch - 0.04 * burst)
+    build_clip("Revenge_Counter", 18, pose_revenge_counter)
+
+    # 35. Hitstun_Gut (16f: deep abdominal fold, chin tucked, arms recoiling forward)
+    def pose_hitstun_gut(t):
+        p = snap(t, 0.30)
+        hold = max(p, 0.55 * smoothstep(0.0, 0.22, t) * (1.0 - 0.45 * smoothstep(0.72, 1.0, t)))
+        set_pose_rot(arm_obj, "Hips", (-12 * hold, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (34 * hold, 0, 6 * p))
+        set_pose_rot(arm_obj, "Chest", (26 * hold, 0, 4 * p))
+        look_head_neck(arm_obj, 24 * hold, 0, -6 * p)
+        # Arms jackknife forward & inward recoiling over the struck gut
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.36, -0.58 * hold - 0.24, -0.74))
+        set_bone_world_dir(arm_obj, "Forearm.L", (-0.28 * hold, -0.76, -0.56))
+        set_bone_world_dir(arm_obj, "Hand.L", (-0.24 * hold, -0.78, -0.54))
+        curl_fist(arm_obj, "L", 0.25)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.36, -0.58 * hold - 0.24, -0.74))
+        set_bone_world_dir(arm_obj, "Forearm.R", (0.28 * hold, -0.76, -0.56))
+        set_bone_world_dir(arm_obj, "Hand.R", (0.24 * hold, -0.78, -0.54))
+        curl_fist(arm_obj, "R", 0.25)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.16, -0.44 * hold - 0.14, -0.88))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.10, 0.42 * hold + 0.12, -0.89))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.16, -0.34 * hold - 0.10, -0.92))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.10, 0.38 * hold + 0.12, -0.91))
+        sway_extras(t, 0.55)
+        return hips_world_off(0.0, 0.14 * hold, -0.07 * hold)
+    build_clip("Hitstun_Gut", 16, pose_hitstun_gut)
+
+    # 36. Hitstun_Launch (20f loop: arched backward mid-air ballistic launch & flailing limbs)
+    def pose_hitstun_launch(t):
+        fl = s2(t)
+        fc = c2(t)
+        set_pose_rot(arm_obj, "Hips", (-54 + 6 * fl, 8 * fc, 0))
+        set_pose_rot(arm_obj, "Spine", (-22 + 5 * fc, 0, 8 * fl))
+        set_pose_rot(arm_obj, "Chest", (-14, 0, -6 * fl))
+        look_head_neck(arm_obj, -26 + 4 * fc, 8 * fl, 0)
+        # Flailing arms trailing against ballistic knockback
+        set_bone_world_dir(arm_obj, "UpperArm.L", (0.66, -0.56 + 0.16 * fl, 0.36 + 0.16 * fc))
+        set_bone_world_dir(arm_obj, "Forearm.L", (0.50, -0.68, 0.46 + 0.18 * fl))
+        curl_fist(arm_obj, "L", 0.15)
+        set_bone_world_dir(arm_obj, "UpperArm.R", (-0.66, -0.56 - 0.16 * fl, 0.36 - 0.16 * fc))
+        set_bone_world_dir(arm_obj, "Forearm.R", (-0.50, -0.68, 0.46 - 0.18 * fl))
+        curl_fist(arm_obj, "R", 0.15)
+        # Flailing legs trailing in mid-air
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.24, -0.54 + 0.16 * fc, -0.78))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.22, 0.24 + 0.22 * fl, -0.90))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.24, -0.54 - 0.16 * fc, -0.78))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.22, 0.24 - 0.22 * fl, -0.90))
+        sway_extras(t, 1.0)
+        return hips_world_off(0.02 * fl, 0.10, 0.03 * fc)
+    build_clip("Hitstun_Launch", 20, pose_hitstun_launch)
+
+    # 37. Wall_Slam_Pin (18f: splayed flattened limbs & head snap pinned against vertical cliff)
+    def pose_wall_slam_pin(t):
+        pin = smoothstep(0.0, 0.22, t)
+        head_snap = snap(t, 0.20)
+        slump = smoothstep(0.74, 1.0, t)
+        set_pose_rot(arm_obj, "Hips", (-8 * pin, 0, 0))
+        set_pose_rot(arm_obj, "Spine", (-12 * pin + 6 * slump, 0, 0))
+        set_pose_rot(arm_obj, "Chest", (-10 * pin + 4 * slump, 0, 0))
+        look_head_neck(arm_obj, -28 * head_snap + 14 * slump, 10 * pin, 0)
+        # Starfish splayed limbs flattened against vertical cliff behind (+Y)
+        for side, sgn in (("L", 1.0), ("R", -1.0)):
+            set_bone_world_dir(arm_obj, f"UpperArm.{side}", (sgn * 0.94, 0.12, 0.28 * pin - 0.20 * slump))
+            set_bone_world_dir(arm_obj, f"Forearm.{side}", (sgn * 0.90, 0.08, 0.40 * pin - 0.26 * slump))
+            set_bone_world_dir(arm_obj, f"Hand.{side}", (sgn * 0.88, 0.06, 0.42 * pin - 0.28 * slump))
+            curl_fist(arm_obj, side, 0.08)
+        set_bone_world_dir(arm_obj, "Thigh.L", (0.46 * pin + 0.16 * (1.0 - pin), 0.08, -0.88))
+        set_bone_world_dir(arm_obj, "Shin.L", (0.40 * pin + 0.12 * (1.0 - pin), 0.12, -0.90))
+        set_bone_world_dir(arm_obj, "Thigh.R", (-0.46 * pin - 0.16 * (1.0 - pin), 0.08, -0.88))
+        set_bone_world_dir(arm_obj, "Shin.R", (-0.40 * pin - 0.12 * (1.0 - pin), 0.12, -0.90))
+        sway_extras(t, 0.35)
+        return hips_world_off(0.0, 0.12 * pin, -0.05 * slump)
+    build_clip("Wall_Slam_Pin", 18, pose_wall_slam_pin)
+
+    # 38. KO_Sprawl (24f clamped: collapses from staggered knee-drop to grounded supine KO rest pose near floor)
+    def pose_ko_sprawl(t):
+        knee = smoothstep(0.0, 0.38, t)
+        fall = smoothstep(0.36, 0.84, t)
+        settle = smoothstep(0.84, 1.0, t)
+        # Exact floor-aware pelvis drop so EVERY fighter (1.64m..1.96m) rests cleanly near Z=0.20m!
+        target_drop = max(0.55, hips_rest_z - 0.20)
+        drop_z = -(target_drop * 0.46 * knee + target_drop * 0.54 * fall)
+        set_pose_rot(arm_obj, "Hips", (16 * knee * (1.0 - fall) - 84 * fall, 0, 8 * fall))
+        set_pose_rot(arm_obj, "Spine", (24 * knee * (1.0 - fall) - 4 * fall, 0, -6 * fall))
+        set_pose_rot(arm_obj, "Chest", (14 * knee * (1.0 - fall), 0, 0))
+        look_head_neck(arm_obj, 18 * knee * (1.0 - fall) + 6 * fall, 14 * fall, -20 * fall)
+        # Arms transition from limp stagger droop -> sprawled flat supine near floor
+        set_bone_world_dir(
+            arm_obj, "UpperArm.L",
+            (0.45 * (1.0 - fall) + 0.78 * fall, -0.22 * (1.0 - fall) + 0.60 * fall, -0.86 * (1.0 - fall) - 0.12 * fall)
+        )
+        set_bone_world_dir(
+            arm_obj, "Forearm.L",
+            (0.34 * (1.0 - fall) + 0.86 * fall, -0.35 * (1.0 - fall) + 0.48 * fall, -0.86 * (1.0 - fall) - 0.08 * fall)
+        )
+        curl_fist(arm_obj, "L", 0.12)
+        set_bone_world_dir(
+            arm_obj, "UpperArm.R",
+            (-0.45 * (1.0 - fall) - 0.82 * fall, -0.22 * (1.0 - fall) + 0.54 * fall, -0.86 * (1.0 - fall) - 0.12 * fall)
+        )
+        set_bone_world_dir(
+            arm_obj, "Forearm.R",
+            (-0.34 * (1.0 - fall) - 0.72 * fall, -0.35 * (1.0 - fall) + 0.68 * fall, -0.86 * (1.0 - fall) - 0.08 * fall)
+        )
+        curl_fist(arm_obj, "R", 0.12)
+        # Legs transition from bent staggered knee-drop -> outstretched supine KO sprawl along -Y
+        set_bone_world_dir(
+            arm_obj, "Thigh.L",
+            (0.20 * (1.0 - fall) + 0.24 * fall, -0.68 * knee * (1.0 - fall) - 0.96 * fall, -0.72 * (1.0 - fall) - 0.08 * fall)
+        )
+        set_bone_world_dir(
+            arm_obj, "Shin.L",
+            (0.14 * (1.0 - fall) + 0.20 * fall, 0.76 * knee * (1.0 - fall) - 0.97 * fall, -0.64 * (1.0 - fall) - 0.04 * fall)
+        )
+        set_bone_world_dir(
+            arm_obj, "Thigh.R",
+            (-0.20 * (1.0 - fall) - 0.28 * fall, -0.45 * knee * (1.0 - fall) - 0.95 * fall, -0.86 * (1.0 - fall) - 0.10 * fall)
+        )
+        set_bone_world_dir(
+            arm_obj, "Shin.R",
+            (-0.14 * (1.0 - fall) - 0.24 * fall, 0.74 * knee * (1.0 - fall) - 0.96 * fall, -0.66 * (1.0 - fall) - 0.05 * fall)
+        )
+        sway_extras(t, 0.05)
+        return hips_world_off(0.0, 0.18 * fall, drop_z - 0.015 * settle)
+    build_clip("KO_Sprawl", 24, pose_ko_sprawl)
+
+    # 39. Ukemi_Flip (15f: compact mid-air backflip recovery landing in crisp martial stance)
+    def pose_ukemi_flip(t):
+        flip = smoothstep(0.0, 0.66, t)
+        tuck = math.sin(min(1.0, t / 0.66) * math.pi) if t < 0.66 else 0.0
+        land = smoothstep(0.62, 0.96, t)
+        # Full -360 deg backward somersault around +X (tuck rotates cleanly with Hips!)
+        set_pose_rot(arm_obj, "Hips", (-360.0 * flip, 0, -8.0 * land))
+        set_pose_rot(arm_obj, "Spine", (28.0 * tuck + 6.0 * land, 0, -6.0 * land))
+        set_pose_rot(arm_obj, "Chest", (16.0 * tuck + 4.0 * land, 0, -4.0 * land))
+        look_head_neck(arm_obj, 22.0 * tuck - 6.0 * land, 0, 10.0 * land)
+        if t < 0.64:
+            # Compact somersault ball using local rotations so limbs flip cleanly WITH the torso!
+            set_pose_rot(arm_obj, "Thigh.L", (-86.0 * tuck, 0, 0))
+            set_pose_rot(arm_obj, "Shin.L", (112.0 * tuck, 0, 0))
+            set_pose_rot(arm_obj, "Thigh.R", (-86.0 * tuck, 0, 0))
+            set_pose_rot(arm_obj, "Shin.R", (112.0 * tuck, 0, 0))
+            set_pose_rot(arm_obj, "UpperArm.L", (42.0 * tuck, 0, -24.0 * tuck))
+            set_pose_rot(arm_obj, "Forearm.L", (-68.0 * tuck, 0, 0))
+            curl_fist(arm_obj, "L", 0.95)
+            set_pose_rot(arm_obj, "UpperArm.R", (42.0 * tuck, 0, 24.0 * tuck))
+            set_pose_rot(arm_obj, "Forearm.R", (-68.0 * tuck, 0, 0))
+            curl_fist(arm_obj, "R", 0.95)
+        else:
+            # Crisp landing in martial-arts fighting stance (blends cleanly out of flip completion)
+            set_bone_world_dir(arm_obj, "UpperArm.L", (0.46, -0.38, -0.80))
+            set_bone_world_dir(arm_obj, "Forearm.L", (-0.16, -0.92, 0.34))
+            set_bone_world_dir(arm_obj, "Hand.L", (-0.12, -0.94, 0.30))
+            curl_fist(arm_obj, "L", 0.95)
+            set_bone_world_dir(arm_obj, "UpperArm.R", (-0.48, -0.28, -0.82))
+            set_bone_world_dir(arm_obj, "Forearm.R", (0.22, -0.90, 0.34))
+            set_bone_world_dir(arm_obj, "Hand.R", (0.18, -0.92, 0.30))
+            curl_fist(arm_obj, "R", 0.95)
+            set_bone_world_dir(arm_obj, "Thigh.L", (0.22, -0.34, -0.91))
+            set_bone_world_dir(arm_obj, "Shin.L", (0.14, 0.28, -0.95))
+            set_bone_world_dir(arm_obj, "Thigh.R", (-0.22, 0.22, -0.95))
+            set_bone_world_dir(arm_obj, "Shin.R", (-0.14, 0.30, -0.94))
+        sway_extras(t, 0.85 * (1.0 - land) + 0.15 * land)
+        return hips_world_off(0.0, 0.08 * tuck, 0.22 * tuck - 0.04 * land)
+    build_clip("Ukemi_Flip", 15, pose_ukemi_flip)
+
     clear_pose()
     bpy.ops.object.mode_set(mode="OBJECT")
 
@@ -2450,7 +2967,7 @@ def main():
         export_image_format="WEBP",
         export_image_quality=90,
     )
-    print(f"[RIG_FORGE] Exported 25-bone 24-clip fighter GLB (AAA v4): {args.out}")
+    print(f"[RIG_FORGE] Exported 25-bone {len(bpy.data.actions)}-clip fighter GLB (AAA v5): {args.out}")
 
     if args.clay_out:
         render_4angle_clay_turntable(args.out, args.clay_out, panel_size=448)
