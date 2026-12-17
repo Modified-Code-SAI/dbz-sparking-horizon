@@ -352,6 +352,8 @@ async function boot() {
       hud.hideMatchResult();
       isAttract = true;
       matchOutcomeSaved = false;
+      lowHpSpoken[0] = false;
+      lowHpSpoken[1] = false;
       fixedEngine.hitStopRemaining = 0;
       cameraRig.trauma = 0;
       vfx.clearTransientVfx();
@@ -721,8 +723,8 @@ async function boot() {
           advanceDemoSimTick(1 / 60);
         }
         const visDt = Math.max(0.016, missedSec);
-        fighterViews[0].syncFromSim(sim.fighters[0], 1.0, visDt, sim.zoneId);
-        fighterViews[1].syncFromSim(sim.fighters[1], 1.0, visDt, sim.zoneId);
+        fighterViews[0].syncFromSim(sim.fighters[0], 1.0, visDt, sim.zoneId, sim.fighters[1].pos);
+        fighterViews[1].syncFromSim(sim.fighters[1], 1.0, visDt, sim.zoneId, sim.fighters[0].pos);
         cameraRig.update(visDt, { sim, localSlot, lockOn, fighterRoots: fighterViews, zoneId: sim.zoneId, isAttract: false });
         worldZones.update(visDt, camera, sim.destruction);
         vfx.update(visDt, sim, camera, fighterViews);

@@ -556,6 +556,9 @@ export class DBZCombatVFX {
     this._pursuitTipR = { x: 0, y: 0, z: 0 };
     this._beamSamplePos = { x: 0, y: 0, z: 0 };
     this._beamSampleDir = { x: 0, y: 0, z: 1 };
+    this._tmpBoneA = new THREE.Vector3();
+    this._tmpBoneB = new THREE.Vector3();
+    this._tmpBoneC = new THREE.Vector3();
     this._trenchCooldown = [0, 0];
     this._meleeClashSparkTimer = 0;
 
@@ -1394,9 +1397,9 @@ export class DBZCombatVFX {
       const showChargeOrb = !isKo && !this.rosterFxGroup.visible && (f.state === 'beam_charge' || f.state === 'special_cast');
       fx.chargeOrb.visible = showChargeOrb;
       if (showChargeOrb) {
-        const fr = fv?.getBoneWorldPos('Fingers.R') || fv?.getBoneWorldPos('Hand.R');
-        const hl = fv?.getBoneWorldPos('Hand.L');
-        const hr = fv?.getBoneWorldPos('Hand.R');
+        const fr = fv?.getBoneWorldPos('Fingers.R', this._tmpBoneA) || fv?.getBoneWorldPos('Hand.R', this._tmpBoneA);
+        const hl = fv?.getBoneWorldPos('Hand.L', this._tmpBoneB);
+        const hr = fv?.getBoneWorldPos('Hand.R', this._tmpBoneC);
         if (f.fighterId === 'piccolo' && f.state === 'beam_charge' && fr) {
           fx.chargeOrb.position.copy(fr);
         } else if (f.fighterId === 'frieza' && f.state === 'special_cast' && fr) {
@@ -1468,8 +1471,8 @@ export class DBZCombatVFX {
         fx.pursuitTrailR.mesh.material.color.set(f.isAwakened ? '#fde047' : outerHex);
         const rightX = Math.cos(f.yaw);
         const rightZ = -Math.sin(f.yaw);
-        const hl = fv?.getBoneWorldPos('Hand.L');
-        const hr = fv?.getBoneWorldPos('Hand.R');
+        const hl = fv?.getBoneWorldPos('Hand.L', this._tmpBoneA);
+        const hr = fv?.getBoneWorldPos('Hand.R', this._tmpBoneB);
         const lx = hl ? hl.x : f.pos.x - rightX * 0.56;
         const ly = hl ? hl.y : f.pos.y + 1.18;
         const lz = hl ? hl.z : f.pos.z - rightZ * 0.56;
@@ -1546,7 +1549,7 @@ export class DBZCombatVFX {
           fx.lastLimbBone = boneName;
         }
 
-        const bonePos = fv?.getBoneWorldPos(boneName) || fv?.getBoneWorldPos(fallbackBone);
+        const bonePos = fv?.getBoneWorldPos(boneName, this._tmpBoneA) || fv?.getBoneWorldPos(fallbackBone, this._tmpBoneA);
         const anchorX = f.pos.x;
         const anchorY = f.pos.y + 1.08;
         const anchorZ = f.pos.z;
@@ -1641,9 +1644,9 @@ export class DBZCombatVFX {
       let origZ = b.origin.z;
       const fv = fighterViews?.[b.ownerSlot];
       if (fv && !sim.beamClash.clash.active) {
-        const fr = fv.getBoneWorldPos('Fingers.R') || fv.getBoneWorldPos('Hand.R');
-        const hl = fv.getBoneWorldPos('Hand.L');
-        const hr = fv.getBoneWorldPos('Hand.R');
+        const fr = fv.getBoneWorldPos('Fingers.R', this._tmpBoneA) || fv.getBoneWorldPos('Hand.R', this._tmpBoneA);
+        const hl = fv.getBoneWorldPos('Hand.L', this._tmpBoneB);
+        const hr = fv.getBoneWorldPos('Hand.R', this._tmpBoneC);
         if ((isPiccolo || isFrieza) && fr) {
           origX = fr.x + b.dir.x * 0.14;
           origY = fr.y + b.dir.y * 0.14;

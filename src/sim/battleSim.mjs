@@ -1602,6 +1602,15 @@ export class DBZBattleSimulation {
       f.actionSeq++;
       f.vel = vScale(dirToRival, Math.min(8.0, distToRival * 2.5));
       f.pos = vAdd(f.pos, vScale(f.vel, dt));
+      this._emit({
+        type: 'attack_whiff_vfx',
+        kind: 'grab_attempt',
+        slot: f.slot,
+        fighterId: f.fighterId,
+        pos: vAdd(f.pos, vAdd(vScale(f.facingDir, 0.9), v3(0, 1.15, 0))),
+        colorHex: def.accentHex || '#fbbf24',
+        isHeavy: false,
+      });
       return;
     }
 
