@@ -1,5 +1,7 @@
 /**
- * Episode Battle — 8-Chapter Dragon Ball Z Saga Story Campaign & Secret "What-If" Sparking Objectives.
+ * Episode Battle — 12-Chapter Branching Dragon Ball Z Sparking! Saga Story Campaign
+ * with explicit DAG coordinates (`sagaNode: { col, row, parentId, branchType }`)
+ * spanning Saiyan -> Namek -> Ruined West City -> Cell Games + Secret "What-If" routes.
  * Pure zero-DOM data & deterministic evaluation helpers.
  */
 
@@ -8,6 +10,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch1_saiyan_arrival',
     number: 1,
     saga: 'SAIYAN SAGA',
+    sagaNode: { col: 0, row: 1, parentId: null, branchType: 'canon' },
     title: 'ARRIVAL OF THE PRINCE',
     subtitle: 'Goku defends Earth in the sun-scorched Gizard Wasteland.',
     briefing: 'Vegeta stands atop the sandstone mesas ready to erase the planet. Break his pride with 6-DOF aerial combos and the Kamehameha!',
@@ -28,6 +31,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch2_namekian_resolve',
     number: 2,
     saga: 'SAIYAN SAGA',
+    sagaNode: { col: 1, row: 1, parentId: 'ch1_saiyan_arrival', branchType: 'canon' },
     title: 'NAMEKIAN RESOLVE',
     subtitle: 'Piccolo tests his weighted training against the Saiyan elite.',
     briefing: 'Use Piccolo\'s long-reach Demon Arm grabs, Hellzone Grenades, and guard-piercing Special Beam Cannon to counter Vegeta\'s speed.',
@@ -48,6 +52,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch3_namek_landing',
     number: 3,
     saga: 'NAMEK SAGA',
+    sagaNode: { col: 2, row: 1, parentId: 'ch2_namekian_resolve', branchType: 'canon' },
     title: 'EMPEROR OF THE COSMOS',
     subtitle: 'Vegeta confronts Frieza above the emerald seas of Planet Namek.',
     briefing: 'Frieza\'s Death Beams slice across the archipelago. Chain Lucora Volleys into Galick Gun and shatter the crag spires!',
@@ -68,6 +73,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch4_namek_guardian',
     number: 4,
     saga: 'NAMEK SAGA',
+    sagaNode: { col: 3, row: 1, parentId: 'ch3_namek_landing', branchType: 'canon' },
     title: 'GUARDIAN OF NAMEK',
     subtitle: 'Piccolo fuses with Nail to challenge the Galactic Emperor.',
     briefing: 'Weave through Frieza\'s strikes with Sonic Sway (+3 bonus frames for Piccolo!) and pierce his guard with Makankosappo.',
@@ -88,6 +94,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch5_crumbling_namek',
     number: 5,
     saga: 'NAMEK SAGA',
+    sagaNode: { col: 4, row: 1, parentId: 'ch4_namek_guardian', branchType: 'raid' },
     title: 'LEGENDARY SUPER SAIYAN',
     subtitle: 'Five minutes until Planet Namek explodes in volcanic fury!',
     briefing: 'The sky burns crimson as Planet Namek fractures beneath you. Awaken Super Saiyan and overpower 100% Full Power Frieza before time runs out!',
@@ -110,6 +117,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch6_future_blade',
     number: 6,
     saga: 'ANDROID SAGA',
+    sagaNode: { col: 5, row: 1, parentId: 'ch5_crumbling_namek', branchType: 'canon' },
     title: 'BLADE FROM THE FUTURE',
     subtitle: 'A mysterious Super Saiyan swordsman intercepts Frieza on Earth.',
     briefing: 'Wield Future Trunks\' Brave Sword for extended melee reach, cleave Frieza\'s barrage with Shining Sword Slash, and finish with Burning Attack!',
@@ -130,6 +138,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch7_time_chamber',
     number: 7,
     saga: 'CELL GAMES',
+    sagaNode: { col: 6, row: 1, parentId: 'ch6_future_blade', branchType: 'raid' },
     title: 'ROOM OF SPIRIT & TIME',
     subtitle: 'Father and son push beyond Super Saiyan under heavy gravity.',
     briefing: 'Inside the infinite white expanse of the Hyperbolic Time Chamber, awaken Teen Gohan\'s dormant Super Saiyan 2 power against Goku!',
@@ -152,6 +161,7 @@ export const CAMPAIGN_CHAPTERS = [
     id: 'ch8_horizon_championship',
     number: 8,
     saga: 'SPARKING HORIZON',
+    sagaNode: { col: 7, row: 0, parentId: 'ch7_time_chamber', branchType: 'what_if' },
     title: 'HORIZON GRAND FINALE',
     subtitle: 'Team Z faces the ultimate 3v3 championship clash at Tenkaichi Budokai!',
     briefing: 'Command a 3-warrior Z-Fighter squad (Goku, Trunks, Gohan) against Vegeta, Piccolo, and Frieza with full World Tournament Ring-Out rules!',
@@ -170,13 +180,100 @@ export const CAMPAIGN_CHAPTERS = [
     bpReward: 5000,
     unlockTitle: 'SPARKING HORIZON CHAMPION',
   },
+  {
+    id: 'ch9_west_city_siege',
+    number: 9,
+    saga: 'FUTURE WEST CITY',
+    sagaNode: { col: 5, row: 2, parentId: 'ch6_future_blade', branchType: 'canon' },
+    title: 'ASHES OF WEST CITY',
+    subtitle: 'Future Trunks confronts Perfect Cell amid the ruined Capsule Corp skyline.',
+    briefing: 'Lightning tears across shattered skyscrapers in Ruined West City. Dodge falling debris and electrical surges to cut down Perfect Cell!',
+    playerFighter: 'trunks',
+    rivalFighter: 'cell',
+    zoneId: 'west_city',
+    difficulty: 'super_warrior',
+    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.0 },
+    primaryGoal: 'Defeat Perfect Cell in Ruined West City',
+    whatIfTitle: 'SPARKING ROUTE: RECLAIMED TOMORROW',
+    whatIfGoal: 'Win with A-Rank or higher or finish in under 75s',
+    whatIfCheck: (grade) => grade.won && (grade.grade === 'S' || grade.grade === 'A' || grade.elapsedSec <= 75),
+    zeniReward: 2250,
+    bpReward: 3600,
+    unlockTitle: 'WEST CITY DEFENDER',
+  },
+  {
+    id: 'ch10_vegeta_final_flash',
+    number: 10,
+    saga: 'FUTURE WEST CITY',
+    sagaNode: { col: 6, row: 2, parentId: 'ch9_west_city_siege', branchType: 'what_if' },
+    title: 'SUPER VEGETA FINAL FLASH',
+    subtitle: 'What If Vegeta\'s full-power Final Flash erased Perfect Cell on the spot?',
+    briefing: 'Ascend into Super Vegeta, overcharge into Sparking! Overdrive, and obliterate Perfect Cell before he reaches his Solar Kamehameha!',
+    playerFighter: 'vegeta',
+    rivalFighter: 'cell',
+    zoneId: 'west_city',
+    difficulty: 'sparking_master',
+    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.0 },
+    primaryGoal: 'Defeat Perfect Cell as Super Vegeta',
+    whatIfTitle: 'SPARKING ROUTE: ROYAL CATACLYSM',
+    whatIfGoal: 'Win while Awakened or with >= 50% HP remaining',
+    whatIfCheck: (grade, sim) => grade.won && (Boolean(sim?.fighters?.[0]?.isAwakened) || grade.hpPct >= 0.5),
+    zeniReward: 2500,
+    bpReward: 4000,
+    unlockTitle: 'SUPER VEGETA SUPREME',
+  },
+  {
+    id: 'ch11_cell_games_prelude',
+    number: 11,
+    saga: 'CELL GAMES',
+    sagaNode: { col: 7, row: 1, parentId: 'ch7_time_chamber', branchType: 'canon' },
+    title: 'CURTAIN CALL AT CELL GAMES',
+    subtitle: 'Goku steps onto the marble Cell Games Ring for the opening duel.',
+    briefing: 'Every heavy impact shatters the carved marble ring tiles. Push Perfect Cell to the brink with Instant Transmission and Warp Kamehameha!',
+    playerFighter: 'goku',
+    rivalFighter: 'cell',
+    zoneId: 'cell_games',
+    difficulty: 'sparking_master',
+    rules: { timeLimitSec: 180, ringOutEnabled: false, gravityMult: 1.0 },
+    primaryGoal: 'Best Perfect Cell on the Cell Games Ring',
+    whatIfTitle: 'SPARKING ROUTE: INSTANT WARP MASTER',
+    whatIfGoal: 'Land >= 2 Z-Vanishes or win a Beam Clash',
+    whatIfCheck: (grade, sim) => grade.won && (grade.vanishesLanded >= 2 || (sim?.matchRules?.metrics?.beamClashesWon?.[0] || 0) >= 1),
+    zeniReward: 2700,
+    bpReward: 4300,
+    unlockTitle: 'CELL GAMES CONTENDER',
+  },
+  {
+    id: 'ch12_super_perfect_cell_finale',
+    number: 12,
+    saga: 'CELL GAMES',
+    sagaNode: { col: 8, row: 1, parentId: 'ch11_cell_games_prelude', branchType: 'raid' },
+    title: 'FATHER-SON SOLAR CLIMAX',
+    subtitle: 'Super Saiyan 2 Gohan stands alone against Raid Boss Super Perfect Cell!',
+    briefing: 'Survive Phase 2\'s Cell Jr. Swarm, clash head-on with Phase 3\'s Cyan Solar Kamehameha, and trigger the canonical Father-Son Dramatic Finish!',
+    playerFighter: 'gohan',
+    rivalFighter: 'cell',
+    zoneId: 'cell_games',
+    difficulty: 'sparking_master',
+    isRaidBoss: true,
+    raidBossId: 'super_perfect_cell_raid',
+    rules: { timeLimitSec: 210, ringOutEnabled: false, gravityMult: 1.0, raidBossId: 'super_perfect_cell_raid' },
+    primaryGoal: 'Defeat 3-Phase Raid Boss Super Perfect Cell at the Cell Games Ring',
+    whatIfTitle: 'SPARKING ROUTE: SOLAR OBLITERATION',
+    whatIfGoal: 'Awaken SSJ2 and earn A-Rank or S-Rank against Super Perfect Cell',
+    whatIfCheck: (grade, sim) => grade.won && Boolean(sim?.fighters?.[0]?.isAwakened) && (grade.grade === 'S' || grade.grade === 'A'),
+    zeniReward: 3800,
+    bpReward: 6400,
+    unlockTitle: 'SAVIOR OF EARTH',
+  },
 ];
 
 export const WHAT_IF_CHAPTERS = [
   {
     id: 'whatif_saiyan_pride_raid',
-    number: 9,
+    number: 13,
     saga: 'WHAT-IF SPARKING',
+    sagaNode: { col: 2, row: 0, parentId: 'ch1_saiyan_arrival', branchType: 'what_if' },
     isWhatIfChapter: true,
     unlockRequiresWhatIf: ['ch1_saiyan_arrival', 'ch3_namek_landing'],
     title: 'PRINCE OF ALL SAIYANS',
@@ -199,8 +296,9 @@ export const WHAT_IF_CHAPTERS = [
   },
   {
     id: 'whatif_unleashed_prodigy',
-    number: 10,
+    number: 14,
     saga: 'WHAT-IF SPARKING',
+    sagaNode: { col: 7, row: 2, parentId: 'ch7_time_chamber', branchType: 'what_if' },
     isWhatIfChapter: true,
     unlockRequiresWhatIf: ['ch7_time_chamber'],
     title: 'UNLEASHED SSJ2 PRODIGY',
@@ -223,8 +321,9 @@ export const WHAT_IF_CHAPTERS = [
   },
   {
     id: 'whatif_emperor_reborn',
-    number: 11,
+    number: 15,
     saga: 'WHAT-IF SPARKING',
+    sagaNode: { col: 5, row: 0, parentId: 'ch5_crumbling_namek', branchType: 'what_if' },
     isWhatIfChapter: true,
     unlockRequiresWhatIf: ['ch5_crumbling_namek', 'ch6_future_blade'],
     title: 'GOLDEN EMPEROR REBORN',
@@ -246,13 +345,65 @@ export const WHAT_IF_CHAPTERS = [
     bpReward: 5400,
     unlockTitle: 'TIMELINE SAVIOR',
   },
+  {
+    id: 'whatif_perfect_cell_finale',
+    number: 16,
+    saga: 'WHAT-IF SPARKING',
+    sagaNode: { col: 9, row: 2, parentId: 'ch12_super_perfect_cell_finale', branchType: 'what_if' },
+    isWhatIfChapter: true,
+    unlockRequiresWhatIf: ['ch12_super_perfect_cell_finale', 'ch10_vegeta_final_flash'],
+    title: 'CRIMSON BIO-PERFECTION',
+    subtitle: 'Shenron Secret Trial: Crimson Super Perfect Cell pushes past solar annihilation!',
+    briefing: 'Unlocked by conquering the Cell Games Sparking Route or Shenron\'s Secret Trial Wish. End Crimson Super Perfect Cell at full power!',
+    playerFighter: 'gohan',
+    rivalFighter: 'cell',
+    rivalAltCostume: 1,
+    zoneId: 'cell_games',
+    difficulty: 'sparking_master',
+    isRaidBoss: true,
+    raidBossId: 'super_perfect_cell_raid',
+    rules: { timeLimitSec: 195, ringOutEnabled: false, gravityMult: 1.0, raidBossId: 'super_perfect_cell_raid' },
+    primaryGoal: 'Conquer Crimson Super Perfect Cell in the Secret Trial',
+    whatIfTitle: 'SPARKING ROUTE: BEYOND PERFECTION',
+    whatIfGoal: 'Achieve S-Rank against Crimson Super Perfect Cell',
+    whatIfCheck: (grade) => grade.won && grade.grade === 'S',
+    zeniReward: 4500,
+    bpReward: 7500,
+    unlockTitle: 'BEYOND PERFECTION',
+  },
 ];
 
 export function isWhatIfChapterUnlocked(chapter, prog = null) {
   if (!chapter?.isWhatIfChapter) return true;
   const clearedWhatIf = prog?.campaignWhatIf || {};
+  const secretTrials = prog?.shenron?.unlockedSecretTrials || [];
+  if (secretTrials.includes(chapter.id)) return true;
   const reqs = chapter.unlockRequiresWhatIf || [];
   return reqs.some((id) => Boolean(clearedWhatIf[id]));
+}
+
+export function getSagaTimelineGraph(prog = null) {
+  const all = getAllCampaignChapters(prog);
+  const nodes = all.map((ch) => ({
+    id: ch.id,
+    number: ch.number,
+    title: ch.title,
+    saga: ch.saga,
+    zoneId: ch.zoneId,
+    playerFighter: ch.playerFighter,
+    rivalFighter: ch.rivalFighter,
+    isRaidBoss: Boolean(ch.isRaidBoss),
+    isWhatIfChapter: Boolean(ch.isWhatIfChapter),
+    unlocked: ch.unlocked !== false,
+    cleared: Boolean(prog?.campaignCleared?.[ch.id]),
+    bestGrade: prog?.campaignCleared?.[ch.id] || null,
+    whatIfCleared: Boolean(prog?.campaignWhatIf?.[ch.id]),
+    sagaNode: ch.sagaNode || { col: ch.number - 1, row: 1, parentId: null, branchType: 'canon' },
+  }));
+  const edges = nodes
+    .filter((n) => n.sagaNode?.parentId)
+    .map((n) => ({ from: n.sagaNode.parentId, to: n.id, branchType: n.sagaNode.branchType }));
+  return { nodes, edges };
 }
 
 export function getUnlockedWhatIfChapters(prog = null) {

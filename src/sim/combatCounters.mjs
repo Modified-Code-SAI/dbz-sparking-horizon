@@ -61,16 +61,21 @@ function createSlotParryState() {
  * counter-stance stamina drain, and Ki-beam deflection eligibility for both slots.
  */
 export class DefensiveParryBuffer {
-  constructor() {
-    this.slots = [createSlotParryState(), createSlotParryState()];
+  constructor(slotCount = 2) {
+    this.slots = Array.from({ length: Math.max(2, slotCount) }, () => createSlotParryState());
   }
 
-  reset() {
-    this.slots = [createSlotParryState(), createSlotParryState()];
+  reset(slotCount = 2) {
+    this.slots = Array.from({ length: Math.max(2, slotCount) }, () => createSlotParryState());
+  }
+
+  _ensureSlot(slot) {
+    while (this.slots.length <= slot) this.slots.push(createSlotParryState());
+    return this.slots[slot];
   }
 
   stepSlot(slot, fighter, input, dt = 1 / 60) {
-    const st = this.slots[slot];
+    const st = this._ensureSlot(slot);
     if (!st || !fighter) return st;
 
     st.parryWindowTicks = Math.max(0, st.parryWindowTicks - 1);
@@ -192,7 +197,7 @@ export class DefensiveParryBuffer {
 
   applyState(snap) {
     if (!Array.isArray(snap) || snap.length < 2) return;
-    this.slots = [{ ...createSlotParryState(), ...snap[0] }, { ...createSlotParryState(), ...snap[1] }];
+    this.slots = snap.map((s) => ({ ...createSlotParryState(), ...s }));
   }
 }
 

@@ -119,6 +119,42 @@ export const MOOD_PRESETS = {
     fogDensity: 0.0014,
     exposure: 0.96,
   },
+  cell_games_noon: {
+    skyZenith: '#1a66cc',
+    skyHorizon: '#b9e0fa',
+    groundBounce: '#b88b5a',
+    sunColor: '#fff6e4',
+    sunIntensity: 4.15,
+    sunElevationDeg: 50,
+    sunAzimuthDeg: 132,
+    fogColor: '#d4c4ac',
+    fogDensity: 0.0011,
+    exposure: 0.96,
+  },
+  west_city_dusk: {
+    skyZenith: '#1a5cc4',
+    skyHorizon: '#d8e8f8',
+    groundBounce: '#b08862',
+    sunColor: '#fff5e0',
+    sunIntensity: 4.45,
+    sunElevationDeg: 38,
+    sunAzimuthDeg: 132,
+    fogColor: '#d4c6b2',
+    fogDensity: 0.0011,
+    exposure: 1.10,
+  },
+  west_city_storm: {
+    skyZenith: '#211c2c',
+    skyHorizon: '#d4743c',
+    groundBounce: '#4c362a',
+    sunColor: '#ffbe78',
+    sunIntensity: 3.65,
+    sunElevationDeg: 22,
+    sunAzimuthDeg: 155,
+    fogColor: '#8c5840',
+    fogDensity: 0.0019,
+    exposure: 1.12,
+  },
 };
 
 
@@ -236,15 +272,17 @@ const IMPACT_STYLE_MAP = {
   bw_ink: 1.0,
   bw_crimson: 2.0,
   bw_cyan: 3.0,
+  bw_emerald: 4.0,
+  dramatic_finish: 5.0,
 };
 
 const CinematicFinishShader = {
   uniforms: {
     tDiffuse: { value: null },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
-    uSharpness: { value: 0.28 },
-    uVignette: { value: 0.26 },
-    uGrain: { value: 0.014 },
+    uSharpness: { value: 0.16 },
+    uVignette: { value: 0.18 },
+    uGrain: { value: 0.0045 },
     uTime: { value: 0.0 },
     uImpactStrength: { value: 0.0 },
     uImpactStyle: { value: 0.0 },
@@ -281,39 +319,50 @@ const CinematicFinishShader = {
       vec3 e = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
       vec3 w = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
 
-      // Luminance-preserving micro-sharpening for 4K crispness & crisp anime ink edges
+      // v17.0 Softened Anime-Clean Edge-Preserving Unsharp Mask:
+      // Keeps cel-shaded fighters silky-smooth without oversharpened halos or sandy grain!
       vec3 blur = 0.25 * (n + s + e + w);
-      vec3 col = center.rgb + (center.rgb - blur) * (uSharpness * 1.18);
+      float safeSharp = clamp(uSharpness, 0.0, 0.34) * 0.62;
+      vec3 detail = clamp((center.rgb - blur) * safeSharp, vec3(-0.075), vec3(0.075));
+      vec3 col = max(center.rgb + detail, vec3(0.0));
 
       // Subtle optical vignette
       vec2 d = vUv - 0.5;
-      float vig = clamp(1.0 - dot(d, d) * uVignette * 2.2, 0.0, 1.0);
+      float vig = clamp(1.0 - dot(d, d) * uVignette * 2.0, 0.0, 1.0);
       col *= vig;
 
-      // De-banding film micro-grain
-      float grain = (hash12(vUv * uResolution + fract(uTime) * 100.0) - 0.5) * uGrain;
+      // Ultra-fine de-banding dither (kept imperceptible on cel flats!)
+      float safeGrain = clamp(uGrain, 0.0, 0.0075);
+      float grain = (hash12(vUv * uResolution + fract(uTime) * 100.0) - 0.5) * safeGrain;
       col = max(col + grain, vec3(0.0));
 
-      // v16.0 Sparking! ZERO Anime Impact Frame (2-4 frame high-contrast B&W/accent manga flash)
+      // v17.0 Sparking! ZERO 3-Frame Manga Impact Cut (high-contrast ink + radial burst streaks)
       if (uImpactStrength > 0.001) {
         float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        float edge = clamp(length(center.rgb - blur) * 8.0, 0.0, 1.0);
-        float bw = smoothstep(0.24, 0.42, lum);
-        float radial = smoothstep(0.18, 0.72, length(d));
-        vec3 inkCol = vec3(0.035, 0.028, 0.052);
-        vec3 paperCol = vec3(0.99, 0.97, 0.92);
-        vec3 accentCol = vec3(1.0, 0.78, 0.14); // bw_gold
-        if (uImpactStyle > 2.5) {
-          accentCol = vec3(0.22, 0.78, 1.0); // bw_cyan
+        float edge = clamp(length(center.rgb - blur) * 8.5, 0.0, 1.0);
+        float bw = smoothstep(0.22, 0.40, lum);
+        float radial = smoothstep(0.16, 0.74, length(d));
+        float ang = atan(d.y, d.x);
+        float mangaStreaks = smoothstep(0.55, 0.92, abs(sin(ang * 26.0 + uTime * 2.0))) * smoothstep(0.24, 0.62, length(d));
+        vec3 inkCol = vec3(0.032, 0.024, 0.050);
+        vec3 paperCol = vec3(0.99, 0.97, 0.93);
+        vec3 accentCol = vec3(1.0, 0.80, 0.16); // bw_gold
+        if (uImpactStyle > 4.5) {
+          accentCol = vec3(1.0, 0.92, 0.32); // dramatic_finish blazing manga gold-white
+          bw = smoothstep(0.18, 0.34, lum);
+        } else if (uImpactStyle > 3.5) {
+          accentCol = vec3(0.22, 0.94, 0.52); // bw_emerald (Perfect Cell!)
+        } else if (uImpactStyle > 2.5) {
+          accentCol = vec3(0.22, 0.82, 1.0); // bw_cyan
         } else if (uImpactStyle > 1.5) {
-          accentCol = vec3(0.96, 0.24, 0.36); // bw_crimson
+          accentCol = vec3(0.98, 0.24, 0.36); // bw_crimson
         } else if (uImpactStyle > 0.5) {
           accentCol = vec3(0.95, 0.97, 1.0); // bw_ink
         }
         vec3 manga = mix(inkCol, paperCol, bw);
-        float hiAccent = clamp(edge * 0.85 + smoothstep(0.68, 0.96, lum) * 0.65 + radial * 0.18, 0.0, 1.0);
-        manga = mix(manga, accentCol, hiAccent * 0.55);
-        col = mix(col, manga, clamp(uImpactStrength, 0.0, 0.90));
+        float hiAccent = clamp(edge * 0.85 + smoothstep(0.66, 0.95, lum) * 0.65 + radial * 0.16 + mangaStreaks * 0.45, 0.0, 1.0);
+        manga = mix(manga, accentCol, hiAccent * 0.58);
+        col = mix(col, manga, clamp(uImpactStrength, 0.0, 0.92));
       }
 
       gl_FragColor = vec4(col, center.a);
@@ -334,7 +383,7 @@ export function createAAARenderPipeline({
     powerPreference: 'high-performance',
     stencil: false,
   });
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -465,9 +514,9 @@ export function createAAARenderPipeline({
 
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(window.innerWidth, window.innerHeight),
-    0.34,  // subtle strength
-    0.42,  // tight radius
-    1.15   // STRICT HDR threshold > 1.0: midtones NEVER glow!
+    0.32,  // crisp anime glow without washing out cel faces
+    0.40,  // tight radius
+    1.12   // STRICT HDR threshold > 1.10: midtones NEVER glow!
   );
   composer.addPass(bloomPass);
   composer.addPass(new OutputPass());
@@ -497,7 +546,7 @@ export function createAAARenderPipeline({
 
   function _applyFogAndExposureForMood(p) {
     if (!p) return;
-    const isDarkMood = currentMoodName === 'volcanic_namek' || currentMoodName === 'storm_noir';
+    const isDarkMood = currentMoodName === 'volcanic_namek' || currentMoodName === 'storm_noir' || currentMoodName === 'west_city_storm';
     if (comfortOptions.fogRelief) {
       scene.fog.density = p.fogDensity * 0.42;
       hemiLight.intensity = isDarkMood ? 1.28 : 1.08;
@@ -516,7 +565,7 @@ export function createAAARenderPipeline({
     finishPass.uniforms.uImpactStrength.value = 0.0;
   }
 
-  function triggerImpactFrame(durationMs = 85, style = 'bw_gold') {
+  function triggerImpactFrame(durationMs = 54, style = 'bw_gold') {
     if (comfortOptions.reducedFlash) {
       impactRemainingSec = 0.0;
       finishPass.uniforms.uImpactStrength.value = 0.0;
@@ -526,13 +575,17 @@ export function createAAARenderPipeline({
     // Photosensitivity safety cooldown: never strobe faster than 220ms
     if (nowMs - lastImpactAtMs < 220) return false;
     lastImpactAtMs = nowMs;
-    const clampedMs = Math.max(32, Math.min(140, Number(durationMs) || 85));
+    const clampedMs = Math.max(32, Math.min(130, Number(durationMs) || 54));
     impactDurationSec = clampedMs * 0.001;
     impactRemainingSec = impactDurationSec;
     const styleId = typeof style === 'number' ? style : (IMPACT_STYLE_MAP[style] ?? 0.0);
     finishPass.uniforms.uImpactStyle.value = styleId;
-    finishPass.uniforms.uImpactStrength.value = 0.86;
+    finishPass.uniforms.uImpactStrength.value = style === 'dramatic_finish' ? 0.90 : 0.84;
     return true;
+  }
+
+  function triggerDramaticImpactCut(durationMs = 88, style = 'dramatic_finish') {
+    return triggerImpactFrame(durationMs, style);
   }
 
   function setComfortOptions({ reducedFlash, fogRelief, baseFov } = {}) {
@@ -561,6 +614,7 @@ export function createAAARenderPipeline({
   function applyMood(nextMoodName) {
     const p = MOOD_PRESETS[nextMoodName];
     if (!p) return;
+    const moodChanged = nextMoodName !== currentMoodName;
     currentMoodName = nextMoodName;
     const e2 = THREE.MathUtils.degToRad(p.sunElevationDeg);
     const a2 = THREE.MathUtils.degToRad(p.sunAzimuthDeg);
@@ -580,18 +634,20 @@ export function createAAARenderPipeline({
     scene.fog.color.set(p.fogColor);
     _applyFogAndExposureForMood(p);
 
-    const freshEnv = new THREE.Scene();
-    freshEnv.add(skyMesh.clone());
-    const nextRT = pmrem.fromScene(freshEnv, 0.02);
-    scene.environment = nextRT.texture;
-    envRT.dispose();
-    envRT = nextRT;
+    if (moodChanged || !envRT) {
+      const freshEnv = new THREE.Scene();
+      freshEnv.add(skyMesh.clone());
+      const nextRT = pmrem.fromScene(freshEnv, 0.02);
+      scene.environment = nextRT.texture;
+      if (envRT) envRT.dispose();
+      envRT = nextRT;
+    }
   }
 
   window.addEventListener('resize', () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const curDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const curDpr = Math.min(window.devicePixelRatio || 1, 2.0);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(curDpr);
@@ -602,7 +658,7 @@ export function createAAARenderPipeline({
   });
 
   // 4. Automatic 60 FPS AdaptiveQualityGovernor (prevents 4K + SAO + Puddle lag spikes)
-  const maxNativeDpr = Math.min(window.devicePixelRatio || 1, 2.25);
+  const maxNativeDpr = Math.min(window.devicePixelRatio || 1, 2.0);
   const TIER_SPECS = {
     ultra: { dpr: maxNativeDpr, sao: Boolean(saoPass), bloom: true },
     high: { dpr: Math.min(maxNativeDpr, 1.75), sao: false, bloom: true },
@@ -726,6 +782,7 @@ export function createAAARenderPipeline({
     applyMood,
     setQualityTier,
     triggerImpactFrame,
+    triggerDramaticImpactCut,
     clearImpactFrame,
     setComfortOptions,
     getComfortOptions: () => ({ ...comfortOptions }),
@@ -1022,11 +1079,16 @@ export function createOpenWorldTerrain(scene, renderer, {
   waterLevel = -2.0,
   peakLevel = 20.0,
   flatTexturePrefix = null,
+  flatAlbedoUrl = null,
   cliffTexturePrefix = null,
   shoreColor = '#7d705c',
   flatColor = '#3f5e36',
   cliffColor = '#56595e',
   peakColor = '#d8dee6',
+  triplanarScale = 0.072,
+  macroScale = 0.019,
+  roughness = 0.86,
+  microContrast = 1.0,
 } = {}) {
   const geo = new THREE.PlaneGeometry(size, size, segments, segments);
   geo.rotateX(-Math.PI / 2);
@@ -1058,10 +1120,22 @@ export function createOpenWorldTerrain(scene, renderer, {
   geo.setAttribute('aBiome', new THREE.BufferAttribute(biomeWeights, 4));
 
   const loader = new THREE.TextureLoader();
-  const aniso = renderer.capabilities.getMaxAnisotropy();
-  const loadTile = (p, srgb = false) => {
+  const aniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
+  const loadTile = (p, srgb = false, fallbackUrl = null) => {
     if (!p) return null;
-    const t = loader.load(p);
+    const t = loader.load(
+      p,
+      undefined,
+      undefined,
+      () => {
+        if (fallbackUrl && fallbackUrl !== p) {
+          loader.load(fallbackUrl, (fb) => {
+            t.image = fb.image;
+            t.needsUpdate = true;
+          });
+        }
+      }
+    );
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = aniso;
@@ -1069,15 +1143,18 @@ export function createOpenWorldTerrain(scene, renderer, {
     return t;
   };
 
+  const fallbackFlatAlbedo = flatTexturePrefix ? `${flatTexturePrefix}_albedo.png` : null;
+  const primaryFlatAlbedo = flatAlbedoUrl || fallbackFlatAlbedo;
   const mat = new THREE.MeshStandardMaterial({
-    roughness: 0.84,
-    metalness: 0.04,
-    map: flatTexturePrefix ? loadTile(`${flatTexturePrefix}_albedo.png`, true) : null,
+    roughness,
+    metalness: 0.03,
+    map: primaryFlatAlbedo ? loadTile(primaryFlatAlbedo, true, fallbackFlatAlbedo) : null,
     normalMap: flatTexturePrefix ? loadTile(`${flatTexturePrefix}_normal.png`, false) : null,
     roughnessMap: flatTexturePrefix ? loadTile(`${flatTexturePrefix}_roughness.png`, false) : null,
   });
 
   const cliffTex = cliffTexturePrefix ? loadTile(`${cliffTexturePrefix}_albedo.png`, true) : null;
+  mat.userData.__extraDisposeTextures = cliffTex ? [cliffTex] : [];
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uShoreCol = { value: new THREE.Color(shoreColor) };
@@ -1087,6 +1164,9 @@ export function createOpenWorldTerrain(scene, renderer, {
     shader.uniforms.uCliffTex = { value: cliffTex };
     shader.uniforms.uHasCliffTex = { value: cliffTex ? 1.0 : 0.0 };
     shader.uniforms.uWaterLevel = { value: waterLevel };
+    shader.uniforms.uTriScale = { value: triplanarScale };
+    shader.uniforms.uMacroScale = { value: macroScale };
+    shader.uniforms.uMicroContrast = { value: microContrast };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1116,6 +1196,9 @@ export function createOpenWorldTerrain(scene, renderer, {
          uniform sampler2D uCliffTex;
          uniform float uHasCliffTex;
          uniform float uWaterLevel;
+         uniform float uTriScale;
+         uniform float uMacroScale;
+         uniform float uMicroContrast;
          varying vec4 vBiome;
          varying vec3 vTerrainWPos;
          varying vec3 vTerrainWNrm;
@@ -1129,44 +1212,99 @@ export function createOpenWorldTerrain(scene, renderer, {
            f = f * f * (3.0 - 2.0 * f);
            return mix(mix(terHash(i), terHash(i + vec2(1,0)), f.x),
                       mix(terHash(i + vec2(0,1)), terHash(i + vec2(1,1)), f.x), f.y);
+         }
+         float terFbm(vec2 p) {
+           float v = 0.0;
+           v += terNoise(p) * 0.56;
+           v += terNoise(p * 2.13 + vec2(17.3, 9.1)) * 0.29;
+           v += terNoise(p * 4.37 + vec2(-5.2, 23.7)) * 0.15;
+           return v;
          }`
       )
       .replace(
         '#include <map_fragment>',
-        `// Dual-scale macro anti-tiling + triplanar cliff projection
-         float macro = terNoise(vTerrainWPos.xz * 0.018) * 0.6 + terNoise(vTerrainWPos.xz * 0.075) * 0.4;
+        `// v17.0 World-Space Rotated Dual-Scale Macro-Noise Triplanar Blending (ZERO crack tiling!)
+         vec2 wpXZ = vTerrainWPos.xz;
+         float macroLow = terFbm(wpXZ * 0.011);
+         float macroMid = terNoise(wpXZ * 0.044 + vec2(macroLow * 2.1, -macroLow * 1.7));
+         float macroBlend = smoothstep(0.24, 0.78, macroLow * 0.65 + macroMid * 0.35);
+         float macroTone = mix(0.86, 1.13, macroLow * 0.72 + macroMid * 0.28);
+
+         // Two mutually rotated non-axis-aligned UV frames + organic domain warp break all square grid repetition!
+         vec2 uvWarp = vec2(macroLow - 0.5, macroMid - 0.5) * 0.42;
+         mat2 rotA = mat2(0.8660, -0.5000, 0.5000, 0.8660);
+         mat2 rotB = mat2(-0.6428, 0.7660, -0.7660, -0.6428);
+
          vec3 flatSample = uFlatCol;
          #ifdef USE_MAP
-           vec2 uvFine = vTerrainWPos.xz * 0.14;
-           vec2 uvMacro = vTerrainWPos.xz * 0.031 + vec2(0.37, 0.71);
-           flatSample = mix(texture2D(map, uvFine).rgb, texture2D(map, uvMacro).rgb, 0.38) * (uFlatCol * 1.65);
+           vec2 uvA = (rotA * wpXZ) * uTriScale + uvWarp;
+           vec2 uvB = (rotB * wpXZ) * uMacroScale + vec2(0.41, 0.73) - uvWarp * 0.65;
+           vec3 tapA = texture2D(map, uvA).rgb;
+           vec3 tapB = texture2D(map, uvB).rgb;
+           // Gentle 3-axis side projection on sloped banks prevents UV stretching along embankments
+           vec3 sideTap = texture2D(map, vec2(wpXZ.x + wpXZ.y, vTerrainWPos.y * 1.35) * (uTriScale * 0.85)).rgb;
+           float slopeSide = clamp(1.0 - abs(vTerrainWNrm.y), 0.0, 1.0);
+           vec3 flatTex = mix(mix(tapA, tapB, macroBlend * 0.68), sideTap, slopeSide * 0.42);
+           // Compress overly dark sand crack crevices on deserts, or enhance urban asphalt/rubble micro-contrast!
+           float flatLum = dot(flatTex, vec3(0.299, 0.587, 0.114));
+           if (uMicroContrast > 1.05) {
+             float gritA = terNoise(wpXZ * 0.72);
+             float gritB = terNoise(wpXZ * 2.15 + vec2(gritA * 1.4, -gritA * 1.2));
+             float cracks = smoothstep(0.66, 0.88, abs(terNoise(wpXZ * 0.42) - 0.5) * 2.0);
+             float fineGrit = gritA * 0.45 + gritB * 0.55;
+             flatTex = clamp((flatTex - 0.5) * uMicroContrast + 0.5, vec3(0.10), vec3(1.0));
+             flatTex *= mix(0.72, 1.28, fineGrit) * mix(1.0, 0.62, cracks * 0.65);
+           } else {
+             flatTex = mix(flatTex, mix(flatTex, vec3(max(flatLum, 0.44)), 0.32), smoothstep(0.32, 0.08, flatLum));
+           }
+           flatSample = flatTex * (uFlatCol * 1.56);
          #endif
 
          vec3 cliffSample = uCliffCol;
          if (uHasCliffTex > 0.5) {
            vec3 bf = pow(abs(vTerrainWNrm), vec3(4.0));
            bf /= max(bf.x + bf.y + bf.z, 1e-4);
-           vec3 cx = texture2D(uCliffTex, vTerrainWPos.zy * 0.11).rgb;
-           vec3 cy = texture2D(uCliffTex, vTerrainWPos.xz * 0.11).rgb;
-           vec3 cz = texture2D(uCliffTex, vTerrainWPos.xy * 0.11).rgb;
-           cliffSample = (cx * bf.x + cy * bf.y + cz * bf.z);
+           vec2 cUvX = (rotA * vTerrainWPos.zy) * 0.085 + uvWarp * 0.35;
+           vec2 cUvY = (rotB * vTerrainWPos.xz) * 0.075 + uvWarp * 0.35;
+           vec2 cUvZ = (rotA * vTerrainWPos.xy) * 0.085 - uvWarp * 0.35;
+           vec3 cx = texture2D(uCliffTex, cUvX).rgb;
+           vec3 cy = texture2D(uCliffTex, cUvY).rgb;
+           vec3 cz = texture2D(uCliffTex, cUvZ).rgb;
+           cliffSample = (cx * bf.x + cy * bf.y + cz * bf.z) * (uCliffCol * 1.48);
          }
 
+         // Smooth wet-bank shoreline gradient blending terrain cleanly into anime river/sea water!
+         float shoreElev = vTerrainWPos.y - uWaterLevel;
+         float dampBank = 1.0 - smoothstep(-0.35, 1.85, shoreElev);
+         vec3 shoreCol = mix(uShoreCol, flatSample * 0.86, smoothstep(-0.2, 2.2, shoreElev));
+         shoreCol *= mix(1.0, 0.78, dampBank * 0.85);
+
          vec3 biomeRgb =
-           uShoreCol * vBiome.x +
+           shoreCol * vBiome.x +
            flatSample * vBiome.y +
            cliffSample * vBiome.z +
-           uPeakCol * vBiome.w;
+           (uPeakCol * mix(0.88, 1.08, macroMid)) * vBiome.w;
 
-         diffuseColor.rgb *= biomeRgb * mix(0.82, 1.18, macro);`
+         diffuseColor.rgb *= biomeRgb * macroTone;`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+         {
+           float camD = length(cameraPosition - vTerrainWPos);
+           float farSmooth = smoothstep(26.0, 96.0, camD);
+           vec3 viewNUp = normalize((viewMatrix * vec4(vTerrainWNrm, 0.0)).xyz);
+           normal = normalize(mix(normal, viewNUp, farSmooth * 0.72));
+         }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         float shoreWet = 1.0 - smoothstep(uWaterLevel - 0.2, uWaterLevel + 1.6, vTerrainWPos.y);
-         roughnessFactor = mix(roughnessFactor, 0.11, clamp(shoreWet, 0.0, 0.9));`
+         float shoreWet = 1.0 - smoothstep(uWaterLevel - 0.25, uWaterLevel + 1.75, vTerrainWPos.y);
+         roughnessFactor = mix(roughnessFactor, 0.16, clamp(shoreWet, 0.0, 0.84));`
       );
   };
+  mat.customProgramCacheKey = () => `dbz-triplanar-terrain-v17-${flatAlbedoUrl || flatTexturePrefix || 'plain'}`;
 
   const terrain = new THREE.Mesh(geo, mat);
   terrain.receiveShadow = true;
@@ -1326,6 +1464,7 @@ export function enableWindFoliage(material, { windSpeed = 1.75, windStrength = 0
  */
 export function createCurved25DVistaBackdrop(scene, renderer, {
   skyDomeUrl = null,
+  skyDomeFallbackUrl = null,
   fogColor = '#8aa4c4',
   layers = [
     // Near-midground architectural/forest cutout arc (e.g. village rooftops, waterfall cliff, arches)
@@ -1343,7 +1482,19 @@ export function createCurved25DVistaBackdrop(scene, renderer, {
   const layerRecords = [];
 
   if (skyDomeUrl) {
-    const skyTex = loader.load(skyDomeUrl);
+    const skyTex = loader.load(
+      skyDomeUrl,
+      undefined,
+      undefined,
+      () => {
+        if (skyDomeFallbackUrl && skyDomeFallbackUrl !== skyDomeUrl) {
+          loader.load(skyDomeFallbackUrl, (fb) => {
+            skyTex.image = fb.image;
+            skyTex.needsUpdate = true;
+          });
+        }
+      }
+    );
     skyTex.colorSpace = THREE.SRGBColorSpace;
     skyTex.anisotropy = maxAniso;
     const skyGeo = new THREE.SphereGeometry(185, 48, 32);
@@ -1591,9 +1742,13 @@ export function scatterBiomeSpriteFoliage(scene, renderer, {
   maxScale = 1.45,
   windSpeed = 1.8,
   windStrength = 0.14,
-  alphaTest = 0.30,
+  alphaTest = 0.26,
   castShadow = true,
   seed = 4242,
+  colorTint = '#ffffff',
+  sssColor = 0x9ce868,
+  sssIntensity = 0.56,
+  sunlitLift = 0.18,
 } = {}) {
   const loader = new THREE.TextureLoader();
   const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
@@ -1608,20 +1763,25 @@ export function scatterBiomeSpriteFoliage(scene, renderer, {
     width: cardWidth,
     height: cardHeight,
     planes,
-    normalUpBias: 0.80,
+    normalUpBias: 0.86,
   });
 
+  const baseTint = new THREE.Color(colorTint);
   const mat = new THREE.MeshStandardMaterial({
+    color: baseTint,
     map: albedo,
     normalMap: normal,
+    emissive: baseTint.clone(),
+    emissiveMap: albedo,
+    emissiveIntensity: sunlitLift,
     alphaTest,
     alphaToCoverage: true,
-    roughness: 0.85,
-    metalness: 0.01,
+    roughness: 0.76,
+    metalness: 0.0,
     side: THREE.DoubleSide,
   });
   const windHook = windStrength > 0 ? enableWindFoliage(mat, { windSpeed, windStrength }) : null;
-  applyBacklitSubsurfaceScattering(mat, { sssColor: 0x7ee868, intensity: 0.44, power: 3.0 });
+  applyBacklitSubsurfaceScattering(mat, { sssColor, intensity: sssIntensity, power: 2.4 });
 
   const inst = new THREE.InstancedMesh(geo, mat, count);
   inst.castShadow = castShadow;
@@ -2786,7 +2946,7 @@ export function createDepthAwareWaterSurface(scene, {
         uniforms.uCamFar.value = activeCamera.far;
       }
       if (typeof window !== 'undefined') {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
         uniforms.uResolution.value.set(window.innerWidth * dpr, window.innerHeight * dpr);
       }
     },
@@ -3348,16 +3508,19 @@ export function enableCameraObstructionDither(scene, camera, {
     });
   };
 
+  const _focusScratch = new THREE.Vector3();
+  const _dirScratch = new THREE.Vector3();
+
   return {
     update(playerFocusPos, dt = 0.016) {
       if (!camera || !playerFocusPos) return;
-      const focus = new THREE.Vector3(playerFocusPos.x || 0, (playerFocusPos.y || 0) + 1.0, playerFocusPos.z || 0);
-      const dir = focus.clone().sub(camera.position);
-      const dist = dir.length();
+      _focusScratch.set(playerFocusPos.x || 0, (playerFocusPos.y || 0) + 1.0, playerFocusPos.z || 0);
+      _dirScratch.copy(_focusScratch).sub(camera.position);
+      const dist = _dirScratch.length();
       if (dist < 0.6) return;
-      dir.divideScalar(dist);
+      _dirScratch.divideScalar(dist);
 
-      raycaster.set(camera.position, dir);
+      raycaster.set(camera.position, _dirScratch);
       raycaster.far = Math.max(0.4, dist - 0.55);
       const hits = raycaster.intersectObjects(scene.children, true);
       const blockingNow = new Set();
@@ -3392,4 +3555,101 @@ export function enableCameraObstructionDither(scene, camera, {
       }
     },
   };
+}
+
+/**
+ * v17.0 Explicit GPU Geometry, Material & Texture Disposal Helper (Zero-Leak Biome Transitions!).
+ * Safely disposes every disposable GPU resource under `root` while honoring skip sets for shared
+ * cached GLB prop templates and pre-allocated persistent pools.
+ */
+const _TEX_PROP_KEYS = [
+  'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap',
+  'emissiveMap', 'alphaMap', 'bumpMap', 'displacementMap', 'envMap',
+];
+
+export function collectGpuResources(root, out = { geometries: new Set(), materials: new Set(), textures: new Set() }) {
+  if (!root || typeof root.traverse !== 'function') return out;
+  const trackMat = (m) => {
+    if (!m) return;
+    out.materials.add(m);
+    for (let i = 0; i < _TEX_PROP_KEYS.length; i++) {
+      const t = m[_TEX_PROP_KEYS[i]];
+      if (t && t.isTexture) out.textures.add(t);
+    }
+    if (Array.isArray(m.userData?.__extraDisposeTextures)) {
+      for (const t of m.userData.__extraDisposeTextures) {
+        if (t && t.isTexture) out.textures.add(t);
+      }
+    }
+    if (m.uniforms) {
+      for (const k of Object.keys(m.uniforms)) {
+        const val = m.uniforms[k]?.value;
+        if (val && val.isTexture) out.textures.add(val);
+      }
+    }
+  };
+  root.traverse((obj) => {
+    if (obj.geometry) out.geometries.add(obj.geometry);
+    if (obj.material) {
+      if (Array.isArray(obj.material)) obj.material.forEach(trackMat);
+      else trackMat(obj.material);
+    }
+    if (obj.customDepthMaterial) trackMat(obj.customDepthMaterial);
+  });
+  return out;
+}
+
+export function disposeObject3DResources(root, {
+  skipGeometries = new Set(),
+  skipMaterials = new Set(),
+  skipTextures = new Set(),
+} = {}) {
+  if (!root || typeof root.traverse !== 'function') return;
+  const seenGeo = new Set();
+  const seenMat = new Set();
+  const seenTex = new Set();
+
+  const disposeMat = (m) => {
+    if (!m || seenMat.has(m)) return;
+    seenMat.add(m);
+    for (let i = 0; i < _TEX_PROP_KEYS.length; i++) {
+      const t = m[_TEX_PROP_KEYS[i]];
+      if (t && t.isTexture && !seenTex.has(t) && !skipTextures.has(t)) {
+        seenTex.add(t);
+        try { t.dispose(); } catch (_) {}
+      }
+    }
+    if (Array.isArray(m.userData?.__extraDisposeTextures)) {
+      for (const t of m.userData.__extraDisposeTextures) {
+        if (t && t.isTexture && !seenTex.has(t) && !skipTextures.has(t)) {
+          seenTex.add(t);
+          try { t.dispose(); } catch (_) {}
+        }
+      }
+    }
+    if (m.uniforms) {
+      for (const k of Object.keys(m.uniforms)) {
+        const val = m.uniforms[k]?.value;
+        if (val && val.isTexture && !seenTex.has(val) && !skipTextures.has(val)) {
+          seenTex.add(val);
+          try { val.dispose(); } catch (_) {}
+        }
+      }
+    }
+    if (!skipMaterials.has(m) && typeof m.dispose === 'function') {
+      try { m.dispose(); } catch (_) {}
+    }
+  };
+
+  root.traverse((obj) => {
+    if (obj.geometry && !seenGeo.has(obj.geometry) && !skipGeometries.has(obj.geometry)) {
+      seenGeo.add(obj.geometry);
+      try { obj.geometry.dispose(); } catch (_) {}
+    }
+    if (obj.material) {
+      if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
+      else disposeMat(obj.material);
+    }
+    if (obj.customDepthMaterial) disposeMat(obj.customDepthMaterial);
+  });
 }

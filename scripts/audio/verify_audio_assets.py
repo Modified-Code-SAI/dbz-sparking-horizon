@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Automated Audio Signal Integrity, Acoustic Voice Naturalness & Manifest Verifier
-for Dragon Ball Z: Sparking Horizon (v16.0).
+Automated Audio Signal Integrity, 4-Tier Music Sync, Acoustic Voice Naturalness & Manifest Verifier
+for Dragon Ball Z: Sparking Horizon (v17.0 AAA Evolution).
 
 Verifies 100% of manifest .ogg assets decode cleanly, have zero NaN/Inf/clipping
 samples, meet RMS loudness targets, stay within total footprint limits, have exact
-matched durations on paired rhythm/lead music stems, AND enforces the v16.0
-Acoustic Voice Naturalness Gate on every character & announcer voice cue:
+matched durations across all 4 beat-synced vertical battle stems (neutral/exchange/
+sparking/climax) across all 6 arenas, verify all 8 speakers (7 fighters including
+Perfect Cell + Announcer), AND enforces the Acoustic Voice Naturalness Gate on every
+character & announcer voice cue:
   - avgRMS in [-21.5, -14.0] dBFS
   - spectralCentroid <= 1900 Hz (Piccolo <= 1450 Hz)
   - peak <= -1.5 dBFS
@@ -20,13 +22,38 @@ import numpy as np
 import soundfile as sf
 
 MANIFEST_PATH = os.path.join("assets", "audio", "manifest.json")
-MAX_TOTAL_MB = 12.0
+MAX_TOTAL_MB = 14.0
 
 VOICE_MIN_RMS_DB = -21.5
 VOICE_MAX_RMS_DB = -14.0
 VOICE_MAX_PEAK_DB = -1.5
 VOICE_MAX_CENTROID_HZ = 1900.0
 PICCOLO_MAX_CENTROID_HZ = 1450.0
+
+REQUIRED_SPEAKERS = ("goku", "vegeta", "piccolo", "frieza", "trunks", "gohan", "cell", "announcer")
+REQUIRED_ARENAS = ("wasteland", "namek", "tournament", "time_chamber", "cell_games", "west_city")
+REQUIRED_TIERS = ("neutral", "exchange", "sparking", "climax")
+REQUIRED_V17_SFX = (
+    "sparking_ignite",
+    "transform_tier2",
+    "revenge_counter_burst",
+    "dramatic_finish_boom",
+    "beam_charge_cell",
+    "cell_solar_kamehameha",
+    "shenron_summon_thunder",
+    "tile_shatter_marble",
+    "building_debris_crash",
+    "ui_manga_slash",
+    "ui_manga_confirm",
+    "ui_manga_back",
+    "ui_faceoff_clash",
+    "zone_wasteland_ambience",
+    "zone_namek_ambience",
+    "zone_tournament_ambience",
+    "zone_time_chamber_ambience",
+    "zone_cell_games_ambience",
+    "zone_west_city_ambience",
+)
 
 
 def resolve_rel(rel_path):
@@ -134,8 +161,13 @@ def main():
     music_durs = {}
     voice_stats = {}
 
+    sfx_map = manifest.get("sfx", {})
+    for req_sfx in REQUIRED_V17_SFX:
+        if req_sfx not in sfx_map:
+            errors.append(f"Missing required v17 SFX/ambience key in manifest: {req_sfx}")
+
     # 1. Verify SFX & Ambience
-    for key, rel in manifest.get("sfx", {}).items():
+    for key, rel in sfx_map.items():
         is_amb = "ambience" in key or "wind" in key or "ui_hover" in key
         info, err = audit_ogg(resolve_rel(rel), is_ambience=is_amb)
         if err:
@@ -144,8 +176,18 @@ def main():
             checked += 1
             total_bytes += info["bytes"]
 
-    # 2. Verify Music stems & stingers
-    for key, entry in manifest.get("music", {}).items():
+    # 2. Verify Music stems & stingers (including all 6 arenas x 4 beat-synced vertical tiers)
+    music_map = manifest.get("music", {})
+    for arena in REQUIRED_ARENAS:
+        if arena not in music_map:
+            errors.append(f"Missing required battle arena music suite: {arena}")
+            continue
+        tracks = music_map[arena].get("tracks", {})
+        for tier in REQUIRED_TIERS:
+            if tier not in tracks:
+                errors.append(f"MUSIC[{arena}] missing required 4-tier stem: {tier}")
+
+    for key, entry in music_map.items():
         durs = {}
         for stem, rel in entry.get("tracks", {}).items():
             info, err = audit_ogg(resolve_rel(rel), is_ambience=False)
@@ -156,13 +198,21 @@ def main():
                 total_bytes += info["bytes"]
                 durs[stem] = info["dur_s"]
         music_durs[key] = durs
-        if "rhythm" in durs and "lead" in durs:
-            delta_ms = abs(durs["rhythm"] - durs["lead"]) * 1000.0
-            if delta_ms > 10.0:
-                errors.append(f"MUSIC[{key}] rhythm/lead stem duration mismatch: {delta_ms:.2f} ms")
+        if len(durs) > 1:
+            vals = list(durs.values())
+            spread_ms = (max(vals) - min(vals)) * 1000.0
+            if spread_ms > 10.0:
+                errors.append(f"MUSIC[{key}] multi-tier stem duration mismatch: {spread_ms:.2f} ms")
 
-    # 3. Verify Voices + Acoustic Voice Naturalness Gate
-    for spk, cues in manifest.get("voices", {}).items():
+    # 3. Verify Voices (all 8 speakers including Perfect Cell) + Acoustic Voice Naturalness Gate
+    voices_map = manifest.get("voices", {})
+    for spk in REQUIRED_SPEAKERS:
+        if spk not in voices_map or len(voices_map[spk]) == 0:
+            errors.append(f"Missing required voice speaker bank: {spk}")
+    if "cell" in voices_map and len(voices_map["cell"]) < 24:
+        errors.append(f"VOICE[cell] has only {len(voices_map['cell'])} cues (expected >= 24)")
+
+    for spk, cues in voices_map.items():
         rmss, peaks, cents = [], [], []
         for cue, rel in cues.items():
             info, err = audit_ogg(resolve_rel(rel), is_voice=True, speaker=spk)
@@ -209,7 +259,7 @@ def main():
             print("  -", e)
         sys.exit(1)
 
-    print("PASS: All DBZ SFX, Music Stems, and Natural Voice assets verified with 0 errors!")
+    print("PASS: All DBZ v17.0 SFX, 6-Arena 4-Tier Music Stems, and 8-Speaker Natural Voice assets verified with 0 errors!")
 
 
 if __name__ == "__main__":

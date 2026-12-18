@@ -1,9 +1,62 @@
 /**
- * Tabbed Esc Pause, Custom Keybind Remapping, Independent 4-Bus Audio Mixer,
- * Graphics Quality, Accessibility (Colorblind, Subtitles, Camera, Rumble) & Training Settings Blade.
+ * Bold Manga-Panel Pause, Dual Control Presets (Standard vs. Classic Tenkaichi),
+ * Interactive Keybind Remapping, Independent 4-Bus Audio Mixer, Graphics Quality,
+ * Full Comfort Suite (FOV 54-82, Flash/Motion Relief, Fog Relief, Colorblind, Captions,
+ * Opt-In Free-Fly Pointer Lock) & Training Dojo Controls (v17.0).
  */
 
 import { DEFAULT_KEYBINDS, KEYBIND_LABELS, formatKeyCodeLabel } from '../input/inputManager.mjs';
+
+export const CONTROL_PRESET_SAVE_KEY = 'dbz_sparking_horizon_ctrl_preset_v1';
+
+export const CONTROL_PRESETS = Object.freeze({
+  standard: {
+    id: 'standard',
+    label: 'STANDARD (SPARKING)',
+    hint: 'SPACE Ascend · SHIFT Dash · E Charge Ki · F Guard/Vanish · R Transform · Q Ultimate',
+    binds: { ...DEFAULT_KEYBINDS },
+  },
+  classic_tenkaichi: {
+    id: 'classic_tenkaichi',
+    label: 'CLASSIC TENKAICHI',
+    hint: 'R/F Ascend-Dive · SPACE Dash · SHIFT Charge Ki · C Guard/Vanish · T Transform · Q Ultimate',
+    binds: {
+      moveForward: 'KeyW',
+      moveBack: 'KeyS',
+      moveLeft: 'KeyA',
+      moveRight: 'KeyD',
+      ascend: 'KeyR',
+      dive: 'KeyF',
+      dash: 'Space',
+      zBurst: 'KeyX',
+      kiCharge: 'ShiftLeft',
+      guardVanish: 'KeyC',
+      grab: 'KeyV',
+      special: 'KeyE',
+      superBeam: 'KeyQ',
+      awaken: 'KeyT',
+      lockOn: 'Tab',
+      tagNext: 'Digit1',
+      tagPrev: 'Digit2',
+      resetTraining: 'Backspace',
+    },
+  },
+});
+
+function loadSavedControlPreset() {
+  try {
+    const val = localStorage.getItem(CONTROL_PRESET_SAVE_KEY);
+    return val && CONTROL_PRESETS[val] ? val : 'standard';
+  } catch (_) {
+    return 'standard';
+  }
+}
+
+function saveControlPreset(id) {
+  try {
+    localStorage.setItem(CONTROL_PRESET_SAVE_KEY, id);
+  } catch (_) {}
+}
 
 export function buildSettingsBlade({
   audioSettings,
@@ -17,6 +70,7 @@ export function buildSettingsBlade({
   onFpsToggle,
   onA11yChange,
   onKeybindChange,
+  onControlPresetChange = () => {},
   onTrainingConfigChange,
   onResetTrainingPositions,
   synth,
@@ -28,42 +82,53 @@ export function buildSettingsBlade({
 
   let activeTab = 'controls';
   let activeQuality = 'auto';
+  let activePreset = loadSavedControlPreset();
   let listeningAction = null;
   let trainingState = { active: false, dummyBehavior: 'stand', autoRefillHp: true, autoRefillKi: true };
 
   wrap.innerHTML = `
     <div class="dbz-blade">
-      <div class="dbz-logo-title" style="font-size:23px;">PAUSED <span>&amp; OPTIONS</span></div>
+      <div class="dbz-logo-title" style="font-size:22px;">PAUSED <span>&amp; OPTIONS</span></div>
       <div class="dbz-mode-nav" style="grid-template-columns:repeat(3,1fr);">
         <button class="dbz-tab active" data-stab="controls">CONTROLS</button>
         <button class="dbz-tab" data-stab="audio">AUDIO</button>
-        <button class="dbz-tab" data-stab="display">DISPLAY &amp; A11Y</button>
+        <button class="dbz-tab" data-stab="display">COMFORT &amp; A11Y</button>
       </div>
 
       <div id="stab-controls" style="display:flex;flex-direction:column;gap:7px;">
         <div class="dbz-sec-label">
-          <span>KEYBIND REMAPPING (CLICK TO REBIND)</span>
-          <span id="dbz-gp-badge" style="color:var(--dbz-cyan);">KB+MOUSE</span>
+          <span>CONTROL SCHEME PRESET</span>
+          <span id="dbz-gp-badge" style="color:var(--dbz-gold-hi);">KB + MOUSE</span>
         </div>
-        <div style="font-size:10px;color:#94a3b8;">LMB = Rush / Hold Heavy · RMB = Ki / Shift+RMB = Beam · MMB = Special</div>
-        <div id="dbz-binds-list" style="display:flex;flex-direction:column;gap:4px;max-height:270px;overflow-y:auto;"></div>
-        <button class="dbz-btn sec" id="btn-reset-binds" type="button">RESET DEFAULT KEYBINDS</button>
+        <div class="dbz-pill-row" id="dbz-preset-pills">
+          <button class="dbz-pill gold ${activePreset === 'standard' ? 'active' : ''}" data-preset="standard" type="button">STANDARD</button>
+          <button class="dbz-pill gold ${activePreset === 'classic_tenkaichi' ? 'active' : ''}" data-preset="classic_tenkaichi" type="button">CLASSIC TENKAICHI</button>
+        </div>
+        <div id="dbz-preset-hint" style="font-size:9.5px;font-weight:700;color:#cbd5e1;padding:4px 8px;background:#10172b;border-left:3px solid var(--dbz-gold);">
+          ${CONTROL_PRESETS[activePreset].hint}
+        </div>
+        <div class="dbz-sec-label">
+          <span>KEYBIND REMAPPING (CLICK TO REBIND)</span>
+          <span style="color:#94a3b8;">ALT = TECH WHEEL</span>
+        </div>
+        <div id="dbz-binds-list" style="display:flex;flex-direction:column;gap:4px;max-height:228px;overflow-y:auto;"></div>
+        <button class="dbz-btn sec" id="btn-reset-binds" type="button">RESET PRESET DEFAULTS</button>
       </div>
 
       <div id="stab-audio" style="display:none;flex-direction:column;gap:10px;">
         <div class="dbz-sec-label">4-BUS STUDIO MIXER</div>
         ${[
-          ['master', 'MASTER', '#f59e0b', 0.85],
+          ['master', 'MASTER', '#f97316', 0.85],
           ['music', 'MUSIC', '#38bdf8', 0.82],
-          ['sfx', 'COMBAT SFX', '#f59e0b', 0.90],
+          ['sfx', 'COMBAT SFX', '#fde047', 0.90],
           ['voice', 'WARRIOR VOICES', '#a855f7', 0.78],
         ]
           .map(
             ([k, lbl, col, defVal]) => `
-          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:700;color:#e2e8f0;">
+          <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;font-weight:800;color:#e2e8f0;padding:5px 8px;background:#10172b;border:1.5px solid var(--dbz-ink);">
             <span style="width:110px;">${lbl}</span>
             <input data-aud="${k}" type="range" min="0" max="100" value="${Math.round((audioSettings[k] ?? defVal) * 100)}" style="flex:1;accent-color:${col};" />
-            <span data-aud-val="${k}" style="width:34px;text-align:right;color:${col};">${Math.round((audioSettings[k] ?? defVal) * 100)}%</span>
+            <span data-aud-val="${k}" style="width:36px;text-align:right;color:${col};">${Math.round((audioSettings[k] ?? defVal) * 100)}%</span>
           </label>
         `
           )
@@ -78,22 +143,22 @@ export function buildSettingsBlade({
             .join('')}
         </div>
 
-        <div class="dbz-sec-label">CAMERA &amp; COMFORT</div>
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#cbd5e1;">
+        <div class="dbz-sec-label">CAMERA &amp; COMFORT SUITE</div>
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:800;color:#cbd5e1;">
           <span style="width:112px;">BASE FOV</span>
-          <input id="a11y-base-fov" type="range" min="54" max="82" value="${Math.round(inputStore.a11y.baseFov ?? 62)}" style="flex:1;accent-color:#f59e0b;" />
-          <span id="a11y-fov-val" style="width:32px;text-align:right;color:#fde047;">${Math.round(inputStore.a11y.baseFov ?? 62)}DEG</span>
+          <input id="a11y-base-fov" type="range" min="54" max="82" value="${Math.round(inputStore.a11y.baseFov ?? 62)}" style="flex:1;accent-color:#f97316;" />
+          <span id="a11y-fov-val" style="width:36px;text-align:right;color:#fde047;">${Math.round(inputStore.a11y.baseFov ?? 62)}DEG</span>
         </label>
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#cbd5e1;">
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:800;color:#cbd5e1;">
           <span style="width:112px;">CAM SENSITIVITY</span>
           <input id="a11y-cam-sens" type="range" min="40" max="200" value="${Math.round((inputStore.a11y.cameraSensitivity ?? 1) * 100)}" style="flex:1;accent-color:#38bdf8;" />
         </label>
-        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:700;color:#cbd5e1;">
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;font-weight:800;color:#cbd5e1;">
           <span style="width:112px;">SCREEN SHAKE</span>
-          <input id="a11y-shake" type="range" min="0" max="100" value="${Math.round((inputStore.a11y.screenShake ?? 1) * 100)}" style="flex:1;accent-color:#f59e0b;" />
+          <input id="a11y-shake" type="range" min="0" max="100" value="${Math.round((inputStore.a11y.screenShake ?? 1) * 100)}" style="flex:1;accent-color:#f97316;" />
         </label>
 
-        <div class="dbz-sec-label">COLORBLIND PALETTE (SHAPE-SAFE)</div>
+        <div class="dbz-sec-label">COLORBLIND PALETTE (SHAPE-CODED)</div>
         <div class="dbz-pill-row" id="dbz-cb-pills">
           ${[
             ['none', 'STANDARD'],
@@ -105,18 +170,18 @@ export function buildSettingsBlade({
             .join('')}
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:3px;font-size:10px;font-weight:700;color:#cbd5e1;">
-          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-reduced-flash" ${inputStore.a11y.reducedFlash ? 'checked' : ''} style="accent-color:#f59e0b;" />FLASH RELIEF</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:3px;font-size:10px;font-weight:800;color:#cbd5e1;">
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-reduced-flash" ${inputStore.a11y.reducedFlash ? 'checked' : ''} style="accent-color:#f97316;" />FLASH / MOTION RELIEF</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-fog-relief" ${inputStore.a11y.fogRelief ? 'checked' : ''} style="accent-color:#38bdf8;" />FOG RELIEF</label>
-          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-ptr-lock" ${inputStore.a11y.pointerLockFreeFly ? 'checked' : ''} style="accent-color:#f59e0b;" />FREE-FLY LOCK</label>
-          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-subtitles" ${inputStore.a11y.subtitles ? 'checked' : ''} style="accent-color:#f59e0b;" />VOICE CAPTIONS</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-ptr-lock" ${inputStore.a11y.pointerLockFreeFly ? 'checked' : ''} style="accent-color:#f97316;" />FREE-FLY LOCK</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-subtitles" ${inputStore.a11y.subtitles ? 'checked' : ''} style="accent-color:#f97316;" />VOICE CAPTIONS</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-invert-y" ${inputStore.a11y.invertY ? 'checked' : ''} style="accent-color:#38bdf8;" />INVERT Y-AXIS</label>
-          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-rumble" ${inputStore.a11y.rumbleEnabled ? 'checked' : ''} style="accent-color:#f59e0b;" />PAD RUMBLE</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-rumble" ${inputStore.a11y.rumbleEnabled ? 'checked' : ''} style="accent-color:#f97316;" />PAD RUMBLE</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="dbz-fps-chk" ${showFpsOverlay ? 'checked' : ''} style="accent-color:#38bdf8;" />SHOW FPS</label>
         </div>
       </div>
 
-      <div id="dbz-training-pause-box" style="display:none;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid rgba(56,189,248,0.28);">
+      <div id="dbz-training-pause-box" style="display:none;flex-direction:column;gap:6px;padding-top:6px;border-top:2px solid var(--dbz-ink);">
         <div class="dbz-sec-label">TRAINING DOJO DUMMY</div>
         <div class="dbz-pill-row" id="dbz-dummy-pills">
           ${['stand', 'guard', 'auto_vanish', 'counter', 'active_cpu']
@@ -135,6 +200,24 @@ export function buildSettingsBlade({
       </div>
     </div>
   `;
+
+  const applyControlPreset = (presetId) => {
+    const preset = CONTROL_PRESETS[presetId] || CONTROL_PRESETS.standard;
+    activePreset = preset.id;
+    saveControlPreset(activePreset);
+    if (typeof inputStore.setControlPreset === 'function') {
+      inputStore.setControlPreset(activePreset);
+    } else {
+      inputStore.binds = { ...preset.binds };
+      inputStore.save();
+    }
+    wrap.querySelectorAll('[data-preset]').forEach((b) => b.classList.toggle('active', b.dataset.preset === activePreset));
+    const hintEl = wrap.querySelector('#dbz-preset-hint');
+    if (hintEl) hintEl.textContent = preset.hint;
+    onControlPresetChange(activePreset, inputStore.binds);
+    onKeybindChange(inputStore.binds);
+    renderBinds();
+  };
 
   const renderBinds = () => {
     const list = wrap.querySelector('#dbz-binds-list');
@@ -183,11 +266,16 @@ export function buildSettingsBlade({
     });
   });
 
+  wrap.querySelectorAll('[data-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      synth.confirm();
+      applyControlPreset(btn.dataset.preset);
+    });
+  });
+
   wrap.querySelector('#btn-reset-binds').addEventListener('click', () => {
     synth.confirm();
-    inputStore.resetBinds();
-    onKeybindChange(inputStore.binds);
-    renderBinds();
+    applyControlPreset(activePreset);
   });
 
   wrap.querySelectorAll('[data-aud]').forEach((inp) => {
@@ -281,6 +369,8 @@ export function buildSettingsBlade({
 
   return {
     el: wrap,
+    getControlPreset: () => activePreset,
+    setControlPreset: applyControlPreset,
     setTrainingVisible(visible, dummyBeh = 'stand') {
       trainingState.active = Boolean(visible);
       trainingState.dummyBehavior = dummyBeh;

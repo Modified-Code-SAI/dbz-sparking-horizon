@@ -1,15 +1,14 @@
 /**
- * AAA Dual Semi-Open-World 3D DBZ Zones (`Gizard Wasteland` & `Planet Namek`) — Plate 01..03 Parity.
+ * AAA 6-Biome Semi-Open-World 3D DBZ Zones (`Gizard Wasteland`, `Planet Namek`,
+ * `World Tournament`, `Hyperbolic Time Chamber`, `Cell Games Ring`, `Ruined West City`).
  *
- * Upgrades:
- *  - Custom GLSL Stylized Anime Canyon Water Shader with exact per-vertex depth gradients,
- *    animated crisp white shoreline foam bands, scrolling dual-layer Voronoi caustics,
- *    sun specular sparkles, and dynamic flight-wake ripples driven by `ReactiveWaterAndFieldSim`!
- *  - Zero flat cardboard rock cutout cards on Gizard Wasteland — replaced by real sculpted 3D
- *    monolithic sandstone rock outcrops (`prop_wasteland_outcrop.glb`) + Hunyuan3D sculpted
- *    canyon stone arches (`prop_wasteland_rock_arch.glb`), hoodoo mesa pillars, and Namekian Ajisa trees!
- *  - Volumetric diagonal anime sun god-ray light shafts (matching Plate 02!) + drifting sunlit dust motes!
- *  - Seamless 360-degree mirrored horizon vista with zero sky slits or faint top bands!
+ * v17.0 Upgrades:
+ *  - World-space rotated dual-scale triplanar + macro-noise terrain blending eliminating
+ *    Wasteland crack tiling (`wasteland_sand_clean.png` + graceful fallback)
+ *  - Soft feathered depth-aware anime canyon river / Namek sea shoreline blending
+ *  - Full 3D biomes for `cell_games` (sculpted marble ring + jagged spires + cerulean canyon)
+ *    and `west_city` (shattered Capsule Corp towers + cracked highway archways + ember motes + storm sky)
+ *  - Explicit GPU geometry/material/texture disposal on biome transitions (0 leaks across 100 restarts!)
  */
 
 import * as THREE from 'three';
@@ -19,10 +18,14 @@ import {
   applyTerrainSkirtBlend,
   enableAtmosphericHeightFogAndClouds,
   enableCameraObstructionDither,
+  collectGpuResources,
+  disposeObject3DResources,
 } from './aaa_render_kernel.mjs';
 import {
   buildTournamentArenaDetails,
   buildTimeChamberDetails,
+  buildCellGamesArenaDetails,
+  buildWestCityArenaDetails,
   scatterZoneFoliage,
   createZoneAtmosphereMotes,
   applyNamekTreeSSS,
@@ -158,12 +161,14 @@ function createAnimeWaterMaterial(isNamek, depthTex, waterSpan = 460.0) {
         float glint = smoothstep(0.42, 0.78, spec) * sparkleMask;
         float fres = pow(1.0 - max(dot(N, V), 0.0), 3.8);
 
-        vec3 col = mix(waterCol, uFoamColor, totalFoam);
+        // Soft organic shoreline feather into dampened sandy banks (eliminates hard polygon waterlines!)
+        float shoreFade = smoothstep(-0.04, 0.22, depth);
+        float shallowTint = 1.0 - smoothstep(0.0, 0.55, depth);
+        vec3 col = mix(waterCol, uFoamColor, totalFoam * (0.78 + shallowTint * 0.22));
         col += uCausticTint * fres * 0.55;
         col += vec3(0.95, 0.94, 0.86) * glint * 0.28;
 
-        float shoreFade = smoothstep(-0.02, 0.08, depth);
-        float alpha = clamp(mix(0.76, 0.95, depthT) + totalFoam * 0.14, 0.0, 0.96) * shoreFade;
+        float alpha = clamp(mix(0.62, 0.94, depthT) + totalFoam * 0.16, 0.0, 0.96) * shoreFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -259,31 +264,59 @@ function createScorchedCraterTexture(size = 256) {
   const cy = size * 0.5;
   ctx.clearRect(0, 0, size, size);
 
-  // Dark scorched center bowl + warm terracotta rim
-  const grad = ctx.createRadialGradient(cx, cy, size * 0.04, cx, cy, size * 0.48);
-  grad.addColorStop(0.0, 'rgba(18, 12, 10, 0.92)');
-  grad.addColorStop(0.36, 'rgba(34, 22, 16, 0.78)');
-  grad.addColorStop(0.68, 'rgba(62, 38, 24, 0.44)');
-  grad.addColorStop(0.88, 'rgba(92, 58, 34, 0.16)');
-  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  // Soft feathered warm charcoal / weathered stone scorch bowl (alpha <= 0.58, ground-integrated on marble & asphalt!)
+  const grad = ctx.createRadialGradient(cx, cy, size * 0.02, cx, cy, size * 0.48);
+  grad.addColorStop(0.0, 'rgba(38, 32, 30, 0.56)');
+  grad.addColorStop(0.28, 'rgba(54, 45, 40, 0.44)');
+  grad.addColorStop(0.54, 'rgba(78, 65, 55, 0.24)');
+  grad.addColorStop(0.78, 'rgba(104, 88, 74, 0.09)');
+  grad.addColorStop(1.0, 'rgba(110, 96, 82, 0.0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(cx, cy, size * 0.48, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sharp anime radial blast fracture cracks!
-  ctx.strokeStyle = 'rgba(10, 8, 8, 0.85)';
-  ctx.lineWidth = 2.6;
-  for (let i = 0; i < 16; i++) {
-    const ang = (i / 16) * Math.PI * 2 + (i % 3) * 0.08;
-    const len = size * (0.28 + (i % 4) * 0.048);
+  // Subtle broken-stone rubble & dust rim mottling (soft low-alpha organic specks around crater lip)
+  for (let i = 0; i < 26; i++) {
+    const a = (i * 2.399963) % (Math.PI * 2);
+    const dist = size * (0.20 + ((i * 37) % 19) * 0.011);
+    const rx = size * (0.018 + (i % 4) * 0.008);
+    const ry = rx * (0.55 + (i % 3) * 0.22);
+    ctx.save();
+    ctx.translate(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist);
+    ctx.rotate(a + (i % 5) * 0.35);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(96, 82, 68, 0.16)' : 'rgba(42, 36, 34, 0.18)';
     ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(ang) * size * 0.06, cy + Math.sin(ang) * size * 0.06);
-    const midAng = ang + ((i % 2 === 0 ? 1 : -1) * 0.11);
-    ctx.lineTo(cx + Math.cos(midAng) * len * 0.56, cy + Math.sin(midAng) * len * 0.56);
-    ctx.lineTo(cx + Math.cos(ang) * len, cy + Math.sin(ang) * len);
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Delicate tapered hairline rock fractures strictly inside the feathered scorch bowl (ZERO harsh black spider-web spikes!)
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2 + (i % 3) * 0.16;
+    const len = size * (0.20 + (i % 3) * 0.055);
+    const x0 = cx + Math.cos(ang) * size * 0.04;
+    const y0 = cy + Math.sin(ang) * size * 0.04;
+    const midAng = ang + ((i % 2 === 0 ? 1 : -1) * 0.14);
+    const x1 = cx + Math.cos(midAng) * len * 0.54;
+    const y1 = cy + Math.sin(midAng) * len * 0.54;
+    const x2 = cx + Math.cos(ang + (i % 2 === 0 ? -0.07 : 0.07)) * len;
+    const y2 = cy + Math.sin(ang + (i % 2 === 0 ? -0.07 : 0.07)) * len;
+    const lineGrad = ctx.createLinearGradient(x0, y0, x2, y2);
+    lineGrad.addColorStop(0.0, 'rgba(34, 30, 30, 0.34)');
+    lineGrad.addColorStop(0.65, 'rgba(48, 42, 38, 0.18)');
+    lineGrad.addColorStop(1.0, 'rgba(64, 56, 48, 0.0)');
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = 1.15;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.lineTo(x2, y2);
     ctx.stroke();
   }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -298,6 +331,10 @@ const PROP_URLS = {
   shatter_chunk: './assets/models/prop_shatter_rock_chunk.glb',
   tournament_arch: './assets/models/prop_tournament_arch.glb',
   time_chamber_dome: './assets/models/prop_time_chamber_dome.glb',
+  cell_games_ring: './assets/models/prop_cell_games_ring.glb',
+  cell_games_spire: './assets/models/prop_cell_games_spire.glb',
+  west_city_tower: './assets/models/prop_west_city_tower.glb',
+  west_city_archway: './assets/models/prop_west_city_archway.glb',
 };
 
 const ZONE_PROP_KEYS = {
@@ -305,6 +342,8 @@ const ZONE_PROP_KEYS = {
   namek: ['namek_crag_spire', 'namek_ajisa_tree', 'mesa_pillar', 'shatter_chunk'],
   tournament: ['tournament_arch', 'wasteland_outcrop', 'shatter_chunk'],
   time_chamber: ['time_chamber_dome', 'wasteland_outcrop', 'shatter_chunk'],
+  cell_games: ['cell_games_ring', 'cell_games_spire', 'mesa_pillar', 'wasteland_outcrop', 'shatter_chunk'],
+  west_city: ['west_city_tower', 'west_city_archway', 'wasteland_outcrop', 'mesa_pillar', 'shatter_chunk'],
 };
 
 export class DBZWorldZones {
@@ -313,6 +352,8 @@ export class DBZWorldZones {
     this.renderer = renderer;
     this.gltfLoader = gltfLoader;
     this.activeZoneId = 'wasteland';
+    this._builtZoneId = null;
+    this._lastFormCtx = null;
     this.zoneGroup = new THREE.Group();
     this.zoneGroup.name = 'DBZ_ActiveZoneGroup';
     scene.add(this.zoneGroup);
@@ -323,8 +364,11 @@ export class DBZWorldZones {
     this.dustMotes = null;
     this.moteField = null;
     this.foliageRig = null;
+    this.cellGamesCtrl = null;
+    this.westCityCtrl = null;
     this.heightFogCtrl = null;
     this.obstructionDither = null;
+    this.reducedFlash = false;
     this.texLoader = new THREE.TextureLoader();
     this.volcanicApplied = false;
     this.scorchedCraterApplied = false;
@@ -357,7 +401,7 @@ export class DBZWorldZones {
     const sharedCraterMat = new THREE.MeshBasicMaterial({
       map: this.craterTex,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.60,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -422,10 +466,57 @@ export class DBZWorldZones {
     return this.preloadZoneProps(zoneId);
   }
 
+  setReducedFlash(enabled) {
+    this.reducedFlash = Boolean(enabled);
+  }
+
+  _collectProtectedGpuSets() {
+    const protectedRes = { geometries: new Set(), materials: new Set(), textures: new Set() };
+    collectGpuResources(this.craterGroup, protectedRes);
+    if (this.hazardsRig?.root) collectGpuResources(this.hazardsRig.root, protectedRes);
+    for (const k of Object.keys(this.propTemplates)) {
+      const tmpl = this.propTemplates[k];
+      if (tmpl) collectGpuResources(tmpl, protectedRes);
+    }
+    return {
+      skipGeometries: protectedRes.geometries,
+      skipMaterials: protectedRes.materials,
+      skipTextures: protectedRes.textures,
+    };
+  }
+
+  _disposeActiveZoneGpuResources() {
+    // Detach persistent pre-allocated pools BEFORE disposing zone-specific GPU memory!
+    if (this.craterGroup.parent === this.zoneGroup) this.zoneGroup.remove(this.craterGroup);
+    if (this.hazardsRig?.root && this.hazardsRig.root.parent === this.zoneGroup) {
+      this.zoneGroup.remove(this.hazardsRig.root);
+    }
+    const skip = this._collectProtectedGpuSets();
+    disposeObject3DResources(this.zoneGroup, skip);
+    while (this.zoneGroup.children.length > 0) {
+      this.zoneGroup.remove(this.zoneGroup.children[0]);
+    }
+    if (this.vistaBackdrop?.group) {
+      disposeObject3DResources(this.vistaBackdrop.group, skip);
+      this.scene.remove(this.vistaBackdrop.group);
+      this.vistaBackdrop = null;
+    }
+    if (this.cutoutCards?.mesh) {
+      disposeObject3DResources(this.cutoutCards.mesh, skip);
+      this.scene.remove(this.cutoutCards.mesh);
+      this.cutoutCards = null;
+    }
+    this.obstructionDither = null;
+    this.cellGamesCtrl = null;
+    this.westCityCtrl = null;
+  }
+
   _buildZoneFormationContext(zoneId) {
     const isNamek = zoneId === 'namek';
     const isTournament = zoneId === 'tournament';
     const isTimeChamber = zoneId === 'time_chamber';
+    const isCellGames = zoneId === 'cell_games';
+    const isWestCity = zoneId === 'west_city';
     const waterY = getWaterLevel(zoneId);
     const namekRockMatCache = new Map();
     const getNamekTintedMat = (srcMat) => {
@@ -434,6 +525,16 @@ export class DBZWorldZones {
       const cloned = srcMat.clone();
       if (cloned.color) cloned.color.set('#58c9b4');
       namekRockMatCache.set(srcMat.uuid, cloned);
+      return cloned;
+    };
+    const urbanRockMatCache = new Map();
+    const getUrbanTintedMat = (srcMat) => {
+      if (!srcMat) return srcMat;
+      if (urbanRockMatCache.has(srcMat.uuid)) return urbanRockMatCache.get(srcMat.uuid);
+      const cloned = srcMat.clone();
+      if (cloned.color) cloned.color.set('#7a8290');
+      if (cloned.roughness !== undefined) cloned.roughness = Math.max(0.72, cloned.roughness);
+      urbanRockMatCache.set(srcMat.uuid, cloned);
       return cloned;
     };
     const marbleMat = (isTournament || isTimeChamber)
@@ -449,19 +550,50 @@ export class DBZWorldZones {
       marbleMat.map.wrapS = marbleMat.map.wrapT = THREE.RepeatWrapping;
       marbleMat.map.repeat.set(2, 2);
     }
-    return { isNamek, isTournament, isTimeChamber, waterY, getNamekTintedMat, marbleMat };
+    return { isNamek, isTournament, isTimeChamber, isCellGames, isWestCity, waterY, getNamekTintedMat, getUrbanTintedMat, marbleMat };
   }
 
   _placeFormations(zoneId, destructionSys, ctx) {
     if (!destructionSys?.formations) return false;
-    const { isNamek, isTournament, isTimeChamber, waterY, getNamekTintedMat, marbleMat } = ctx;
+    const { isNamek, isTournament, isTimeChamber, isCellGames, isWestCity, waterY, getNamekTintedMat, getUrbanTintedMat, marbleMat } = ctx;
     let missingAny = false;
 
     for (const form of destructionSys.formations) {
-      if (this.formationMeshes.has(form.id)) continue;
+      const existingMesh = this.formationMeshes.get(form.id);
+      if (existingMesh && !existingMesh.userData._isFallbackProp) continue;
       let tmpl;
+      let usedFallback = false;
+      let usedUrbanFallback = false;
       if (form.kind === 'sandstone_outcrop') {
         tmpl = this.propTemplates.wasteland_outcrop || this.propTemplates.shatter_chunk || this.propTemplates.mesa_pillar;
+      } else if (form.kind === 'cell_games_ring' && form.id === 'cell_games_hero_landmark') {
+        // The sculpted square marble ring itself sits cleanly centered at (0,0,0) via buildCellGamesArenaDetails;
+        // place the iconic towering northern canyon monolith spire behind the ring at z=-28 (Plate 03 parity!)
+        tmpl = this.propTemplates.cell_games_spire || this.propTemplates.mesa_pillar;
+        if (!this.propTemplates.cell_games_spire) {
+          missingAny = true;
+          usedFallback = true;
+        }
+      } else if (form.kind === 'cell_games_spire') {
+        tmpl = this.propTemplates.cell_games_spire || this.propTemplates.mesa_pillar;
+        if (!this.propTemplates.cell_games_spire) {
+          missingAny = true;
+          usedFallback = true;
+        }
+      } else if (form.kind === 'west_city_tower') {
+        tmpl = this.propTemplates.west_city_tower || this.propTemplates.mesa_pillar;
+        if (!this.propTemplates.west_city_tower) {
+          missingAny = true;
+          usedFallback = true;
+          usedUrbanFallback = true;
+        }
+      } else if (form.kind === 'west_city_archway') {
+        tmpl = this.propTemplates.west_city_archway || this.propTemplates.rock_arch || this.propTemplates.wasteland_outcrop;
+        if (!this.propTemplates.west_city_archway) {
+          missingAny = true;
+          usedFallback = true;
+          usedUrbanFallback = true;
+        }
       } else {
         tmpl = this.propTemplates[form.kind];
         if (!tmpl && (form.kind === 'tournament_arch' || form.kind === 'time_chamber_dome' || form.kind === 'namek_crag_spire' || form.kind === 'namek_ajisa_tree')) {
@@ -474,7 +606,14 @@ export class DBZWorldZones {
         missingAny = true;
         continue;
       }
+      // If we already placed a fallback and still only have a fallback, don't churn; if real GLB arrived, swap cleanly!
+      if (existingMesh && usedFallback) continue;
+      if (existingMesh) {
+        this.zoneGroup.remove(existingMesh);
+        this.formationMeshes.delete(form.id);
+      }
       const inst = tmpl.clone(true);
+      inst.userData._isFallbackProp = usedFallback;
       if (form.kind === 'tournament_arch') {
         inst.traverse((o) => {
           if (o.isMesh && o.material) {
@@ -525,10 +664,18 @@ export class DBZWorldZones {
               : getNamekTintedMat(o.material);
           }
         });
+      } else if (isWestCity && (form.kind === 'sandstone_outcrop' || usedUrbanFallback)) {
+        inst.traverse((o) => {
+          if (o.isMesh && o.material) {
+            o.material = Array.isArray(o.material)
+              ? o.material.map(getUrbanTintedMat)
+              : getUrbanTintedMat(o.material);
+          }
+        });
       }
       // Technique 3: Ground-to-Prop Terrain Skirt Blending (eliminates 90-deg rock-to-ground creases!)
-      const skirtHex = isTimeChamber ? '#eef2f6' : isTournament ? '#5cb864' : isNamek ? '#3ec786' : '#c9804c';
-      const skirtSec = isTimeChamber ? '#dce3ec' : isTournament ? '#3f8a48' : isNamek ? '#2b8f8c' : '#9c5228';
+      const skirtHex = isTimeChamber ? '#eef2f6' : isTournament ? '#5cb864' : isNamek ? '#3ec786' : isWestCity ? '#5a606c' : isCellGames ? '#d49a68' : '#c9804c';
+      const skirtSec = isTimeChamber ? '#dce3ec' : isTournament ? '#3f8a48' : isNamek ? '#2b8f8c' : isWestCity ? '#3f444f' : isCellGames ? '#a6683c' : '#9c5228';
       inst.traverse((o) => {
         if (o.isMesh && o.material) {
           const ms = Array.isArray(o.material) ? o.material : [o.material];
@@ -569,23 +716,48 @@ export class DBZWorldZones {
     return missingAny;
   }
 
+  _resetActiveZoneInPlace(destructionSys) {
+    // Fast zero-allocation in-place reset for same-zone `restartGame()` (strict 0 geom / 0 tex delta across 100 restarts!)
+    this.resetScorchedCraterLook();
+    this.resetVolcanicNamekLook();
+    this.clearDebris();
+    this.craterCursor = 0;
+    this.volcanicApplied = false;
+    this.scorchedCraterApplied = false;
+    if (destructionSys?.formations) {
+      for (const form of destructionSys.formations) {
+        const m = this.formationMeshes.get(form.id);
+        if (!m) continue;
+        m.visible = form.intact && !m.userData.lookdevHidden;
+        m.position.set(
+          m.userData.baseX ?? form.pos.x,
+          m.userData.baseY ?? (form.pos.y - 0.65),
+          m.userData.baseZ ?? form.pos.z
+        );
+      }
+      if (this._lastFormCtx) {
+        this._placeFormations(this.activeZoneId, destructionSys, this._lastFormCtx);
+      }
+    }
+  }
+
   buildZone(zoneId, destructionSys) {
+    // If rebuilding the exact same biome (e.g. `restartGame()` 100x loop), reset cleanly in-place with 0 GPU allocs/disposals!
+    if (this._builtZoneId === zoneId && this.zoneGroup.children.length > 0) {
+      this._resetActiveZoneInPlace(destructionSys);
+      return;
+    }
+
     // Always restore any scorched/volcanic material tints BEFORE tearing down or rebuilding props!
     this.resetScorchedCraterLook();
     this.resetVolcanicNamekLook();
     this.activeZoneId = zoneId;
+    this._builtZoneId = zoneId;
     const buildSeq = ++this._activeBuildSeq;
-    while (this.zoneGroup.children.length > 0) {
-      this.zoneGroup.remove(this.zoneGroup.children[0]);
-    }
-    if (this.vistaBackdrop?.group) {
-      this.scene.remove(this.vistaBackdrop.group);
-      this.vistaBackdrop = null;
-    }
-    if (this.cutoutCards?.mesh) {
-      this.scene.remove(this.cutoutCards.mesh);
-      this.cutoutCards = null;
-    }
+
+    // v17.0 Explicit Zero-Leak GPU Disposal on every cross-biome transition!
+    this._disposeActiveZoneGpuResources();
+
     this.formationMeshes.clear();
     this.damageShakes.clear();
     this.clutterMeshes = [];
@@ -602,10 +774,13 @@ export class DBZWorldZones {
     const isNamek = zoneId === 'namek';
     const isTournament = zoneId === 'tournament';
     const isTimeChamber = zoneId === 'time_chamber';
+    const isCellGames = zoneId === 'cell_games';
+    const isWestCity = zoneId === 'west_city';
+    const isDryZone = isTournament || isTimeChamber || isCellGames || isWestCity;
     const waterY = getWaterLevel(zoneId);
     this.waterBaseY = waterY;
 
-    // 1. Analytical 480m x 480m Semi-Open-World Terrain matched to each of the 4 iconic DBZ arenas!
+    // 1. Analytical 480m x 480m Semi-Open-World Triplanar Terrain across all 6 iconic DBZ biomes!
     const terGroup = new THREE.Group();
     const terrainCfg = isTimeChamber
       ? {
@@ -616,6 +791,8 @@ export class DBZWorldZones {
           flatColor: '#f8fafc',
           cliffColor: '#e2e8f0',
           peakColor: '#ffffff',
+          triplanarScale: 0.11,
+          macroScale: 0.032,
         }
       : isTournament
         ? {
@@ -626,6 +803,8 @@ export class DBZWorldZones {
             flatColor: '#4caf5d',
             cliffColor: '#dfd3bc',
             peakColor: '#f3ebd8',
+            triplanarScale: 0.08,
+            macroScale: 0.022,
           }
         : isNamek
           ? {
@@ -636,35 +815,83 @@ export class DBZWorldZones {
               flatColor: '#48cc82',
               cliffColor: '#2b8f8c',
               peakColor: '#7ee4b6',
+              triplanarScale: 0.075,
+              macroScale: 0.021,
             }
-          : {
-              flatTexturePrefix: './assets/textures/wasteland_sandstone',
-              cliffTexturePrefix: './assets/textures/wasteland_mesa_cliff',
-              peakLevel: 24.0,
-              shoreColor: '#d6a06e',
-              flatColor: '#d48d57',
-              cliffColor: '#a45735',
-              peakColor: '#e6b684',
-            };
+          : isCellGames
+            ? {
+                flatAlbedoUrl: './assets/textures/wasteland_sand_clean.png',
+                flatTexturePrefix: './assets/textures/wasteland_sandstone',
+                cliffTexturePrefix: './assets/textures/wasteland_mesa_cliff',
+                peakLevel: 22.0,
+                shoreColor: '#d9aa76',
+                flatColor: '#dba068',
+                cliffColor: '#b0643b',
+                peakColor: '#ecc290',
+                triplanarScale: 0.064,
+                macroScale: 0.017,
+              }
+            : isWestCity
+              ? {
+                  flatAlbedoUrl: './assets/textures/west_city_asphalt.png',
+                  flatTexturePrefix: './assets/textures/tournament_tile',
+                  cliffTexturePrefix: './assets/textures/wasteland_mesa_cliff',
+                  peakLevel: 16.0,
+                  shoreColor: '#a49d90',
+                  flatColor: '#b4ada0',
+                  cliffColor: '#c9804e',
+                  peakColor: '#e8bc8e',
+                  triplanarScale: 0.145,
+                  macroScale: 0.042,
+                  roughness: 0.86,
+                  microContrast: 1.95,
+                }
+              : {
+                  flatAlbedoUrl: './assets/textures/wasteland_sand_clean.png',
+                  flatTexturePrefix: './assets/textures/wasteland_sandstone',
+                  cliffTexturePrefix: './assets/textures/wasteland_mesa_cliff',
+                  peakLevel: 24.0,
+                  shoreColor: '#d6a06e',
+                  flatColor: '#d8965e',
+                  cliffColor: '#a85b38',
+                  peakColor: '#e8bc8a',
+                  triplanarScale: 0.062,
+                  macroScale: 0.017,
+                };
+    // For `cell_games`, recess visual canyon sand cleanly to y=0 beneath the 36m x 36m marble podium
+    // so orange dirt NEVER bleeds through the raised y=2.42m travertine marble deck!
+    const visualHeightFn = isCellGames
+      ? (x, z) => {
+          const cheb = Math.max(Math.abs(x), Math.abs(z));
+          const h = sampleTerrainHeight('cell_games', x, z);
+          if (cheb <= 18.8) return -0.15;
+          if (cheb < 20.6) {
+            const t = (cheb - 18.8) / 1.8;
+            const s = t * t * (3.0 - 2.0 * t);
+            return -0.15 * (1.0 - s) + h * s;
+          }
+          return h;
+        }
+      : (x, z) => sampleTerrainHeight(zoneId, x, z);
     const { terrain } = createOpenWorldTerrain(terGroup, this.renderer, {
       size: 480,
       segments: 184,
-      heightFn: (x, z) => sampleTerrainHeight(zoneId, x, z),
+      heightFn: visualHeightFn,
       waterLevel: waterY,
       ...terrainCfg,
     });
     terrain.name = `Terrain_${zoneId}`;
-    const texRep = isTimeChamber ? 54 : zoneId === 'wasteland' ? 52 : 38;
-    const nScale = isTimeChamber ? 0.55 : zoneId === 'wasteland' ? 3.85 : 3.25;
+    const texRep = isTimeChamber ? 54 : (zoneId === 'wasteland' || isCellGames) ? 28 : isWestCity ? 56 : 34;
+    const nScale = isTimeChamber ? 0.45 : (zoneId === 'wasteland' || isCellGames) ? 1.05 : isWestCity ? 3.10 : 2.15;
     if (terrain.material?.map) terrain.material.map.repeat.set(texRep, texRep);
     if (terrain.material?.normalMap) terrain.material.normalMap.repeat.set(texRep, texRep);
     if (terrain.material?.normalScale) terrain.material.normalScale.set(nScale, nScale);
     this.zoneGroup.add(terGroup);
 
-    // 2. Stylized Anime GLSL Canyon River / Planet Namek Sea (skipped inside dry Tournament / Time Chamber)
+    // 2. Stylized Anime GLSL Canyon River / Planet Namek Sea (skipped inside dry arenas)
     this.waterMesh = null;
     this.waterMat = null;
-    if (!isTournament && !isTimeChamber) {
+    if (!isDryZone) {
       const waterSpan = 460;
       const waterGeo = new THREE.PlaneGeometry(waterSpan, waterSpan, 84, 84);
       waterGeo.rotateX(-Math.PI / 2);
@@ -678,18 +905,32 @@ export class DBZWorldZones {
       this.zoneGroup.add(this.waterMesh);
     }
 
-    // 3. Seamless Full 360-Degree Normal-Lit Painted Vista Horizon Backdrop
+    // 3. Seamless Full 360-Degree Normal-Lit Painted Vista Horizon Backdrop (all 6 biomes!)
     const horizonPrefix = isNamek
       ? './assets/vistas/namek_horizon'
       : isTournament
         ? './assets/vistas/tournament_horizon'
         : './assets/vistas/wasteland_horizon';
+    // Bright sunlit azure sky + clouds for default `west_city` (matching Plate 02!); swaps to apocalyptic `sky_west_city.png` on devastation!
     const skyDomeUrl = isNamek
       ? './assets/vistas/sky_namek.png'
       : isTournament
         ? './assets/vistas/sky_tournament.png'
-        : './assets/vistas/sky_wasteland.png';
-    const fogHex = isTimeChamber ? '#eef3f8' : isTournament ? '#cbe4f4' : isNamek ? '#66c2b0' : '#d2b494';
+        : isCellGames
+          ? './assets/textures/sky_cell_games.png'
+          : './assets/vistas/sky_wasteland.png';
+    const skyDomeFallbackUrl = isCellGames ? './assets/vistas/sky_wasteland.png' : null;
+    const fogHex = isTimeChamber
+      ? '#eef3f8'
+      : isTournament
+        ? '#cbe4f4'
+        : isNamek
+          ? '#66c2b0'
+          : isCellGames
+            ? '#d8cbb6'
+            : isWestCity
+              ? '#d4c6b2'
+              : '#d2b494';
     const vistaLayers = isTimeChamber
       ? []
       : [
@@ -700,7 +941,7 @@ export class DBZWorldZones {
             radius: 178,
             height: 112,
             arcRad: Math.PI * 2.02,
-            y: isTournament ? 44 : 28,
+            y: isTournament ? 44 : isWestCity ? 24 : 28,
             parallax: 0.05,
             verticalFollow: 0.05,
             aerialMix: 0.0,
@@ -712,7 +953,7 @@ export class DBZWorldZones {
             radius: 148,
             height: 92,
             arcRad: Math.PI * 2.02,
-            y: isTournament ? 36 : 20,
+            y: isTournament ? 36 : isWestCity ? 18 : 20,
             parallax: 0.10,
             verticalFollow: 0.04,
             aerialMix: 0.0,
@@ -720,6 +961,7 @@ export class DBZWorldZones {
         ];
     this.vistaBackdrop = createCurved25DVistaBackdrop(this.scene, this.renderer, {
       skyDomeUrl,
+      skyDomeFallbackUrl,
       fogColor: fogHex,
       layers: vistaLayers,
     });
@@ -728,7 +970,6 @@ export class DBZWorldZones {
         obj.scale.setScalar(2.6);
         if (obj.material?.map) obj.material.map.minFilter = THREE.LinearFilter;
         if (isTimeChamber && obj.material) {
-          // Canonical Hyperbolic Time Chamber luminous infinite white expanse (ZERO canyon clouds!)
           const c = document.createElement('canvas');
           c.width = 64; c.height = 128;
           const ctx = c.getContext('2d');
@@ -741,6 +982,7 @@ export class DBZWorldZones {
           ctx.fillRect(0, 0, 64, 128);
           const voidTex = new THREE.CanvasTexture(c);
           voidTex.colorSpace = THREE.SRGBColorSpace;
+          if (obj.material.map) { try { obj.material.map.dispose(); } catch (_) {} }
           obj.material.map = voidTex;
           if (obj.material.color) obj.material.color.set('#ffffff');
           obj.material.needsUpdate = true;
@@ -750,6 +992,7 @@ export class DBZWorldZones {
         obj.material.transparent = false;
         obj.material.fog = false;
         if (isNamek && obj.material.color) obj.material.color.set('#5fc4b2');
+        if (isWestCity && obj.material.color) obj.material.color.set('#e4c8ac');
         if (obj.material.map) {
           obj.material.map.wrapS = THREE.MirroredRepeatWrapping;
           obj.material.map.repeat.set(4, 1);
@@ -761,19 +1004,43 @@ export class DBZWorldZones {
       }
     });
 
-    // 4. Arena-Specific Architectural Details + AI Botanical Foliage Cards + v15.0 Atmospheric Motes & Height Fog!
+    // 4. Arena-Specific Architectural Details + Lush Backlit Foliage + Atmospheric Motes & Height Fog!
     if (isTournament) {
       const td = buildTournamentArenaDetails(this.zoneGroup, this.renderer, this.texLoader);
       if (td?.foliage) this.foliageRig = td.foliage;
     } else if (isTimeChamber) {
       buildTimeChamberDetails(this.zoneGroup, this.renderer);
+    } else if (isCellGames) {
+      this.cellGamesCtrl = buildCellGamesArenaDetails(
+        this.zoneGroup,
+        this.renderer,
+        this.texLoader,
+        this.propTemplates.cell_games_ring || null
+      );
+      if (this.cellGamesCtrl?.foliage) this.foliageRig = this.cellGamesCtrl.foliage;
+    } else if (isWestCity) {
+      this.westCityCtrl = buildWestCityArenaDetails(
+        this.zoneGroup,
+        this.renderer,
+        this.texLoader,
+        this.propTemplates
+      );
+      if (this.westCityCtrl?.foliage) this.foliageRig = this.westCityCtrl.foliage;
     } else {
       this.foliageRig = scatterZoneFoliage(zoneId, this.zoneGroup, this.renderer, waterY);
     }
 
     this.godRays = isTimeChamber ? null : createSunGodRays(isNamek);
-    if (this.godRays) this.zoneGroup.add(this.godRays.group);
+    if (this.godRays) {
+      if (isWestCity && this.godRays.mat?.uniforms?.uColor) {
+        this.godRays.mat.uniforms.uColor.value.set('#fff1d0');
+      }
+      this.zoneGroup.add(this.godRays.group);
+    }
     this.dustMotes = createAmbientDustMotes(isNamek);
+    if (isWestCity && this.dustMotes?.material?.color) {
+      this.dustMotes.material.color.setHex(0xffc078);
+    }
     this.zoneGroup.add(this.dustMotes);
     this.moteField = createZoneAtmosphereMotes(zoneId, this.zoneGroup);
 
@@ -781,22 +1048,29 @@ export class DBZWorldZones {
     try {
       this.heightFogCtrl = enableAtmosphericHeightFogAndClouds(this.zoneGroup, {
         valleyFogColor: fogHex,
-        sunInscatterColor: isTimeChamber ? '#ffffff' : isNamek ? '#d1fae5' : '#ffdfab',
-        fogBaseY: isTimeChamber ? -4.0 : waterY + 0.5,
-        fogHeightFalloff: isTimeChamber ? 0.015 : 0.095,
-        fogDensity: isTimeChamber ? 0.0036 : 0.00055,
-        cloudShadowStrength: isTimeChamber ? 0.0 : isTournament ? 0.08 : 0.09,
+        sunInscatterColor: isTimeChamber ? '#ffffff' : isNamek ? '#d1fae5' : isWestCity ? '#ffe4ba' : '#ffdfab',
+        fogBaseY: isTimeChamber ? -4.0 : isDryZone ? -1.0 : waterY + 0.5,
+        fogHeightFalloff: isTimeChamber ? 0.015 : isWestCity ? 0.075 : 0.095,
+        fogDensity: isTimeChamber ? 0.0036 : isWestCity ? 0.00062 : 0.00055,
+        cloudShadowStrength: isTimeChamber ? 0.0 : isTournament ? 0.08 : isWestCity ? 0.09 : 0.09,
       });
     } catch (_) {
       this.heightFogCtrl = null;
     }
 
-    // 5. Place ALL 54 100% Shootable & Destructible Landmarks (lazy-streaming missing zone GLBs on demand!)
+    // 5. Place ALL Shootable & Destructible Landmarks (lazy-streaming missing zone GLBs on demand!)
     const formCtx = this._buildZoneFormationContext(zoneId);
+    this._lastFormCtx = formCtx;
     const missingAny = this._placeFormations(zoneId, destructionSys, formCtx);
     if (missingAny || !this._loadedZones.has(zoneId)) {
       this.preloadZoneProps(zoneId).then(() => {
         if (this._activeBuildSeq === buildSeq && this.activeZoneId === zoneId) {
+          if (isCellGames && this.propTemplates.cell_games_ring && this.cellGamesCtrl?.attachRingGlb) {
+            this.cellGamesCtrl.attachRingGlb(this.propTemplates.cell_games_ring);
+          }
+          if (isWestCity && this.westCityCtrl?.populateSkyline) {
+            this.westCityCtrl.populateSkyline(this.propTemplates);
+          }
           this._placeFormations(zoneId, destructionSys, formCtx);
         }
       });
@@ -813,8 +1087,8 @@ export class DBZWorldZones {
     if (gy < this.waterBaseY - 0.15) return; // Don't stamp dry scorched craters over deep water!
     const mesh = this.craterPool[this.craterCursor];
     this.craterCursor = (this.craterCursor + 1) % this.craterPool.length;
-    mesh.position.set(pos.x, gy + 0.08, pos.z);
-    const sz = Math.max(2.4, Math.min(14.0, radius * 2.1));
+    mesh.position.set(pos.x, gy + 0.06, pos.z);
+    const sz = Math.max(1.8, Math.min(6.4, radius * 1.18));
     mesh.scale.set(sz, 1, sz);
     mesh.rotation.y = (this.craterCursor * 1.37) % (Math.PI * 2);
     mesh.visible = true;
@@ -827,9 +1101,9 @@ export class DBZWorldZones {
     if (gy < this.waterBaseY - 0.15) return;
     const mesh = this.craterPool[this.craterCursor];
     this.craterCursor = (this.craterCursor + 1) % this.craterPool.length;
-    mesh.position.set(pos.x, gy + 0.075, pos.z);
-    const w = Math.max(2.0, Math.min(8.5, radius * 1.55));
-    const l = Math.max(4.5, Math.min(16.0, radius * 3.2));
+    mesh.position.set(pos.x, gy + 0.055, pos.z);
+    const w = Math.max(1.5, Math.min(4.2, radius * 1.05));
+    const l = Math.max(3.2, Math.min(8.5, radius * 2.0));
     mesh.scale.set(w, 1, l);
     mesh.rotation.y = dir && (Math.abs(dir.x) + Math.abs(dir.z) > 1e-4)
       ? Math.atan2(dir.x, dir.z)
@@ -843,10 +1117,14 @@ export class DBZWorldZones {
   }
 
   clearDebris() {
-    for (const d of this.debrisPool) {
-      this.zoneGroup.remove(d.mesh);
+    if (this.debrisPool.length > 0) {
+      const skip = this._collectProtectedGpuSets();
+      for (const d of this.debrisPool) {
+        disposeObject3DResources(d.mesh, skip);
+        this.zoneGroup.remove(d.mesh);
+      }
+      this.debrisPool = [];
     }
-    this.debrisPool = [];
     for (const c of this.craterPool) c.visible = false;
     if (this.hazardsRig) this.hazardsRig.clear();
     this.resetScorchedCraterLook();
@@ -865,11 +1143,12 @@ export class DBZWorldZones {
 
     for (const d of ev.debris || []) {
       const chunk = chunkTmpl.clone(true);
-      if (this.activeZoneId === 'namek') {
+      if (this.activeZoneId === 'namek' || this.activeZoneId === 'west_city' || this.activeZoneId === 'cell_games') {
+        const tint = this.activeZoneId === 'namek' ? '#4ebda8' : this.activeZoneId === 'west_city' ? '#686f7c' : '#e6dcc8';
         chunk.traverse((o) => {
           if (o.isMesh && o.material) {
             o.material = o.material.clone();
-            o.material.color.set('#4ebda8');
+            o.material.color.set(tint);
           }
         });
       }
@@ -932,22 +1211,51 @@ export class DBZWorldZones {
   }
 
   triggerScorchedCrater(centerPos = null) {
-    if (this.activeZoneId !== 'wasteland' || this.scorchedCraterApplied) return;
+    if ((this.activeZoneId !== 'wasteland' && this.activeZoneId !== 'cell_games' && this.activeZoneId !== 'west_city') || this.scorchedCraterApplied) return;
     applyScorchedWastelandLook(this, this.scene, centerPos);
+    // On Ruined West City Ultimate Devastation, swap sky dome to apocalyptic amber-ash storm sky!
+    if (this.activeZoneId === 'west_city' && this.vistaBackdrop?.group) {
+      const stormTex = this.texLoader.load('./assets/textures/sky_west_city.png');
+      stormTex.colorSpace = THREE.SRGBColorSpace;
+      stormTex.minFilter = THREE.LinearFilter;
+      this.vistaBackdrop.group.traverse((o) => {
+        if (o.name === 'AAA_PaintedSkyDome' && o.material) {
+          if (!this._westCityOrigSkyMap) this._westCityOrigSkyMap = o.material.map;
+          o.material.map = stormTex;
+          o.material.needsUpdate = true;
+        }
+      });
+    }
   }
 
   resetScorchedCraterLook() {
+    if (this._westCityOrigSkyMap && this.vistaBackdrop?.group) {
+      this.vistaBackdrop.group.traverse((o) => {
+        if (o.name === 'AAA_PaintedSkyDome' && o.material) {
+          if (o.material.map && o.material.map !== this._westCityOrigSkyMap) {
+            try { o.material.map.dispose(); } catch (_) {}
+          }
+          o.material.map = this._westCityOrigSkyMap;
+          o.material.needsUpdate = true;
+        }
+      });
+      this._westCityOrigSkyMap = null;
+    }
     resetScorchedCraterLook(this, this.scene);
   }
 
   /**
    * Syncs all interactive Stage Hazards (lava geysers, rockslides, updrafts, cracked tournament
-   * tiles, Time Chamber gravity pulses, Wasteland scorched crater) & 3D Dragon Ball landmark
-   * pickups using pre-allocated pools (ZERO `new THREE.Mesh()` in `requestAnimationFrame`!).
+   * & Cell Games marble tiles, Time Chamber gravity pulses, West City debris/conduits, scorched crater)
+   * & 3D Dragon Ball landmark pickups using pre-allocated pools (ZERO `new THREE.Mesh()` in `requestAnimationFrame`!).
    */
   updateHazardsAndStakes(sim, dt = 0.016) {
     if (!sim) return;
-    if (sim.stageHazards?.scorchedCrater && this.activeZoneId === 'wasteland' && !this.scorchedCraterApplied) {
+    if (
+      (sim.stageHazards?.scorchedCrater || sim.stageHazards?.westCityDevastated) &&
+      (this.activeZoneId === 'wasteland' || this.activeZoneId === 'cell_games' || this.activeZoneId === 'west_city') &&
+      !this.scorchedCraterApplied
+    ) {
       this.triggerScorchedCrater(sim.stageHazards.scorchedCraterPos || null);
     }
     if (this.hazardsRig) {
@@ -966,6 +1274,9 @@ export class DBZWorldZones {
     }
     if (this.dustMotes) {
       this.dustMotes.rotation.y = this._elapsed * 0.015;
+    }
+    if (this.westCityCtrl?.update) {
+      this.westCityCtrl.update(this._elapsed, this.reducedFlash);
     }
     if (this.foliageRig?.update) {
       this.foliageRig.update(this._elapsed);
@@ -1035,6 +1346,8 @@ export class DBZWorldZones {
         d.mesh.scale.setScalar((d.baseScale || 0.45) * shrink);
       }
       if (d.age >= d.maxAge) {
+        const skip = this._collectProtectedGpuSets();
+        disposeObject3DResources(d.mesh, skip);
         this.zoneGroup.remove(d.mesh);
         this.debrisPool.splice(i, 1);
       }

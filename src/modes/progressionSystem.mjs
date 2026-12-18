@@ -5,6 +5,27 @@
  */
 
 import { DEFAULT_PLAYER_SKILL } from '../sim/dynamicDifficulty.mjs';
+import {
+  SHENRON_BALL_COUNT,
+  SHENRON_WISHES,
+  createDefaultShenronState,
+  ensureShenronState,
+  awardDragonBall,
+  canSummonShenron,
+  getAvailableWishes,
+  summonShenronWish,
+} from './shenronAltar.mjs';
+
+export {
+  SHENRON_BALL_COUNT,
+  SHENRON_WISHES,
+  createDefaultShenronState,
+  ensureShenronState,
+  awardDragonBall,
+  canSummonShenron,
+  getAvailableWishes,
+  summonShenronWish,
+};
 
 export const SAVE_KEY_V2 = 'dbz_sparking_horizon_save_v2';
 const LEGACY_SAVE_KEY = 'dbz_sparking_horizon_save_v1';
@@ -60,6 +81,7 @@ export const UNLOCKABLE_TECHNIQUES = Object.freeze([
   { id: 'frieza_death_saucer', fighterId: 'frieza', name: 'EMPEROR DEATH SAUCER', minRank: 'B', desc: 'Homing crimson slash cadence & air superiority' },
   { id: 'trunks_heat_dome', fighterId: 'trunks', name: 'HEAT DOME COUNTER', minRank: 'B', desc: 'Blade parry counter-burst & Up-Launcher combo route' },
   { id: 'gohan_lightning_dragon', fighterId: 'gohan', name: 'LIGHTNING DRAGON BURST', minRank: 'B', desc: 'SSJ2 Sparking rush extension & Stagger-Break surge' },
+  { id: 'cell_solar_barrier', fighterId: 'cell', name: 'SOLAR BARRIER OVERDRIVE', minRank: 'B', desc: 'Armored Perfect Barrier blast & Solar Kamehameha mastery' },
 ]);
 
 export const UNLOCKABLE_FORMS = Object.freeze([
@@ -69,6 +91,7 @@ export const UNLOCKABLE_FORMS = Object.freeze([
   { id: 'frieza_golden_emperor', fighterId: 'frieza', name: 'GOLDEN EMPEROR FORM', minRank: 'S', altCostume: 1, raidBossUnlock: 'emperor_frieza_raid' },
   { id: 'trunks_slate_vanguard', fighterId: 'trunks', name: 'FUTURE SLATE COMBAT', minRank: 'A', altCostume: 1 },
   { id: 'gohan_turtle_hermit', fighterId: 'gohan', name: 'TURTLE HERMIT PRODIGY', minRank: 'S', altCostume: 1, raidBossUnlock: 'ascended_gohan_raid' },
+  { id: 'cell_crimson_carapace', fighterId: 'cell', name: 'CRIMSON BIO-CARAPACE', minRank: 'S', altCostume: 1, raidBossUnlock: 'super_perfect_cell_raid' },
 ]);
 
 function rankIndexByCode(code) {
@@ -207,6 +230,8 @@ export function createDefaultProgression() {
     raidBossesDefeated: [],
     shenronSurgesTriggered: 0,
     superParriesLanded: 0,
+    dramaticFinishesLanded: 0,
+    shenron: createDefaultShenronState(),
   };
 }
 
@@ -217,7 +242,7 @@ export function loadProgressionV2(storage = typeof localStorage !== 'undefined' 
     const rawV2 = storage.getItem(SAVE_KEY_V2);
     if (rawV2) {
       const parsed = JSON.parse(rawV2);
-      return {
+      const merged = {
         ...base,
         ...parsed,
         ownedSouls: Array.isArray(parsed.ownedSouls) ? parsed.ownedSouls : base.ownedSouls,
@@ -232,6 +257,8 @@ export function loadProgressionV2(storage = typeof localStorage !== 'undefined' 
         unlockedForms: Array.isArray(parsed.unlockedForms) ? parsed.unlockedForms : [],
         raidBossesDefeated: Array.isArray(parsed.raidBossesDefeated) ? parsed.raidBossesDefeated : [],
       };
+      ensureShenronState(merged);
+      return merged;
     }
     // Migrate legacy v1 save seamlessly
     const rawV1 = storage.getItem(LEGACY_SAVE_KEY);
@@ -320,4 +347,8 @@ export function evaluateAchievements(prog) {
   }
   prog.achievements = [...unlocked];
   return newlyUnlocked;
+}
+
+export function grantShenronWish(prog, wishId) {
+  return summonShenronWish(prog, wishId, { zSoulCatalog: Z_SOUL_CATALOG });
 }

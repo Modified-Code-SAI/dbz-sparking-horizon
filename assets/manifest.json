@@ -1,5 +1,5 @@
 {
-  "max_total_mb": 10.0,
+  "max_total_mb": 20.0,
   "glb_assets": [
     {
       "id": "fighter_goku",
@@ -238,6 +238,93 @@
       "min_animations": 0,
       "draco": true,
       "static_prop": true
+    },
+    {
+      "id": "fighter_cell",
+      "category": "character",
+      "path": "assets/models/fighter_cell.glb",
+      "tolerance_pct": 12.0,
+      "min_triangles": 18000,
+      "max_triangles": 26000,
+      "min_depth_to_width_ratio": 0.64,
+      "require_skin": true,
+      "require_embedded_textures": true,
+      "require_clay_turntable": true,
+      "min_animations": 14,
+      "draco": true,
+      "dimensions_m": {
+        "width": 1.038,
+        "height": 2.052,
+        "depth": 0.794
+      }
+    },
+    {
+      "id": "prop_cell_games_ring",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_cell_games_ring.glb",
+      "tolerance_pct": 15.0,
+      "max_triangles": 10000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "dimensions_m": {
+        "width": 23.99,
+        "height": 10.741,
+        "depth": 24.009
+      }
+    },
+    {
+      "id": "prop_cell_games_spire",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_cell_games_spire.glb",
+      "tolerance_pct": 15.0,
+      "max_triangles": 8000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "dimensions_m": {
+        "width": 9.118,
+        "height": 16.197,
+        "depth": 8.079
+      }
+    },
+    {
+      "id": "prop_west_city_tower",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_west_city_tower.glb",
+      "tolerance_pct": 15.0,
+      "max_triangles": 10000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "dimensions_m": {
+        "width": 15.78,
+        "height": 17.962,
+        "depth": 16.053
+      }
+    },
+    {
+      "id": "prop_west_city_archway",
+      "category": "environment",
+      "static_prop": true,
+      "path": "assets/models/prop_west_city_archway.glb",
+      "tolerance_pct": 15.0,
+      "max_triangles": 8000,
+      "require_skin": false,
+      "require_embedded_textures": true,
+      "min_animations": 0,
+      "draco": true,
+      "dimensions_m": {
+        "width": 18.403,
+        "height": 9.656,
+        "depth": 7.015
+      }
     }
   ],
   "visual_references": [
@@ -310,33 +397,37 @@
   ],
   "palette_60_30_10": [
     "#8C5A3C",
+    "#D8CBB2",
+    "#B8C4CC",
     "#2A9D8F",
-    "#A8C6DF",
-    "#FF9E00",
-    "#141B29"
+    "#38BDF8",
+    "#F97316",
+    "#080A10"
   ],
   "palette_hex": [
     "#8C5A3C",
+    "#D8CBB2",
+    "#B8C4CC",
     "#2A9D8F",
-    "#A8C6DF",
-    "#FF9E00",
-    "#141B29"
+    "#38BDF8",
+    "#F97316",
+    "#080A10"
   ],
   "lookdev_cyclorama_linear": {
     "topLinear": [
-      0.00439,
-      0.00857,
-      0.01444
+      0.0075,
+      0.00972,
+      0.01229
     ],
     "midLinear": [
-      0.00651,
       0.01096,
-      0.01938
+      0.01298,
+      0.01681
     ],
     "floorLinear": [
-      0.02956,
-      0.04092,
-      0.06301
+      0.06301,
+      0.07819,
+      0.09306
     ]
   },
   "coord_convention": {

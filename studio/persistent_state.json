@@ -1,6 +1,6 @@
 {
   "schema_version": "9.0",
-  "updated_at_utc": "2026-12-17T19:34:33Z",
+  "updated_at_utc": "2026-12-18T22:51:36Z",
   "title": "Dragon Ball Z: Sparking Horizon",
   "creative_vision": "Third-person 3D semi-open-world online multiplayer and solo VS CPU Dragon Ball Z aerial battleground across destructible Gizard Wasteland and Planet Namek zones with 6-DOF Ki flight, Dragon Dash, Z-Vanish counter chains, Super Saiyan transformations, and mid-air Beam Clashes.",
   "engine": "threejs",
@@ -59,8 +59,8 @@
     },
     "github_mcp_repo_published": {
       "status": "completed",
-      "summary": "Published Dragon Ball Z: Sparking Horizon v15.0 Full Market Edition to https://github.com/Modified-Code-SAI/dbz-sparking-horizon (Pages: https://Modified-Code-SAI.github.io/dbz-sparking-horizon/)",
-      "updated_at_utc": "2026-12-17T19:34:33Z"
+      "summary": "https://github.com/Modified-Code-SAI/dbz-sparking-horizon (v17.0 AAA Evolution)",
+      "updated_at_utc": "2026-12-18T22:51:36Z"
     }
   },
   "asset_provenance": [
@@ -131,6 +131,9 @@
     "Dual-Quaternion rest-pose baking (use_deform_preserve_volume=True) on unwarped 1:1:1 A-pose meshes with geodesic-Dijkstra skin weights preserves cylindrical arms and full-size hands at Z/X=0.70-0.97; compute tail cutoffs relative to true torso body_cy.",
     "Offset fighter aura PointLights behind torso (never at y+1.25 inside a 1.66m skull), clamp awakened skin/white-armor <=0.90 below HDR bloom threshold, and set uHairMinY above browline (0.838-0.848).",
     "Dynamic neck/skull profiling (probe_head_and_neck_profile) plus pre-smoothing UV-seam welding and 100% rigid Head skinning above sub-chin pivot prevents facial twisting across different character silhouettes (e.g., Frieza tail-shifted spine centroid and varied neck heights).",
-    "Seamless Hold-LMB Rush-to-Heavy cancel in battleSim (checking inp.heavyHold after activeEnd) lets single LMB control both instant Rush combos and Charged Heavy Smash without dead inputs, while dedicated RMB fire+hold volley never cancels on mouse movement."
+    "Seamless Hold-LMB Rush-to-Heavy cancel in battleSim (checking inp.heavyHold after activeEnd) lets single LMB control both instant Rush combos and Charged Heavy Smash without dead inputs, while dedicated RMB fire+hold volley never cancels on mouse movement.",
+    "UI stacking: place Raid Boss bars and transient Net/Disconnect banners inside a single flex-column HUD wrapper (.dbz-center-top) rather than independent fixed top offsets, and size boss name truncation for 3-word titles (SUPER PERFECT CELL) so live failover never overlaps or clips.",
+    "Explosion VFX & mobile parity: use high-segment (40x26/48-56) hollow FrontSide Fresnel rim plasma shells with capped peak radius/opacity and soft feathered ground dust-bowl craters instead of milky opaque inner spheres or harsh black radial starbursts, keeping fighters legible on both desktop and 390x844 mobile.",
+    "Pass 0 spec parity: enforce exact single-source-of-truth parity between locked_physics_parameters (dossier/ledger/GAME_SPEC/AGENTS.md) and src/sim constants (e.g. revenge_counter_skill_cost=2), refreshing department_checkpoints on every major version bump."
   ]
 }

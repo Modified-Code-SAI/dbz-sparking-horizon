@@ -52,6 +52,42 @@ const PAIR_LINES = {
     intro: { slot: 1, line: 'Show me if you truly carry royal Saiyan blood, boy.' },
     hp_60: { slot: 0, line: 'I trained in a ruined world, Father. I won\'t fall here!' },
   },
+  'gohan:cell': {
+    intro: { slot: 1, line: 'Show me that hidden rage, Gohan. Let the Cell Games begin in earnest.' },
+    hp_60: { slot: 0, line: 'You pushed too far, Cell. Now you face everything I have!' },
+    hp_25: { slot: 1, line: 'Impossible! A mere child outmatching my Perfect form?!' },
+    awakened: { slot: 0, line: 'Enough holding back — Super Saiyan Two unleashed!' },
+    beam_clash: { slot: 0, line: 'Father, lend me your strength! Father-Son Kamehameha!' },
+    dramatic_finish: { slot: 0, line: 'This is for everyone on Earth — fade into nothing, Cell!' },
+  },
+  'goku:cell': {
+    intro: { slot: 1, line: 'At last, Son Goku. Step onto my marble ring and entertain perfection.' },
+    hp_60: { slot: 0, line: 'You really are something, Cell — now let\'s go full throttle!' },
+    hp_25: { slot: 1, line: 'Marvelous! Even my cells are trembling with excitement!' },
+    awakened: { slot: 1, line: 'Witness the zenith of evolution — Super Perfect Cell!' },
+    beam_clash: { slot: 1, line: 'Solar Kamehameha! Enough energy to erase this entire solar system!' },
+    dramatic_finish: { slot: 0, line: 'That was one heck of a fight, Cell — Warp Kamehameha!' },
+  },
+  'vegeta:cell': {
+    intro: { slot: 0, line: 'Perfection? I am Super Vegeta — kneel before Saiyan royalty!' },
+    hp_60: { slot: 1, line: 'Arrogant as ever, Prince. Let me test your precious pride.' },
+    hp_25: { slot: 0, line: 'Take this at full power — Final Flash!' },
+    dramatic_finish: { slot: 0, line: 'Nothing remains of your so-called perfection!' },
+  },
+  'trunks:cell': {
+    intro: { slot: 0, line: 'You will never steal another future from West City, Cell!' },
+    hp_60: { slot: 1, line: 'Still clinging to hope from a ruined timeline, Trunks?' },
+    hp_25: { slot: 0, line: 'For Gohan and my world — Heat Dome Attack!' },
+    dramatic_finish: { slot: 0, line: 'The nightmare over West City is finally over!' },
+  },
+  'piccolo:cell': {
+    intro: { slot: 1, line: 'Namekian regeneration lives within me, Piccolo — only perfected.' },
+    hp_60: { slot: 0, line: 'Stolen cells never equal a true warrior\'s spirit.' },
+  },
+  'frieza:cell': {
+    intro: { slot: 0, line: 'A patchwork insect mimicking my power? How utterly repulsive.' },
+    hp_60: { slot: 1, line: 'Oh, Frieza — your cells were merely the foundation for perfection.' },
+  },
 };
 
 const FIGHTER_FALLBACK_LINES = {
@@ -108,6 +144,19 @@ const FIGHTER_FALLBACK_LINES = {
     beam_clash: 'With everything I have — Father-Son Kamehameha!',
     boss_phase: 'That pressure is intense — break their stagger gauge!',
     dragon_surge: 'All three Dragon Balls! Maximum Ki surge!',
+    sparking_ignite: 'Sparking Overdrive! I won\'t let anyone down!',
+    dramatic_finish: 'We did it, Dad! Earth is safe!',
+  },
+  cell: {
+    intro: 'Welcome to the Cell Games. Let us witness the pinnacle of perfection.',
+    hp_60: 'Impressive — you forced me to take this duel seriously.',
+    hp_25: 'Insolent! I am the ultimate lifeform — I cannot lose!',
+    awakened: 'Lightning and perfection fused — behold Super Perfect Cell!',
+    beam_clash: 'Solar Kamehameha! Burn alongside this entire planet!',
+    boss_phase: 'Phase shift! My Cell Juniors will test your resolve!',
+    dragon_surge: 'Even Shenron\'s radiance bends before absolute perfection!',
+    sparking_ignite: 'Sparking Overdrive — witness flawless bio-android supremacy!',
+    dramatic_finish: 'Perfection stands unchallenged across the cosmos.',
   },
 };
 
@@ -119,6 +168,8 @@ const VOICE_CUE_BY_TRIGGER = {
   beam_clash: 'beam',
   boss_phase: 'awaken',
   dragon_surge: 'awaken',
+  sparking_ignite: 'awaken',
+  dramatic_finish: 'victory',
 };
 
 function resolvePairEntry(f0Id, f1Id, trigger) {
@@ -171,12 +222,12 @@ function buildBanterPayload(sim, trigger, speakerSlot, lineOverride = null) {
  * Returns any newly emitted `banter_trigger` event objects (0 or 1 per tick).
  */
 export function evaluateBanterEvent(director, sim, events = []) {
-  if (!director || !sim || sim.matchOver) return [];
+  if (!director || !sim) return [];
   if (sim.matchRules?.rules?.trainingMode || sim.freeRoam) return [];
 
   const tick = sim.tick;
   const f0 = sim.fighters[0];
-  const f1 = sim.fighters[1];
+  const f1 = sim.fighters.length >= 3 ? sim.fighters[2] : sim.fighters[1];
   if (!f0 || !f1) return [];
 
   const canSpeak = (priority = false) =>
@@ -187,31 +238,43 @@ export function evaluateBanterEvent(director, sim, events = []) {
     director.firedKeys.add(key);
     director.lastBanterTick = tick;
     const pair = resolvePairEntry(f0.fighterId, f1.fighterId, trigger);
-    const slot = pair ? pair.slot : preferredSlot;
+    const slot = pair ? (pair.slot === 1 ? f1.slot : f0.slot) : preferredSlot;
     const line = pair ? pair.line : null;
     return buildBanterPayload(sim, trigger, slot, line);
   };
 
-  // 1. High-priority combat event triggers (Boss Phase Shift, Shenron Surge, Beam Clash, Awakening)
+  // Dramatic Finish banter fires even on the KO tick!
   for (const ev of events) {
-    if (ev.type === 'boss_phase_shift') {
-      const b = tryFire(`boss_phase_${ev.phase}`, 'boss_phase', ev.slot ?? 1, true);
+    if (ev.type === 'dramatic_finish_start') {
+      const b = tryFire('dramatic_finish', 'dramatic_finish', ev.winnerSlot ?? 0, true);
+      if (b) return [b];
+    }
+  }
+  if (sim.matchOver) return [];
+
+  // 1. High-priority combat event triggers (Boss Phase Shift, Solar Clash, Shenron Surge, Beam Clash, Awakening, Sparking!)
+  for (const ev of events) {
+    if (ev.type === 'boss_phase_shift' || ev.type === 'cell_jr_swarm') {
+      const b = tryFire(`boss_phase_${ev.phase || 2}`, 'boss_phase', ev.slot ?? f1.slot, true);
       if (b) return [b];
     } else if (ev.type === 'shenron_surge') {
       const b = tryFire(`dragon_surge_${ev.slot}_${tick}`, 'dragon_surge', ev.slot ?? 0, true);
       if (b) return [b];
-    } else if (ev.type === 'beam_clash_started') {
-      const b = tryFire('beam_clash', 'beam_clash', 0, true);
+    } else if (ev.type === 'beam_clash_started' || ev.type === 'solar_kamehameha_clash') {
+      const b = tryFire('beam_clash', 'beam_clash', ev.slot ?? 0, true);
       if (b) return [b];
-    } else if (ev.type === 'super_saiyan_transform') {
-      const b = tryFire(`awakened_${ev.slot}`, 'awakened', ev.slot ?? 0, true);
+    } else if (ev.type === 'super_saiyan_transform' || ev.type === 'transform_tier_up') {
+      const b = tryFire(`awakened_${ev.slot}_${ev.toTier || 1}`, 'awakened', ev.slot ?? 0, true);
+      if (b) return [b];
+    } else if (ev.type === 'sparking_ignite') {
+      const b = tryFire(`sparking_${ev.slot}`, 'sparking_ignite', ev.slot ?? 0, false);
       if (b) return [b];
     }
   }
 
   // 2. Opening match rival banter (non-blocking at tick 1)
   if (tick === 1) {
-    const b = tryFire('intro', 'intro', 1, true);
+    const b = tryFire('intro', 'intro', f1.slot, true);
     if (b) return [b];
   }
 
@@ -220,11 +283,11 @@ export function evaluateBanterEvent(director, sim, events = []) {
   const r1 = f1.hp / Math.max(1, f1.maxHp);
 
   if (r0 <= 0.25 || r1 <= 0.25) {
-    const lowSlot = r0 <= 0.25 ? 0 : 1;
+    const lowSlot = r0 <= 0.25 ? f0.slot : f1.slot;
     const b = tryFire('hp_25', 'hp_25', lowSlot, false);
     if (b) return [b];
   } else if (r0 <= 0.60 || r1 <= 0.60) {
-    const midSlot = r1 <= 0.60 ? 0 : 1;
+    const midSlot = r1 <= 0.60 ? f0.slot : f1.slot;
     const b = tryFire('hp_60', 'hp_60', midSlot, false);
     if (b) return [b];
   }

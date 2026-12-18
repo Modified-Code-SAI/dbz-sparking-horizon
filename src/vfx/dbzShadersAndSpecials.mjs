@@ -23,17 +23,61 @@ function tagVfxTree(root) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. True 360-Deg 3D Multi-Shell Volumetric Anime Flame Ki Aura
+// 1. v17.0 Cohesive 4-Layer Sparking! ZERO Volumetric Plasma Ki Aura Rig
+//    (a) Grounded radial shockwave/dust vortex ring + rising backlit spark specks
+//    (b) Tight inner silhouette-hugging Fresnel rim glow (keeps face/torso crisp)
+//    (c) Continuous sculpted dual-stage domain-warped FBM surging plasma envelope
+//        tapering organically into energetic crown wisps (ZERO detached blobs!)
+//    (d) Pre-allocated zero-GC jagged bio-electric lightning arc ribbons (Tier 2 / Sparking!)
 // ---------------------------------------------------------------------------
+function buildSculptedAuraEnvelopeGeometry(radSegs = 36, heightSegs = 24, scaleR = 1.0, totalH = 2.68) {
+  // Smooth continuous base-flare -> torso-wrap -> pointed flame-crown lathe profile
+  const pts = [];
+  for (let i = 0; i <= heightSegs; i++) {
+    const t = i / heightSegs;
+    const y = t * totalH;
+    // Wide energetic base skirt -> snug body wrap -> smooth pointed crown tip (no open tube cut!)
+    const baseFlare = Math.pow(1.0 - Math.min(1.0, t / 0.24), 2.0) * 0.24;
+    const bodyProfile = Math.sin(Math.pow(t, 0.72) * Math.PI * 0.94);
+    const tipTaper = 1.0 - Math.pow(t, 2.8);
+    const r = Math.max(0.035, (0.58 * (0.42 + 0.58 * bodyProfile) + baseFlare) * (0.16 + 0.84 * tipTaper) * scaleR);
+    pts.push(new THREE.Vector2(r, y));
+  }
+  const geo = new THREE.LatheGeometry(pts, radSegs);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildSilhouetteRimGeometry(radSegs = 26, heightSegs = 18) {
+  const pts = [];
+  const totalH = 2.04;
+  for (let i = 0; i <= heightSegs; i++) {
+    const t = i / heightSegs;
+    const y = 0.06 + t * totalH;
+    // Soft anatomical silhouette capsule: narrow ankles -> waist -> shoulders -> rounded head crown
+    const s = Math.sin(t * Math.PI);
+    const shoulder = Math.exp(-Math.pow((t - 0.68) / 0.20, 2.0)) * 0.14;
+    const head = Math.exp(-Math.pow((t - 0.90) / 0.11, 2.0)) * 0.06;
+    const r = Math.max(0.05, s * 0.50 + shoulder + head);
+    pts.push(new THREE.Vector2(r, y));
+  }
+  const geo = new THREE.LatheGeometry(pts, radSegs);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export function createVolumetric3DKiAuraRig(scene, softTex) {
   const group = new THREE.Group();
   group.name = 'AAA_DBZ_Volumetric3DKiAura';
 
-  const makeShellMat = (phaseOffset, opacityScale, rimPower, bulgeScale) =>
+  // --- Layer (c): Continuous Dual-Stage Domain-Warped FBM Surging Plasma Envelope ---
+  // Render outer flame envelope with THREE.BackSide so roaring flames frame the fighter from behind &
+  // around the silhouette while NEVER clouding or washing out the fighter's crisp 2-tone cel face/torso!
+  const makePlasmaEnvelopeMat = (phaseOffset, opacityScale, bulgeScale, hollowBias, sideMode = THREE.BackSide, isFrontRimOnly = false) =>
     new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: sideMode,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uTime: { value: 0 },
@@ -42,31 +86,35 @@ export function createVolumetric3DKiAuraRig(scene, softTex) {
         uIntensity: { value: 0.90 },
         uOpacityScale: { value: opacityScale },
         uPhase: { value: phaseOffset },
-        uRimPower: { value: rimPower },
         uBulgeScale: { value: bulgeScale },
+        uHollowBias: { value: hollowBias },
+        uFrontRimOnly: { value: isFrontRimOnly ? 1.0 : 0.0 },
+        uTier: { value: 0.0 },
+        uSparking: { value: 0.0 },
       },
       vertexShader: /* glsl */ `
         uniform float uTime;
         uniform float uPhase;
         uniform float uBulgeScale;
+        uniform float uTier;
+        uniform float uSparking;
         varying vec2 vUv;
         varying vec3 vViewN;
         varying vec3 vViewDir;
-        varying float vAngle;
         void main() {
           vUv = uv;
-          vAngle = uv.x * 6.2831853;
-          vec3 p = position;
+          float ang = uv.x * 6.2831853;
           float h = clamp(uv.y, 0.0, 1.0);
-          float tip = pow(h, 1.25);
-          // Organic rising radial flame tongues around full 360-degree shell
-          float waveA = sin(vAngle * 7.0 + uPhase * 6.2831853 + h * 9.0 - uTime * 17.0);
-          float waveB = cos(vAngle * 13.0 - uPhase * 9.42 + h * 15.0 - uTime * 23.0);
-          float disp = (waveA * 0.62 + waveB * 0.38) * uBulgeScale * (0.30 + tip * 0.95);
+          float riseEnv = sin(h * 3.14159265);
+          float speed = 1.0 + uTier * 0.24 + uSparking * 0.30;
+          // Continuous helical rising plasma surge (smooth, zero jagged cylinder folds)
+          float w1 = sin(ang * 5.0 + uPhase * 6.2831853 + h * 7.5 - uTime * 11.5 * speed);
+          float w2 = cos(ang * 9.0 - uPhase * 9.42 + h * 13.0 - uTime * 16.5 * speed);
+          float disp = (w1 * 0.62 + w2 * 0.38) * uBulgeScale * (0.28 + riseEnv * 0.85) * (1.0 + uSparking * 0.22);
+          vec3 p = position;
           p.x += normal.x * disp;
           p.z += normal.z * disp;
-          // Taper upper crown spikes slightly inward with subtle flicker
-          p.y += max(0.0, waveA) * 0.08 * tip;
+          p.y += max(0.0, w1) * (0.10 + uTier * 0.05) * pow(h, 1.35);
 
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           vViewN = normalize(normalMatrix * normal);
@@ -81,11 +129,13 @@ export function createVolumetric3DKiAuraRig(scene, softTex) {
         uniform float uIntensity;
         uniform float uOpacityScale;
         uniform float uPhase;
-        uniform float uRimPower;
+        uniform float uHollowBias;
+        uniform float uFrontRimOnly;
+        uniform float uTier;
+        uniform float uSparking;
         varying vec2 vUv;
         varying vec3 vViewN;
         varying vec3 vViewDir;
-        varying float vAngle;
 
         float hash2(vec2 p) {
           p = fract(p * vec2(127.1, 311.7));
@@ -93,142 +143,401 @@ export function createVolumetric3DKiAuraRig(scene, softTex) {
           return fract(p.x * p.y);
         }
 
-        // Seamless periodic noise along X (wraps cleanly at periodX so 360-deg cylinder has ZERO seam!)
-        float vnoisePeriodic(vec2 p, float periodX) {
+        // Seamless periodic value noise along X so 360-deg plasma envelope has ZERO seam!
+        float pNoise(vec2 p, float perX) {
           vec2 i = floor(p);
           vec2 f = fract(p);
           f = f * f * (3.0 - 2.0 * f);
-          float ix0 = mod(i.x, periodX);
-          float ix1 = mod(i.x + 1.0, periodX);
-          float a = hash2(vec2(ix0, i.y));
-          float b = hash2(vec2(ix1, i.y));
-          float c = hash2(vec2(ix0, i.y + 1.0));
-          float d = hash2(vec2(ix1, i.y + 1.0));
+          float x0 = mod(i.x, perX);
+          float x1 = mod(i.x + 1.0, perX);
+          float a = hash2(vec2(x0, i.y));
+          float b = hash2(vec2(x1, i.y));
+          float c = hash2(vec2(x0, i.y + 1.0));
+          float d = hash2(vec2(x1, i.y + 1.0));
           return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }
 
-        float ridgedFlame3D(float uWrap, float yCoord, float scroll, float phase) {
-          float p1 = 10.0;
-          float p2 = 20.0;
-          float p3 = 36.0;
-          float n1 = 1.0 - abs(vnoisePeriodic(vec2(uWrap * p1 + phase * 3.0, yCoord * 2.4 - scroll), p1) * 2.0 - 1.0);
-          float n2 = 1.0 - abs(vnoisePeriodic(vec2(uWrap * p2 - phase * 5.0, yCoord * 5.1 - scroll * 1.48), p2) * 2.0 - 1.0);
-          float n3 = 1.0 - abs(vnoisePeriodic(vec2(uWrap * p3 + phase * 7.0, yCoord * 8.6 - scroll * 2.05), p3) * 2.0 - 1.0);
-          return pow(n1, 1.55) * 0.54 + pow(n2, 1.85) * 0.31 + pow(n3, 2.0) * 0.15;
+        // True Dual-Stage Domain-Warped Periodic FBM plasma tongues (cohesive base-to-crown flow!)
+        float plasmaFbm(float uWrap, float h, float scroll, float phase) {
+          float q1 = pNoise(vec2(uWrap * 6.0 + phase * 2.0, h * 2.2 - scroll * 0.72), 6.0);
+          float q2 = pNoise(vec2(uWrap * 12.0 - phase * 3.0, h * 4.0 - scroll * 1.15), 12.0);
+          float warpU = uWrap + (q1 - 0.5) * 0.095 + (q2 - 0.5) * 0.04;
+          float warpH = h + (q1 - 0.5) * 0.14;
+
+          float f1 = pNoise(vec2(warpU * 8.0 + phase * 4.0, warpH * 2.8 - scroll * 1.10), 8.0);
+          float f2 = pNoise(vec2(warpU * 16.0 - phase * 6.0, warpH * 5.6 - scroll * 1.65), 16.0);
+          float f3 = 1.0 - abs(pNoise(vec2(warpU * 24.0 + phase * 5.0, warpH * 9.0 - scroll * 2.25), 24.0) * 2.0 - 1.0);
+          return f1 * 0.44 + f2 * 0.34 + pow(f3, 1.55) * 0.22;
         }
 
         void main() {
           float h = clamp(vUv.y, 0.0, 1.0);
-          float scroll = uTime * 4.4 + uPhase * 6.5;
-          float tongues = ridgedFlame3D(vUv.x, h, scroll, uPhase);
-          float streaks = pow(clamp(tongues, 0.0, 1.0), 1.85);
+          float speed = 1.0 + uTier * 0.22 + uSparking * 0.32;
+          float scroll = uTime * 3.6 * speed + uPhase * 5.5;
+          float plasma = plasmaFbm(vUv.x, h, scroll, uPhase);
 
-          // View-space Fresnel center-cutout: keeps fighter face & torso 100% crisp & unwashed
-          // while roaring fiery tongues wrap cleanly around every 360-deg & 6-DOF overhead/underneath angle!
+          // Razor-sharp Fresnel rim profile:
+          // - BackSide outer shell blazes behind & around fighter silhouette (occluded by fighter depth!)
+          // - FrontSide inner shell strictly hugs outer rim edges (ndv < 0.42) leaving chest & face 100% clear!
           float ndv = abs(dot(normalize(vViewN), normalize(vViewDir)));
-          float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), uRimPower);
-          float centerCutout = smoothstep(0.16, 0.54, rim);
-          // Allow subtle flame crown tips above head & energetic foot base while keeping torso/face completely clear
-          float crownBoost = smoothstep(0.74, 0.90, h) * 0.65;
-          float baseBoost = smoothstep(0.18, 0.04, h) * 0.25;
-          float shellVisibility = clamp(max(centerCutout, max(crownBoost, baseBoost)), 0.0, 1.0);
+          float rim = pow(clamp(1.0 - ndv, 0.0, 1.0), uFrontRimOnly > 0.5 ? 2.85 : 1.55);
+          float hollowProfile = uFrontRimOnly > 0.5
+            ? smoothstep(0.34, 0.84, rim)
+            : mix(uHollowBias, 1.0, smoothstep(0.10, 0.72, rim));
+          float crownUnite = smoothstep(0.72, 0.96, h) * (uFrontRimOnly > 0.5 ? 0.28 : 0.62);
+          float baseUnite = smoothstep(0.18, 0.02, h) * (uFrontRimOnly > 0.5 ? 0.14 : 0.36);
+          float shapeMask = clamp(max(hollowProfile, max(crownUnite, baseUnite)), 0.0, 1.0);
 
-          // Feathered bottom & jagged spiky flame top cutoff (zero hard cylinder rim!)
-          float bottomFade = smoothstep(0.0, 0.10, h);
-          float topSpikes = smoothstep(0.98 - streaks * 0.36, 0.56, h);
-          float verticalMask = bottomFade * topSpikes;
+          // Continuous base-to-crown flame envelope tapering into spiky anime crown wisps (zero blobs!)
+          float bottomSoft = smoothstep(0.0, 0.08, h);
+          float crownCutoff = 0.56 + plasma * 0.44;
+          float topWisps = smoothstep(crownCutoff, max(0.16, crownCutoff - 0.36), h);
+          float verticalEnv = bottomSoft * topWisps;
 
-          float flameVal = shellVisibility * verticalMask * (0.10 + streaks * 1.62);
-          // Crisp cel-stepped DBZ anime flame silhouette
-          float celAlpha = smoothstep(0.30, 0.52, flameVal) * uOpacityScale;
-          if (celAlpha <= 0.01) discard;
+          float energy = shapeMask * verticalEnv * (0.34 + plasma * 1.02);
+          float softOuter = smoothstep(0.12, 0.46, energy);
+          float hotStreaks = smoothstep(0.48, 0.80, energy + plasma * 0.20);
+          float alpha = softOuter * uOpacityScale * (0.82 + uSparking * 0.22);
+          if (alpha <= 0.008) discard;
 
-          float hotBand = smoothstep(0.56, 0.84, flameVal);
-          vec3 col = mix(uOuterColor, uInnerColor, hotBand * 0.62) * uIntensity;
-          gl_FragColor = vec4(min(col, vec3(0.95)), clamp(celAlpha, 0.0, 0.58));
+          vec3 col = mix(uOuterColor, uInnerColor, hotStreaks * 0.72);
+          col = mix(col, vec3(1.0, 0.99, 0.92), pow(hotStreaks, 2.2) * (0.24 + uTier * 0.12 + uSparking * 0.15));
+          col *= uIntensity;
+          gl_FragColor = vec4(min(col, vec3(1.12)), clamp(alpha, 0.0, 0.52));
         }
       `,
     });
 
-  // Outer volumetric tapered open-ended flame shell
-  const outerGeo = new THREE.CylinderGeometry(0.46, 0.90, 2.50, 28, 18, true);
-  outerGeo.translate(0, 1.24, 0);
-  const outerMat = makeShellMat(0.0, 0.44, 1.35, 0.095);
-  const outerMesh = new THREE.Mesh(outerGeo, outerMat);
-  outerMesh.name = 'AuraOuterShell3D';
+  const outerEnvGeo = buildSculptedAuraEnvelopeGeometry(36, 24, 1.04, 2.68);
+  const outerMat = makePlasmaEnvelopeMat(0.0, 0.44, 0.082, 0.28, THREE.BackSide, false);
+  const outerMesh = new THREE.Mesh(outerEnvGeo, outerMat);
+  outerMesh.name = 'AuraSurgingPlasmaOuter';
 
-  // Inner spiky counter-phased flame shell (adds rich volumetric depth from steep 6-DOF angles)
-  const innerGeo = new THREE.CylinderGeometry(0.32, 0.68, 2.24, 24, 14, true);
-  innerGeo.translate(0, 1.12, 0);
-  const innerMat = makeShellMat(0.43, 0.28, 1.65, 0.075);
-  const innerMesh = new THREE.Mesh(innerGeo, innerMat);
-  innerMesh.name = 'AuraInnerShell3D';
+  const innerEnvGeo = buildSculptedAuraEnvelopeGeometry(28, 18, 0.84, 2.36);
+  const innerMat = makePlasmaEnvelopeMat(0.47, 0.24, 0.055, 0.0, THREE.FrontSide, true);
+  const innerMesh = new THREE.Mesh(innerEnvGeo, innerMat);
+  innerMesh.name = 'AuraSurgingPlasmaInner';
 
-  // Subtle upward crown flame collar so steep overhead cameras see fiery spikes instead of an empty tube hole
-  const crownGeo = new THREE.CylinderGeometry(0.08, 0.44, 0.62, 20, 6, true);
-  crownGeo.translate(0, 2.34, 0);
-  const crownMat = makeShellMat(0.77, 0.30, 1.05, 0.065);
-  const crownMesh = new THREE.Mesh(crownGeo, crownMat);
-  crownMesh.name = 'AuraCrownShell3D';
-
-  // Feathered radial ground glow accent
-  const glowGeo = new THREE.PlaneGeometry(2.5, 2.5);
-  glowGeo.rotateX(-Math.PI * 0.5);
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: 0xff9e00,
-    map: softTex,
+  // --- Layer (b): Tight Inner Silhouette-Hugging Fresnel Rim Glow (zero front torso fog!) ---
+  const rimShellGeo = buildSilhouetteRimGeometry(26, 18);
+  const rimShellMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.18,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uInnerColor: { value: new THREE.Color('#fde047') },
+      uOuterColor: { value: new THREE.Color('#ff8c00') },
+      uIntensity: { value: 0.90 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vViewN;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vViewN = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uInnerColor;
+      uniform vec3 uOuterColor;
+      uniform float uIntensity;
+      varying vec2 vUv;
+      varying vec3 vViewN;
+      varying vec3 vViewDir;
+      void main() {
+        float ndv = clamp(abs(dot(normalize(vViewN), normalize(vViewDir))), 0.0, 1.0);
+        // Ultra-crisp grazing Fresnel rim strictly on outer silhouette edges; center chest & face are 100% transparent!
+        float fres = pow(1.0 - ndv, 3.4);
+        float edgeGlow = smoothstep(0.32, 0.88, fres);
+        float shimmer = 0.86 + 0.14 * sin(vUv.y * 22.0 - uTime * 19.0 + vUv.x * 12.566);
+        float vFade = smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
+        float a = edgeGlow * vFade * shimmer * 0.30;
+        if (a <= 0.008) discard;
+        vec3 col = mix(uOuterColor, uInnerColor, smoothstep(0.48, 0.92, fres)) * uIntensity;
+        gl_FragColor = vec4(min(col, vec3(1.08)), a);
+      }
+    `,
+  });
+  const rimShellMesh = new THREE.Mesh(rimShellGeo, rimShellMat);
+  rimShellMesh.name = 'AuraInnerSilhouetteShell';
+
+  // --- Layer (a): Grounded Radial Shockwave / Dust Vortex Ring + Crisp Tiny Rising Spark Specks ---
+  const vortexGeo = new THREE.PlaneGeometry(3.4, 3.4);
+  vortexGeo.rotateX(-Math.PI * 0.5);
+  const vortexMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uOuterColor: { value: new THREE.Color('#ff8c00') },
+      uInnerColor: { value: new THREE.Color('#fde047') },
+      uDustColor: { value: new THREE.Color('#e6c496') },
+      uGroundBlend: { value: 1.0 },
+      uIntensity: { value: 0.85 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uOuterColor;
+      uniform vec3 uInnerColor;
+      uniform vec3 uDustColor;
+      uniform float uGroundBlend;
+      uniform float uIntensity;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 0.99) discard;
+        float ang = atan(p.y, p.x);
+
+        // Crisp hollow-center radial anime plasma shockwave tongues radiating outward from feet (Plate 01 & Plate 05!)
+        float swirl = ang + r * 3.4 - uTime * 5.2;
+        float spikes = 0.5 + 0.5 * sin(swirl * 10.0) * cos(ang * 7.0 + uTime * 7.5);
+        float fineSpikes = 0.5 + 0.5 * sin(ang * 20.0 - r * 12.0 + uTime * 11.0);
+        float ring = smoothstep(0.36, 0.58, r) * smoothstep(0.98, 0.52 + spikes * 0.28, r);
+        float dustRing = smoothstep(0.46, 0.70, r) * smoothstep(0.98, 0.72, r) * uGroundBlend;
+
+        float plasmaAmt = ring * (0.35 + spikes * 0.65 + fineSpikes * 0.28);
+        float alpha = clamp((plasmaAmt * 0.44 + dustRing * 0.22) * uIntensity, 0.0, 0.56);
+        if (alpha <= 0.008) discard;
+
+        vec3 plasmaCol = mix(uOuterColor, uInnerColor, smoothstep(0.42, 0.84, plasmaAmt));
+        vec3 col = mix(plasmaCol, uDustColor, dustRing * 0.38);
+        gl_FragColor = vec4(min(col * uIntensity, vec3(1.08)), alpha);
+      }
+    `,
+  });
+  const groundVortex = new THREE.Mesh(vortexGeo, vortexMat);
+  groundVortex.position.y = 0.06;
+  groundVortex.name = 'AuraGroundVortexRing';
+
+  // Crisp tiny rising backlit ember/spark streaks (never giant blurry ovals!)
+  const speckCount = 16;
+  const speckGeo = new THREE.PlaneGeometry(0.032, 0.13);
+  const speckMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: softTex || null,
+    transparent: true,
+    opacity: 0.74,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const groundGlow = new THREE.Mesh(glowGeo, glowMat);
-  groundGlow.position.y = 0.04;
-  groundGlow.name = 'AuraGroundGlow';
+  const risingSpecks = new THREE.InstancedMesh(speckGeo, speckMat, speckCount);
+  risingSpecks.name = 'AuraRisingSpecks';
+  risingSpecks.frustumCulled = false;
+  const speckSeeds = new Float32Array(speckCount * 3);
+  for (let i = 0; i < speckCount; i++) {
+    speckSeeds[i * 3 + 0] = (i / speckCount) * Math.PI * 2.0 + (i % 3) * 0.22; // base angle
+    speckSeeds[i * 3 + 1] = 0.62 + (i % 4) * 0.14; // tighter silhouette radius
+    speckSeeds[i * 3 + 2] = (i * 0.173) % 1.0; // phase
+  }
+  const _speckMat4 = new THREE.Matrix4();
+  const _speckPos = new THREE.Vector3();
+  const _speckQuat = new THREE.Quaternion();
+  const _speckScale = new THREE.Vector3(1, 1, 1);
+  const _speckCol = new THREE.Color('#fde047');
+  const _yAxis = new THREE.Vector3(0, 1, 0);
 
-  group.add(outerMesh, innerMesh, crownMesh, groundGlow);
+  // --- Layer (d): Pre-Allocated Zero-GC Bio-Electric Jagged Lightning Arc Ribbons (Tier 2 / Sparking!) ---
+  const arcGroup = new THREE.Group();
+  arcGroup.name = 'AuraBioElectricArcs';
+  const arcCount = 8;
+  const arcSegs = 7;
+  const arcs = [];
+  for (let i = 0; i < arcCount; i++) {
+    const vertCount = (arcSegs + 1) * 2;
+    const positions = new Float32Array(vertCount * 3);
+    const indices = [];
+    for (let s = 0; s < arcSegs; s++) {
+      const a = s * 2;
+      indices.push(a, a + 1, a + 3, a, a + 3, a + 2);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.90,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    arcGroup.add(mesh);
+    arcs.push({ mesh, geo, mat, positions, timer: i * 0.025 });
+  }
+  arcGroup.visible = false;
+
+  group.add(outerMesh, innerMesh, rimShellMesh, groundVortex, risingSpecks, arcGroup);
   tagVfxTree(group);
   group.visible = false;
   scene.add(group);
+
+  let currentTier = 0;
+  let currentSparking = false;
+  let currentLightningHex = '#7dd3fc';
 
   return {
     group,
     setActive(active) {
       group.visible = Boolean(active);
     },
-    setColors(innerHex, outerHex) {
+    setTier(tier = 0) {
+      currentTier = Math.max(0, Math.min(2, Number(tier) || 0));
+      outerMat.uniforms.uTier.value = currentTier;
+      innerMat.uniforms.uTier.value = currentTier;
+    },
+    setSparking(active = false) {
+      currentSparking = Boolean(active);
+      const sv = currentSparking ? 1.0 : 0.0;
+      outerMat.uniforms.uSparking.value = sv;
+      innerMat.uniforms.uSparking.value = sv;
+    },
+    setColors(innerHex, outerHex, lightningHex = null) {
       outerMat.uniforms.uInnerColor.value.set(innerHex);
       outerMat.uniforms.uOuterColor.value.set(outerHex);
       innerMat.uniforms.uInnerColor.value.set(innerHex);
       innerMat.uniforms.uOuterColor.value.set(outerHex);
-      crownMat.uniforms.uInnerColor.value.set(innerHex);
-      crownMat.uniforms.uOuterColor.value.set(outerHex);
-      glowMat.color.set(outerHex);
+      rimShellMat.uniforms.uInnerColor.value.set(innerHex);
+      rimShellMat.uniforms.uOuterColor.value.set(outerHex);
+      vortexMat.uniforms.uInnerColor.value.set(innerHex);
+      vortexMat.uniforms.uOuterColor.value.set(outerHex);
+      _speckCol.set(innerHex);
+      speckMat.color.copy(_speckCol);
+      if (lightningHex) currentLightningHex = lightningHex;
     },
-    update(dt, elapsedSec, intense = false, camera = null, fighterPos = null) {
+    update(dt, elapsedSec, intense = false, camera = null, fighterPos = null, opts = null) {
       if (!group.visible) return;
-      outerMat.uniforms.uTime.value = elapsedSec;
-      innerMat.uniforms.uTime.value = elapsedSec * 1.18 + 1.3;
-      crownMat.uniforms.uTime.value = elapsedSec * 1.28 + 2.1;
 
-      const baseInt = intense ? 0.96 : 0.78;
+      if (opts) {
+        if (opts.transformTier !== undefined) this.setTier(opts.transformTier);
+        if (opts.sparking !== undefined) this.setSparking(opts.sparking);
+        if (opts.lightningHex) currentLightningHex = opts.lightningHex;
+      }
+
+      outerMat.uniforms.uTime.value = elapsedSec;
+      innerMat.uniforms.uTime.value = elapsedSec * 1.15 + 1.4;
+      rimShellMat.uniforms.uTime.value = elapsedSec;
+      vortexMat.uniforms.uTime.value = elapsedSec;
+
+      const tierBoost = currentTier >= 2 ? 0.14 : currentTier >= 1 ? 0.06 : 0.0;
+      const sparkBoost = currentSparking ? 0.16 : 0.0;
+      const baseInt = (intense ? 0.98 : 0.82) + tierBoost + sparkBoost;
       outerMat.uniforms.uIntensity.value = baseInt;
-      innerMat.uniforms.uIntensity.value = intense ? 0.86 : 0.68;
-      crownMat.uniforms.uIntensity.value = intense ? 0.88 : 0.70;
+      innerMat.uniforms.uIntensity.value = baseInt * 0.88;
+      rimShellMat.uniforms.uIntensity.value = (intense ? 0.96 : 0.78) + tierBoost;
+      vortexMat.uniforms.uIntensity.value = (intense ? 0.98 : 0.76) + sparkBoost;
 
       if (fighterPos) {
         group.position.set(fighterPos.x, fighterPos.y, fighterPos.z);
       }
 
-      // Gentle counter-rotation makes 3D volumetric flames swirl organically in 6-DOF flight
-      outerMesh.rotation.y = elapsedSec * 0.55;
-      innerMesh.rotation.y = -elapsedSec * 0.85;
-      crownMesh.rotation.y = elapsedSec * 1.15;
+      // Layer (a): Ground vortex ring hugs floor when near ground, softens gracefully in high flight
+      const groundY = opts && Number.isFinite(opts.groundY) ? opts.groundY : null;
+      const heightAboveGround = groundY !== null && fighterPos ? Math.max(0.0, fighterPos.y - groundY) : 0.0;
+      const nearGround01 = Math.max(0.0, Math.min(1.0, 1.0 - heightAboveGround / 4.2));
+      vortexMat.uniforms.uGroundBlend.value = nearGround01;
+      groundVortex.position.y = nearGround01 > 0.05 && groundY !== null && fighterPos
+        ? Math.max(-3.6, groundY - fighterPos.y + 0.06)
+        : 0.05;
+      const vortexScale = (intense || currentSparking ? 1.18 : 0.92) * (0.94 + 0.08 * Math.sin(elapsedSec * 14.0));
+      groundVortex.scale.setScalar(vortexScale * (0.80 + nearGround01 * 0.35));
 
-      const pulse = 0.94 + 0.10 * Math.sin(elapsedSec * 16.0);
-      groundGlow.scale.setScalar(pulse * (intense ? 1.14 : 0.88));
-      glowMat.opacity = (intense ? 0.22 : 0.14) + 0.04 * Math.sin(elapsedSec * 16.0);
+      // Gentle counter-swirl keeps 3D volumetric plasma alive from every angle
+      outerMesh.rotation.y = elapsedSec * 0.45;
+      innerMesh.rotation.y = -elapsedSec * 0.72;
+
+      // Update rising backlit spark/pebble specks (zero heap allocations!)
+      const camYaw = camera && fighterPos
+        ? Math.atan2(camera.position.x - fighterPos.x, camera.position.z - fighterPos.z)
+        : 0.0;
+      _speckQuat.setFromAxisAngle(_yAxis, camYaw);
+      const speckSpeed = intense || currentSparking ? 1.85 : 1.25;
+      for (let i = 0; i < speckCount; i++) {
+        const ang0 = speckSeeds[i * 3 + 0];
+        const rad0 = speckSeeds[i * 3 + 1];
+        const ph0 = speckSeeds[i * 3 + 2];
+        const cycle = (elapsedSec * speckSpeed + ph0) % 1.0;
+        const ang = ang0 + elapsedSec * 1.3 + cycle * 0.9;
+        const r = rad0 * (1.05 - cycle * 0.38);
+        const y = 0.08 + cycle * 2.45;
+        const sc = Math.sin(cycle * Math.PI) * (intense || currentSparking ? 1.15 : 0.78);
+        _speckPos.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
+        _speckScale.set(Math.max(0.01, sc), Math.max(0.01, sc * (1.0 + cycle * 0.85)), 1.0);
+        _speckMat4.compose(_speckPos, _speckQuat, _speckScale);
+        risingSpecks.setMatrixAt(i, _speckMat4);
+      }
+      risingSpecks.instanceMatrix.needsUpdate = true;
+
+      // Layer (d): Bio-Electric Jagged Lightning Arc Ribbons (Tier 2 SSJ2 / Super Perfect Cell OR Sparking Overdrive!)
+      const showBioArcs = currentTier >= 2 || currentSparking;
+      arcGroup.visible = showBioArcs;
+      if (showBioArcs) {
+        let rx = 1.0;
+        let rz = 0.0;
+        let camFade = 1.0;
+        if (camera && fighterPos) {
+          const dx = camera.position.x - fighterPos.x;
+          const dy = camera.position.y - (fighterPos.y + 1.0);
+          const dz = camera.position.z - fighterPos.z;
+          const dist = Math.hypot(dx, dy, dz);
+          camFade = Math.max(0.0, Math.min(1.0, (dist - 1.6) / 1.8));
+          const hLen = Math.hypot(dx, dz) || 1.0;
+          rx = -dz / hLen;
+          rz = dx / hLen;
+        }
+        const safeDt = dt > 0 ? dt : 0.016;
+        for (let i = 0; i < arcs.length; i++) {
+          const b = arcs[i];
+          b.mat.opacity = (currentSparking ? 0.92 : 0.82) * camFade;
+          b.timer -= safeDt;
+          if (b.timer <= 0) {
+            b.timer = 0.038 + Math.random() * 0.055;
+            b.mat.color.set(Math.random() < 0.36 ? '#ffffff' : currentLightningHex);
+            const sideSign = i % 2 === 0 ? 1.0 : -1.0;
+            const baseAng = camYaw + sideSign * (Math.PI * 0.5 + (Math.random() - 0.5) * 0.85);
+            const rBase = 0.56 + Math.random() * 0.34;
+            const yStart = 0.16 + Math.random() * 0.72;
+            const yEnd = yStart + 0.75 + Math.random() * 1.10;
+            for (let s = 0; s <= arcSegs; s++) {
+              const t = s / arcSegs;
+              const ang = baseAng + (t - 0.5) * 0.65 + (Math.random() - 0.5) * 0.28;
+              const rad = rBase + (Math.random() - 0.5) * 0.20;
+              const px = Math.cos(ang) * rad;
+              const py = yStart + (yEnd - yStart) * t + (Math.random() - 0.5) * 0.14;
+              const pz = Math.sin(ang) * rad;
+              const halfW = 0.0082 * Math.sin(t * Math.PI) + 0.0022;
+              const idx = s * 6;
+              b.positions[idx + 0] = px - rx * halfW;
+              b.positions[idx + 1] = py;
+              b.positions[idx + 2] = pz - rz * halfW;
+              b.positions[idx + 3] = px + rx * halfW;
+              b.positions[idx + 4] = py;
+              b.positions[idx + 5] = pz + rz * halfW;
+            }
+            b.geo.attributes.position.needsUpdate = true;
+          }
+        }
+      }
     },
   };
 }
@@ -685,9 +994,9 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
         s.root.visible = true;
         s.root.position.set(p.pos.x, p.pos.y, p.pos.z);
 
-        const isSpirit = kind === 'spirit_sphere';
+        const isSpirit = kind === 'spirit_sphere' || kind === 'solar_orb';
         const isBigBang = kind === 'big_bang' || kind === 'dragon_strike';
-        const isHellzone = kind === 'hellzone_orb';
+        const isHellzone = kind === 'hellzone_orb' || kind === 'cell_jr_blast';
         const isDeathBall = kind === 'death_ball';
         const isDeathBeam = kind === 'death_beam';
         const isSwordSlash = kind === 'sword_slash';
@@ -796,7 +1105,7 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
       for (let i = 0; i < total && used < slotCount; i++) {
         const p = projectiles[i];
         const k = p.kind || 'ki_orb';
-        if (k === 'spirit_sphere' || k === 'big_bang' || k === 'hellzone_orb' || k === 'death_ball' || k === 'sword_slash' || k === 'dragon_strike') {
+        if (k === 'spirit_sphere' || k === 'solar_orb' || k === 'big_bang' || k === 'hellzone_orb' || k === 'cell_jr_blast' || k === 'death_ball' || k === 'sword_slash' || k === 'dragon_strike') {
           assignProjectile(p, used++);
         }
       }
@@ -804,7 +1113,7 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
       for (let i = 0; i < total && used < slotCount; i++) {
         const p = projectiles[i];
         const k = p.kind || 'ki_orb';
-        if (k !== 'spirit_sphere' && k !== 'big_bang' && k !== 'hellzone_orb' && k !== 'death_ball' && k !== 'sword_slash' && k !== 'dragon_strike') {
+        if (k !== 'spirit_sphere' && k !== 'solar_orb' && k !== 'big_bang' && k !== 'hellzone_orb' && k !== 'cell_jr_blast' && k !== 'death_ball' && k !== 'sword_slash' && k !== 'dragon_strike') {
           assignProjectile(p, used++);
         }
       }
@@ -826,8 +1135,8 @@ export function createSignatureSpecialPool(scene, softTex, flareTex, slotCount =
 // 3. Expanding 3D Sonic-Boom Air-Warp Refraction Shockwave Pool
 // ---------------------------------------------------------------------------
 export function createRefractionShockwavePool(scene, count = 10) {
-  const sphereGeo = new THREE.SphereGeometry(1.0, 22, 14);
-  const coneGeo = new THREE.ConeGeometry(1.05, 1.45, 24, 1, true);
+  const sphereGeo = new THREE.SphereGeometry(1.0, 36, 24);
+  const coneGeo = new THREE.ConeGeometry(1.05, 1.45, 48, 1, true);
   // Orient cone so apex points along +Z (forward travel dir) and skirt trails behind!
   coneGeo.rotateX(Math.PI * 0.5);
   coneGeo.translate(0, 0, -0.45);
@@ -878,8 +1187,8 @@ export function createRefractionShockwavePool(scene, count = 10) {
             uColor.g * (0.92 + 0.18 * bandInner),
             min(1.0, uColor.b + 0.28 * bandOuter)
           );
-          vec3 col = mix(chroma, vec3(0.98, 0.99, 1.0), bandOuter * 0.42);
-          gl_FragColor = vec4(col, clamp(wave * uOpacity * 0.72, 0.0, 0.72));
+          vec3 col = mix(chroma, vec3(0.98, 0.99, 1.0), bandOuter * 0.36);
+          gl_FragColor = vec4(col, clamp(wave * uOpacity * 0.50, 0.0, 0.50));
         }
       `,
     });
@@ -947,7 +1256,7 @@ export function createRefractionShockwavePool(scene, count = 10) {
       it.active = true;
       it.age = 0;
       it.maxAge = Math.max(0.10, durationSec);
-      it.maxRadius = Math.min(18.0, maxRadius);
+      it.maxRadius = Math.min(10.5, Math.max(2.0, maxRadius * 0.72));
       it.machCone = Boolean(machCone && dir);
       it.sphereMat.uniforms.uColor.value.set(hex);
       it.coneMat.uniforms.uColor.value.set(hex);
@@ -1381,14 +1690,16 @@ export function createBossTelegraphAuraRig(scene) {
   const root = new THREE.Group();
   root.name = 'DBZ_v16_BossTelegraphAuraRig';
 
-  const outerRingGeo = new THREE.TorusGeometry(1.75, 0.085, 8, 40);
+  const outerRingGeo = new THREE.TorusGeometry(1.75, 0.085, 10, 56);
   outerRingGeo.rotateX(Math.PI * 0.5);
-  const innerRingGeo = new THREE.RingGeometry(0.45, 1.55, 32);
+  const innerRingGeo = new THREE.RingGeometry(0.45, 1.55, 48);
   innerRingGeo.rotateX(-Math.PI * 0.5);
-  const waistRingGeo = new THREE.TorusGeometry(1.38, 0.055, 8, 32);
+  const waistRingGeo = new THREE.TorusGeometry(1.38, 0.055, 10, 48);
   waistRingGeo.rotateX(Math.PI * 0.5);
   const diamondGeo = new THREE.OctahedronGeometry(0.24, 0);
   const spikeGeo = new THREE.ConeGeometry(0.22, 0.62, 4);
+  const hexGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.16, 6);
+  hexGeo.rotateX(Math.PI * 0.5);
 
   const outerMat = new THREE.MeshBasicMaterial({
     color: 0xfbbf24,
@@ -1451,7 +1762,23 @@ export function createBossTelegraphAuraRig(scene) {
     redMarkers.add(m);
   }
 
-  root.add(outerRing, innerDisc, waistRing, goldMarkers, redMarkers);
+  const cyanMarkers = new THREE.Group();
+  const cyanMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const m = new THREE.Mesh(hexGeo, cyanMat);
+    m.position.set(Math.cos(a) * 1.62, 1.42, Math.sin(a) * 1.62);
+    m.rotation.y = -a;
+    cyanMarkers.add(m);
+  }
+
+  root.add(outerRing, innerDisc, waistRing, goldMarkers, redMarkers, cyanMarkers);
   tagVfxTree(root);
   root.visible = false;
   scene.add(root);
@@ -1467,7 +1794,7 @@ export function createBossTelegraphAuraRig(scene) {
         root.visible = false;
         return;
       }
-      const bossSlot = rb.slot ?? 1;
+      const bossSlot = rb.slot ?? (sim.fighters?.length > 2 ? 2 : 1);
       const boss = sim.fighters?.[bossSlot];
       if (!boss || boss.hp <= 0 || boss.state === 'ko') {
         root.visible = false;
@@ -1477,14 +1804,15 @@ export function createBossTelegraphAuraRig(scene) {
       const staggered = (rb.staggeredTicks || 0) > 0;
       const tKindRaw = rb.telegraphKind ? String(rb.telegraphKind).toLowerCase() : '';
       const hasTele = Boolean(tKindRaw && tKindRaw !== 'none');
-      const isRed = tKindRaw.includes('red') || tKindRaw.includes('unblock');
+      const isCyan = tKindRaw.includes('cyan') || tKindRaw.includes('clash') || tKindRaw.includes('solar');
+      const isRed = !isCyan && (tKindRaw.includes('red') || tKindRaw.includes('unblock'));
       const prog = Math.max(0.0, Math.min(1.0, Number(rb.telegraphProgress) || 0.0));
 
       // Sync rim highlight on FighterView even if syncFromSim wasn't passed raidBossState directly
       const fv = fighterViews?.[bossSlot];
       if (fv?.setBossTelegraph) {
         if (staggered) fv.setBossTelegraph('staggered', 0.85);
-        else if (hasTele) fv.setBossTelegraph(isRed ? 'red' : 'gold', 0.35 + prog * 0.65);
+        else if (hasTele) fv.setBossTelegraph(isCyan ? 'cyan' : isRed ? 'red' : 'gold', 0.35 + prog * 0.65);
         else fv.setBossTelegraph(0, 0);
       }
 
@@ -1508,9 +1836,11 @@ export function createBossTelegraphAuraRig(scene) {
         waistMat.opacity = 0.72;
         goldMarkers.visible = false;
         redMarkers.visible = false;
+        cyanMarkers.visible = true;
+        cyanMarkers.rotation.y = elapsedSec * 3.6;
       } else if (hasTele) {
-        const colHex = isRed ? '#f43f5e' : '#fbbf24';
-        const hiHex = isRed ? '#fda4af' : '#fef08a';
+        const colHex = isCyan ? '#38bdf8' : isRed ? '#f43f5e' : '#fbbf24';
+        const hiHex = isCyan ? '#bae6fd' : isRed ? '#fda4af' : '#fef08a';
         outerMat.color.set(colHex);
         innerMat.color.set(hiHex);
         waistMat.color.set(hiHex);
@@ -1521,10 +1851,12 @@ export function createBossTelegraphAuraRig(scene) {
         outerMat.opacity = 0.68 + prog * 0.28;
         innerMat.opacity = 0.18 + prog * 0.32;
         waistMat.opacity = 0.65 + prog * 0.30;
-        goldMarkers.visible = !isRed;
+        goldMarkers.visible = !isRed && !isCyan;
         redMarkers.visible = isRed;
+        cyanMarkers.visible = isCyan;
         goldMarkers.rotation.y = elapsedSec * 4.2;
         redMarkers.rotation.y = -elapsedSec * 5.4;
+        cyanMarkers.rotation.y = elapsedSec * 4.8;
       } else {
         // Subtle Phase 2/3 ambient Raid Boss dominance ground ring
         const isPhase3 = (rb.phase || 1) >= 3;
@@ -1538,6 +1870,7 @@ export function createBossTelegraphAuraRig(scene) {
         waistMat.opacity = 0.0;
         goldMarkers.visible = false;
         redMarkers.visible = false;
+        cyanMarkers.visible = false;
       }
     },
   };
@@ -1549,7 +1882,7 @@ export function createBossTelegraphAuraRig(scene) {
 export function createShenronSurgeRig(scene, count = 2) {
   const pillarGeo = new THREE.CylinderGeometry(1.4, 2.2, 48.0, 20, 1, true);
   pillarGeo.translate(0, 24.0, 0);
-  const spiralRingGeo = new THREE.TorusGeometry(2.4, 0.14, 8, 32);
+  const spiralRingGeo = new THREE.TorusGeometry(2.4, 0.14, 10, 48);
   spiralRingGeo.rotateX(Math.PI * 0.5);
 
   const items = [];
@@ -1642,6 +1975,284 @@ export function createShenronSurgeRig(scene, count = 2) {
         it.ringB.position.y = 5.5 + t * 28.0;
         it.ringB.scale.setScalar(1.2 + t * 1.8);
       }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 9. v17.0 Perfect Cell's "Perfect Barrier" Hex-Plasma Sphere Pool (Zero-GC)
+// ---------------------------------------------------------------------------
+export function createPerfectBarrierPool(scene, count = 4) {
+  const sphereGeo = new THREE.SphereGeometry(1.0, 36, 24);
+  const ringGeo = new THREE.TorusGeometry(1.12, 0.045, 10, 48);
+  const items = [];
+
+  for (let i = 0; i < count; i++) {
+    const grp = new THREE.Group();
+    grp.name = `DBZ_v17_PerfectBarrier_${i}`;
+    const mat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: 0.0 },
+        uOuterColor: { value: new THREE.Color('#22c55e') },
+        uCoreColor: { value: new THREE.Color('#fde047') },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying vec3 vLocal;
+        void main() {
+          vLocal = normalize(position);
+          float ripple = sin(vLocal.y * 14.0 - uTime * 16.0 + atan(vLocal.z, vLocal.x) * 6.0) * 0.025;
+          vec3 p = position + normal * ripple;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uOpacity;
+        uniform vec3 uOuterColor;
+        uniform vec3 uCoreColor;
+        varying vec3 vN;
+        varying vec3 vV;
+        varying vec3 vLocal;
+        void main() {
+          float ndv = abs(dot(normalize(vN), normalize(vV)));
+          float rim = pow(1.0 - ndv, 1.85);
+          // Bio-energy hexagonal lattice shimmer across barrier shell
+          float ang = atan(vLocal.z, vLocal.x);
+          float g1 = abs(sin(ang * 9.0 + vLocal.y * 9.0 - uTime * 5.0));
+          float g2 = abs(sin(ang * 9.0 - vLocal.y * 9.0 + uTime * 4.0));
+          float g3 = abs(sin(vLocal.y * 18.0 - uTime * 7.0));
+          float hexEdge = smoothstep(0.76, 0.96, max(g1, max(g2, g3)));
+          vec3 col = mix(uOuterColor, uCoreColor, clamp(rim * 0.65 + hexEdge * 0.45, 0.0, 1.0));
+          float a = clamp((0.14 + rim * 0.68 + hexEdge * 0.24) * uOpacity, 0.0, 0.84);
+          if (a <= 0.01) discard;
+          gl_FragColor = vec4(min(col * 1.15, vec3(1.22)), a);
+        }
+      `,
+    });
+    const sphere = new THREE.Mesh(sphereGeo, mat);
+    const eqMat = new THREE.MeshBasicMaterial({
+      color: 0xbef264,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const eqRing = new THREE.Mesh(ringGeo, eqMat);
+    eqRing.rotation.x = Math.PI * 0.5;
+    grp.add(sphere, eqRing);
+    tagVfxTree(grp);
+    grp.visible = false;
+    scene.add(grp);
+    items.push({ grp, mat, eqRing, eqMat, age: 0, maxAge: 0.72, radius: 3.4, active: false });
+  }
+
+  let cursor = 0;
+  return {
+    spawn(pos, { outerHex = '#22c55e', coreHex = '#fde047', radius = 3.8, durationSec = 0.72 } = {}) {
+      if (!pos) return;
+      const it = items[cursor];
+      cursor = (cursor + 1) % items.length;
+      it.active = true;
+      it.age = 0;
+      it.maxAge = Math.max(0.25, durationSec);
+      it.radius = Math.max(1.8, Math.min(9.0, radius));
+      it.mat.uniforms.uOuterColor.value.set(outerHex);
+      it.mat.uniforms.uCoreColor.value.set(coreHex);
+      it.eqMat.color.set(coreHex);
+      it.grp.position.set(pos.x, pos.y + 1.0, pos.z);
+      it.grp.scale.setScalar(0.5);
+      it.grp.visible = true;
+    },
+    clear() {
+      for (const it of items) {
+        it.active = false;
+        it.grp.visible = false;
+      }
+    },
+    update(dt, elapsedSec) {
+      for (const it of items) {
+        if (!it.active) continue;
+        it.age += dt;
+        if (it.age >= it.maxAge) {
+          it.active = false;
+          it.grp.visible = false;
+          continue;
+        }
+        const t = it.age / it.maxAge;
+        const pop = t < 0.22 ? Math.sin((t / 0.22) * Math.PI * 0.5) : 1.0;
+        const fade = t > 0.65 ? Math.max(0.0, (1.0 - t) / 0.35) : 1.0;
+        it.grp.scale.setScalar(it.radius * (0.45 + 0.55 * pop));
+        it.mat.uniforms.uTime.value = elapsedSec;
+        it.mat.uniforms.uOpacity.value = fade;
+        it.eqMat.opacity = fade * 0.75;
+        it.eqRing.rotation.z = elapsedSec * 5.2;
+        it.eqRing.rotation.x = Math.PI * 0.5 + Math.sin(elapsedSec * 4.0) * 0.35;
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 10. v17.0 Dramatic Finish Monumental Sky-Beam & Planetary Explosion Rig
+//     (Zero-GC pre-allocated cinematic spectacle; strictly respects reducedFlash!)
+// ---------------------------------------------------------------------------
+export function createDramaticFinishRig(scene, softTex, flareTex) {
+  const root = new THREE.Group();
+  root.name = 'DBZ_v17_DramaticFinishRig';
+
+  const skyBeamGeo = new THREE.CylinderGeometry(3.2, 5.4, 150.0, 28, 12, true);
+  skyBeamGeo.translate(0, 75.0, 0);
+  const skyBeamMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uAlpha: { value: 0 },
+      uBeamColor: { value: new THREE.Color('#38bdf8') },
+      uAccentColor: { value: new THREE.Color('#fde047') },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float surge = sin(uv.y * 18.0 - uTime * 22.0 + uv.x * 12.566) * 0.28;
+        p.x += normal.x * surge;
+        p.z += normal.z * surge;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        vN = normalize(normalMatrix * normal);
+        vV = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uAlpha;
+      uniform vec3 uBeamColor;
+      uniform vec3 uAccentColor;
+      varying vec2 vUv;
+      varying vec3 vN;
+      varying vec3 vV;
+      void main() {
+        float ndv = abs(dot(normalize(vN), normalize(vV)));
+        float core = pow(ndv, 1.5);
+        float helix = 0.5 + 0.5 * sin(vUv.y * 32.0 - uTime * 28.0 + vUv.x * 18.8495);
+        float vFade = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
+        vec3 col = mix(uBeamColor, uAccentColor, smoothstep(0.35, 0.85, helix) * 0.65);
+        col = mix(col, vec3(1.0, 0.99, 0.94), core * 0.68);
+        float a = vFade * (0.28 + core * 0.55 + helix * 0.20) * uAlpha;
+        if (a <= 0.008) discard;
+        gl_FragColor = vec4(min(col * 1.15, vec3(1.22)), clamp(a, 0.0, 0.88));
+      }
+    `,
+  });
+  const skyBeam = new THREE.Mesh(skyBeamGeo, skyBeamMat);
+
+  const horizonRingGeo = new THREE.TorusGeometry(1.0, 0.12, 10, 48);
+  horizonRingGeo.rotateX(Math.PI * 0.5);
+  const ringMatA = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const ringMatB = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const ringA = new THREE.Mesh(horizonRingGeo, ringMatA);
+  const ringB = new THREE.Mesh(horizonRingGeo, ringMatB);
+
+  const blastCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: flareTex || softTex || null,
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const blastFlare = new THREE.Mesh(new THREE.PlaneGeometry(18.0, 18.0), blastCoreMat);
+  blastFlare.position.y = 4.0;
+
+  root.add(skyBeam, ringA, ringB, blastFlare);
+  tagVfxTree(root);
+  root.visible = false;
+  scene.add(root);
+
+  let active = false;
+  let age = 0;
+  let maxAge = 2.4;
+  let intensityScale = 1.0;
+
+  return {
+    root,
+    trigger(pos, { beamHex = '#38bdf8', accentHex = '#fde047', durationSec = 2.4, reducedFlash = false } = {}) {
+      if (!pos) return;
+      active = true;
+      age = 0;
+      maxAge = Math.max(0.8, durationSec);
+      intensityScale = reducedFlash ? 0.55 : 1.0;
+      skyBeamMat.uniforms.uBeamColor.value.set(beamHex);
+      skyBeamMat.uniforms.uAccentColor.value.set(accentHex);
+      ringMatA.color.set(accentHex);
+      ringMatB.color.set(beamHex);
+      blastCoreMat.color.set(accentHex);
+      root.position.set(pos.x, pos.y, pos.z);
+      root.visible = true;
+    },
+    clear() {
+      active = false;
+      root.visible = false;
+    },
+    update(dt, elapsedSec, camera = null) {
+      if (!active) return;
+      age += dt;
+      if (age >= maxAge) {
+        active = false;
+        root.visible = false;
+        return;
+      }
+      const t = age / maxAge;
+      const env = t < 0.14 ? t / 0.14 : Math.max(0.0, 1.0 - (t - 0.14) / 0.86);
+      const easeOut = 1.0 - Math.pow(1.0 - t, 3.0);
+      skyBeamMat.uniforms.uTime.value = elapsedSec;
+      skyBeamMat.uniforms.uAlpha.value = env * intensityScale;
+      const beamRadiusScale = 0.55 + easeOut * 1.45;
+      skyBeam.scale.set(beamRadiusScale, 1.0, beamRadiusScale);
+
+      ringA.position.y = 1.2 + easeOut * 14.0;
+      ringA.scale.setScalar(2.5 + easeOut * 42.0);
+      ringMatA.opacity = env * 0.84 * intensityScale;
+
+      ringB.position.y = 6.0 + easeOut * 34.0;
+      ringB.scale.setScalar(1.8 + easeOut * 28.0);
+      ringMatB.opacity = env * 0.72 * intensityScale;
+
+      if (camera) blastFlare.lookAt(camera.position);
+      blastFlare.rotation.z = elapsedSec * 3.2;
+      blastFlare.scale.setScalar(0.6 + easeOut * 2.4);
+      blastCoreMat.opacity = Math.max(0, (1.0 - t * 1.4) * 0.82 * intensityScale);
     },
   };
 }

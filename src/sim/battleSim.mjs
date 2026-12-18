@@ -11,6 +11,7 @@ import {
   vAdd,
   vSub,
   vScale,
+  vDot,
   vLen,
   vDist,
   vNorm,
@@ -20,11 +21,12 @@ import {
   sampleTerrainHeight,
   getWaterLevel,
   pointToSegmentDistance,
+  segmentToSegmentDistance,
 } from './math3d.mjs';
 import { createSeededRng } from './prng.mjs';
-import { getFighterDef } from './fightersData.mjs';
+import { getFighterDef, getFighterTransformTier } from './fightersData.mjs';
 import { DestructibleFormationSystem } from './destruction.mjs';
-import { BeamClashSystem } from './beamClash.mjs';
+import { BeamClashSystem, BEAM_EXTEND_SPEED_MPS, BEAM_CLASH_DURATION_TICKS } from './beamClash.mjs';
 import { MeleeClashSystem } from './meleeClash.mjs';
 import { MatchRulesController } from './matchRules.mjs';
 import { TeamBattleManager } from './teamBattle.mjs';
@@ -41,7 +43,18 @@ import {
 } from './combatCounters.mjs';
 import { StageHazardSystem } from './stageHazards.mjs';
 import { DragonBallStakesSystem } from './dragonBallStakes.mjs';
-import { RaidBossSystem } from './raidBoss.mjs';
+import { RaidBossSystem, getRaidBossDef } from './raidBoss.mjs';
+import {
+  MAX_SKILL_STOCKS,
+  initSparkingFighterFields,
+  getEffectiveTierMultipliers,
+  stepSparkingTimers,
+  stepSparkingOvercharge,
+  tryAscendTransformTier,
+  tryExecuteRevengeCounter,
+  tryExecuteDragonHomingChase,
+  evaluateDramaticFinish,
+} from './sparkingEconomy.mjs';
 import { createBanterDirector, evaluateBanterEvent } from '../modes/banterSystem.mjs';
 
 function makeStatefulSimRng(seed = 4201) {
@@ -127,9 +140,9 @@ function rushClipForStep(step) {
   return 'Attack_Heavy';
 }
 
-function createFighterState(slot, fighterId, startPos, facingDir, perks = {}) {
+function createFighterState(slot, fighterId, startPos, facingDir, perks = {}, extra = {}) {
   const def = getFighterDef(fighterId);
-  return {
+  const f = {
     slot,
     fighterId: def.id,
     name: def.name,
@@ -139,7 +152,7 @@ function createFighterState(slot, fighterId, startPos, facingDir, perks = {}) {
     maxKi: 5.0,
     sparkingMode: false,
     sparkingTicks: 0,
-    skillStocks: 2, // 0..4 skill counts
+    skillStocks: 2, // 0..5 skill counts
     skillAccrual: 0.0,
     pos: { ...startPos },
     prevPos: { ...startPos },
@@ -220,30 +233,44 @@ function createFighterState(slot, fighterId, startPos, facingDir, perks = {}) {
     },
     altCostume: perks.altCostume ? 1 : 0,
   };
+  return initSparkingFighterFields(f, {
+    teamIndex: extra.teamIndex != null ? extra.teamIndex : (slot === 0 ? 0 : 1),
+    isBoss: Boolean(extra.isBoss),
+  });
 }
 
 export class DBZBattleSimulation {
   constructor({
     zoneId = 'wasteland',
+    mode = 'pvp_1v1',
     fighter0 = 'goku',
     fighter1 = 'vegeta',
+    fighter2 = null,
     team0 = null,
     team1 = null,
     alt0 = null,
     alt1 = null,
+    alt2 = null,
     seed = 4201,
     perks0 = {},
     perks1 = {},
+    perks2 = {},
+    raidBossId = null,
     rules = {},
   } = {}) {
     this.zoneId = zoneId;
+    this.mode = (mode === 'coop_raid' || rules?.mode === 'coop_raid') ? 'coop_raid' : mode;
     this.seed = seed;
     this.rng = makeStatefulSimRng(seed);
     this.tick = 0;
     this.matchOver = false;
     this.winnerSlot = -1;
+    this.winnerTeam = -1;
     this.koTicks = 0;
-    this._cpuState = [{}, {}];
+    this.lastFinisherKind = 'melee';
+    this.dramaticFinish = null;
+    this._coopClashChallengerSlot = 0;
+    this._cpuState = [{}, {}, {}];
     this.events = [];
     this.kiProjectiles = [];
     this.playerLockOn = true;
@@ -253,75 +280,56 @@ export class DBZBattleSimulation {
     this.meleeClash = new MeleeClashSystem();
     this.matchRules = new MatchRulesController(rules);
     this.teamBattle = new TeamBattleManager(team0 || [fighter0], team1 || [fighter1]);
-    this.parryBuffer = new DefensiveParryBuffer();
+    this.parryBuffer = new DefensiveParryBuffer(this.mode === 'coop_raid' ? 3 : 2);
     this.stageHazards = new StageHazardSystem(zoneId, seed);
     this.dragonBalls = new DragonBallStakesSystem(zoneId, seed);
     this.raidBoss = new RaidBossSystem();
-    this.banter = createBanterDirector({ fighter0, fighter1, zoneId, raidBossId: rules?.raidBossId || null });
+    this.banter = createBanterDirector({ fighter0, fighter1, zoneId, raidBossId: raidBossId || rules?.raidBossId || null });
 
-    this.telemetry = {
-      clipsPlayed: new Set(),
-      whiffVfxCount: 0,
-      hitImpactCount: 0,
-      audioEventsCount: 0,
-      vanishCount: 0,
-      beamClashCount: 0,
-      meleeClashCount: 0,
-      pursuitCount: 0,
-      swayCount: 0,
-      reflectCount: 0,
-      throwCount: 0,
-      revengeCounterCount: 0,
-      wallSlamCount: 0,
-      ukemiCount: 0,
-      rocksShattered: 0,
-      transformationsCount: 0,
-      maxAltitudeReached: 0,
-      waterWakesCount: 0,
-      superParryCount: 0,
-      zBurstCount: 0,
-      directionalFinisherCount: 0,
-      tagComboCount: 0,
-      dragonBallPickupCount: 0,
-      shenronSurgeCount: 0,
-      bossPhaseShiftCount: 0,
-      bossStaggerBreakCount: 0,
-      banterCount: 0,
-      nanDetected: false,
-    };
-
+    this.telemetry = {};
     this.fighters = [null, null];
-    this.reset({ zoneId, fighter0, fighter1, team0, team1, alt0, alt1, seed, perks0, perks1, rules });
+    this.reset({ zoneId, mode: this.mode, fighter0, fighter1, fighter2, team0, team1, alt0, alt1, alt2, seed, perks0, perks1, perks2, raidBossId, rules });
   }
 
   reset({
     zoneId = this.zoneId,
+    mode = this.mode || 'pvp_1v1',
     fighter0 = this.fighters[0]?.fighterId || 'goku',
     fighter1 = this.fighters[1]?.fighterId || 'vegeta',
+    fighter2 = this.fighters[2]?.fighterId || null,
     team0 = null,
     team1 = null,
     alt0 = null,
     alt1 = null,
+    alt2 = null,
     seed = this.seed,
     perks0 = this.fighters[0]?.perks || {},
     perks1 = this.fighters[1]?.perks || {},
+    perks2 = this.fighters[2]?.perks || {},
+    raidBossId = null,
     rules = this.matchRules?.rules || {},
   } = {}) {
     this.zoneId = zoneId;
+    const isCoopRaid = mode === 'coop_raid' || rules?.mode === 'coop_raid';
+    this.mode = isCoopRaid ? 'coop_raid' : ((Array.isArray(team0) && team0.length > 1) || (Array.isArray(team1) && team1.length > 1) ? 'pvp_3v3' : mode || 'pvp_1v1');
     this.seed = seed;
     this.rng = makeStatefulSimRng(seed);
     this.tick = 0;
     this.matchOver = false;
     this.winnerSlot = -1;
+    this.winnerTeam = -1;
     this.koTicks = 0;
-    this._cpuState = [{}, {}];
+    this.lastFinisherKind = 'melee';
+    this.dramaticFinish = null;
+    this._coopClashChallengerSlot = 0;
+    this._cpuState = isCoopRaid ? [{}, {}, {}] : [{}, {}];
     this.events = [];
     this.kiProjectiles = [];
     this.destruction.reset(zoneId, seed);
     this.beamClash.reset();
     this.meleeClash.reset();
     this.matchRules.reset(rules);
-    this.parryBuffer.reset();
+    this.parryBuffer.reset(isCoopRaid ? 3 : 2);
     this.stageHazards.reset(zoneId, seed);
     this.dragonBalls.reset(zoneId, seed);
     this.raidBoss.reset();
@@ -338,35 +346,59 @@ export class DBZBattleSimulation {
     active0.altCostume = resolvedAlt0;
     active1.altCostume = resolvedAlt1;
 
-    const spawnOffsetZ = zoneId === 'tournament' ? 10 : 12;
-    const spawnOffsetX = zoneId === 'tournament' ? 6 : 8;
-    const hoverAdd = zoneId === 'tournament' || zoneId === 'time_chamber' ? 0.5 : 5.5;
-    const y0 = Math.max(sampleTerrainHeight(zoneId, -spawnOffsetX, spawnOffsetZ), getWaterLevel(zoneId)) + hoverAdd;
-    const y1 = Math.max(sampleTerrainHeight(zoneId, spawnOffsetX, -spawnOffsetZ), getWaterLevel(zoneId)) + hoverAdd + (zoneId === 'tournament' ? 0 : 1.0);
+    const isRingArena = zoneId === 'tournament' || zoneId === 'cell_games';
+    const hoverAdd = isRingArena || zoneId === 'time_chamber' ? 0.5 : 5.5;
+    const resolvedBossId = raidBossId || rules?.raidBossId || (isCoopRaid ? 'super_perfect_cell_raid' : null);
 
-    const p0 = v3(-spawnOffsetX, y0, spawnOffsetZ);
-    const p1 = v3(spawnOffsetX, y1, -spawnOffsetZ);
-    const f0 = createFighterState(0, active0.fighterId, p0, vSub(p1, p0), { ...perks0, altCostume: resolvedAlt0 });
-    const f1 = createFighterState(1, active1.fighterId, p1, vSub(p0, p1), { ...perks1, altCostume: resolvedAlt1 });
-    if (f0.perks.maxHpBonus > 0) { f0.maxHp += f0.perks.maxHpBonus; f0.hp = f0.maxHp; active0.maxHp = f0.maxHp; active0.hp = f0.hp; }
-    if (f1.perks.maxHpBonus > 0) { f1.maxHp += f1.perks.maxHpBonus; f1.hp = f1.maxHp; active1.maxHp = f1.maxHp; active1.hp = f1.hp; }
-    if (f0.perks.startKiBonus > 0) f0.ki = Math.min(f0.maxKi, f0.ki + f0.perks.startKiBonus);
-    if (f1.perks.startKiBonus > 0) f1.ki = Math.min(f1.maxKi, f1.ki + f1.perks.startKiBonus);
-    if (zoneId === 'tournament') {
-      f0.isFlying = false; f0.isGrounded = true; f0.pos.y = sampleTerrainHeight(zoneId, p0.x, p0.z); f0.prevPos = { ...f0.pos }; f0.animClip = 'Idle';
-      f1.isFlying = false; f1.isGrounded = true; f1.pos.y = sampleTerrainHeight(zoneId, p1.x, p1.z); f1.prevPos = { ...f1.pos }; f1.animClip = 'Idle';
+    let maxStartY = 0;
+    if (isCoopRaid) {
+      const bossDef = getRaidBossDef(resolvedBossId || 'super_perfect_cell_raid');
+      const bossFighterId = fighter2 || bossDef?.fighterId || 'cell';
+      const resolvedAlt2 = alt2 != null ? (alt2 ? 1 : 0) : (perks2?.altCostume ? 1 : 0);
+      const y0 = Math.max(sampleTerrainHeight(zoneId, -9, 11), getWaterLevel(zoneId)) + hoverAdd;
+      const y1 = Math.max(sampleTerrainHeight(zoneId, 9, 11), getWaterLevel(zoneId)) + hoverAdd;
+      const y2 = Math.max(sampleTerrainHeight(zoneId, 0, -12), getWaterLevel(zoneId)) + hoverAdd + (isRingArena ? 0 : 1.5);
+      const p0 = v3(-9, y0, 11);
+      const p1 = v3(9, y1, 11);
+      const p2 = v3(0, y2, -12);
+      const f0 = createFighterState(0, active0.fighterId, p0, vSub(p2, p0), { ...perks0, altCostume: resolvedAlt0 }, { teamIndex: 0, isBoss: false });
+      const f1 = createFighterState(1, active1.fighterId, p1, vSub(p2, p1), { ...perks1, altCostume: resolvedAlt1 }, { teamIndex: 0, isBoss: false });
+      const f2 = createFighterState(2, bossFighterId, p2, vSub(v3(0, y0, 11), p2), { ...perks2, altCostume: resolvedAlt2 }, { teamIndex: 1, isBoss: true });
+      for (const ff of [f0, f1, f2]) {
+        if (ff.perks.maxHpBonus > 0) { ff.maxHp += ff.perks.maxHpBonus; ff.hp = ff.maxHp; }
+        if (ff.perks.startKiBonus > 0) ff.ki = Math.min(ff.maxKi, ff.ki + ff.perks.startKiBonus);
+        if (isRingArena) {
+          ff.isFlying = false; ff.isGrounded = true; ff.pos.y = sampleTerrainHeight(zoneId, ff.pos.x, ff.pos.z); ff.prevPos = { ...ff.pos }; ff.animClip = 'Idle';
+        }
+      }
+      this.fighters = [f0, f1, f2];
+      this.raidBoss.activate(this, resolvedBossId || 'super_perfect_cell_raid', { slot: 2, hpScale: 1.35, nameOverride: rules?.raidBossName || null });
+      maxStartY = Math.max(y0, y1, y2);
+      this.banter = createBanterDirector({ fighter0: f0.fighterId, fighter1: f2.fighterId, zoneId, raidBossId: this.raidBoss.bossId });
+    } else {
+      const spawnOffsetZ = isRingArena ? 10 : 12;
+      const spawnOffsetX = isRingArena ? 6 : 8;
+      const y0 = Math.max(sampleTerrainHeight(zoneId, -spawnOffsetX, spawnOffsetZ), getWaterLevel(zoneId)) + hoverAdd;
+      const y1 = Math.max(sampleTerrainHeight(zoneId, spawnOffsetX, -spawnOffsetZ), getWaterLevel(zoneId)) + hoverAdd + (isRingArena ? 0 : 1.0);
+      const p0 = v3(-spawnOffsetX, y0, spawnOffsetZ);
+      const p1 = v3(spawnOffsetX, y1, -spawnOffsetZ);
+      const f0 = createFighterState(0, active0.fighterId, p0, vSub(p1, p0), { ...perks0, altCostume: resolvedAlt0 }, { teamIndex: 0, isBoss: false });
+      const f1 = createFighterState(1, active1.fighterId, p1, vSub(p0, p1), { ...perks1, altCostume: resolvedAlt1 }, { teamIndex: 1, isBoss: Boolean(resolvedBossId) });
+      if (f0.perks.maxHpBonus > 0) { f0.maxHp += f0.perks.maxHpBonus; f0.hp = f0.maxHp; active0.maxHp = f0.maxHp; active0.hp = f0.hp; }
+      if (f1.perks.maxHpBonus > 0) { f1.maxHp += f1.perks.maxHpBonus; f1.hp = f1.maxHp; active1.maxHp = f1.maxHp; active1.hp = f1.hp; }
+      if (f0.perks.startKiBonus > 0) f0.ki = Math.min(f0.maxKi, f0.ki + f0.perks.startKiBonus);
+      if (f1.perks.startKiBonus > 0) f1.ki = Math.min(f1.maxKi, f1.ki + f1.perks.startKiBonus);
+      if (isRingArena) {
+        f0.isFlying = false; f0.isGrounded = true; f0.pos.y = sampleTerrainHeight(zoneId, p0.x, p0.z); f0.prevPos = { ...f0.pos }; f0.animClip = 'Idle';
+        f1.isFlying = false; f1.isGrounded = true; f1.pos.y = sampleTerrainHeight(zoneId, p1.x, p1.z); f1.prevPos = { ...f1.pos }; f1.animClip = 'Idle';
+      }
+      this.fighters = [f0, f1];
+      if (resolvedBossId) {
+        this.raidBoss.activate(this, resolvedBossId, { slot: 1, nameOverride: rules?.raidBossName || null });
+      }
+      maxStartY = Math.max(y0, y1);
+      this.banter = createBanterDirector({ fighter0: f0.fighterId, fighter1: f1.fighterId, zoneId, raidBossId: this.raidBoss.bossId });
     }
-    this.fighters = [f0, f1];
-
-    if (rules?.raidBossId) {
-      this.raidBoss.activate(this, rules.raidBossId, { slot: 1, nameOverride: rules.raidBossName || null });
-    }
-    this.banter = createBanterDirector({
-      fighter0: f0.fighterId,
-      fighter1: f1.fighterId,
-      zoneId,
-      raidBossId: this.raidBoss.bossId,
-    });
 
     this.telemetry = {
       clipsPlayed: new Set(['Idle', 'FlyCruise']),
@@ -385,7 +417,7 @@ export class DBZBattleSimulation {
       ukemiCount: 0,
       rocksShattered: 0,
       transformationsCount: 0,
-      maxAltitudeReached: Math.max(y0, y1),
+      maxAltitudeReached: maxStartY,
       waterWakesCount: 0,
       superParryCount: 0,
       zBurstCount: 0,
@@ -396,6 +428,14 @@ export class DBZBattleSimulation {
       bossPhaseShiftCount: 0,
       bossStaggerBreakCount: 0,
       banterCount: 0,
+      sparkingIgniteCount: 0,
+      transformTierUpCount: 0,
+      dragonHomingChaseCount: 0,
+      dramaticFinishCount: 0,
+      cellJrSwarmCount: 0,
+      solarKamehamehaClashCount: 0,
+      tileShatterCount: 0,
+      buildingCollapseCount: 0,
       nanDetected: false,
     };
   }
@@ -418,7 +458,14 @@ export class DBZBattleSimulation {
       ev.type === 'boss_phase_shift' ||
       ev.type === 'boss_stagger_break' ||
       ev.type === 'stage_scorched_crater' ||
-      ev.type === 'shenron_surge'
+      ev.type === 'shenron_surge' ||
+      ev.type === 'sparking_ignite' ||
+      ev.type === 'transform_tier_up' ||
+      ev.type === 'dramatic_finish_start' ||
+      ev.type === 'cell_jr_swarm' ||
+      ev.type === 'solar_kamehameha_clash' ||
+      ev.type === 'tile_shatter' ||
+      ev.type === 'building_collapse'
     ) {
       this.telemetry.hitImpactCount++;
       this.telemetry.audioEventsCount++;
@@ -433,6 +480,7 @@ export class DBZBattleSimulation {
       ev.type === 'super_saiyan_transform' ||
       ev.type === 'dragon_dash_start' ||
       ev.type === 'dragon_pursuit_start' ||
+      ev.type === 'dragon_homing_chase' ||
       ev.type === 'melee_clash_started' ||
       ev.type === 'melee_clash_exchange' ||
       ev.type === 'sonic_sway_evade' ||
@@ -446,6 +494,8 @@ export class DBZBattleSimulation {
       ev.type === 'hazard_lava_geyser' ||
       ev.type === 'hazard_rockslide' ||
       ev.type === 'hazard_gravity_pulse' ||
+      ev.type === 'hazard_spire_shockwave' ||
+      ev.type === 'hazard_conduit_surge' ||
       ev.type === 'dragon_ball_pickup'
     ) {
       this.telemetry.whiffVfxCount++;
@@ -476,15 +526,261 @@ export class DBZBattleSimulation {
     if (ev.type === 'boss_phase_shift') this.telemetry.bossPhaseShiftCount++;
     if (ev.type === 'boss_stagger_break') this.telemetry.bossStaggerBreakCount++;
     if (ev.type === 'banter_trigger') this.telemetry.banterCount++;
+    if (ev.type === 'sparking_ignite') this.telemetry.sparkingIgniteCount++;
+    if (ev.type === 'transform_tier_up') this.telemetry.transformTierUpCount++;
+    if (ev.type === 'dragon_homing_chase') this.telemetry.dragonHomingChaseCount++;
+    if (ev.type === 'dramatic_finish_start') this.telemetry.dramaticFinishCount++;
+    if (ev.type === 'cell_jr_swarm') this.telemetry.cellJrSwarmCount++;
+    if (ev.type === 'solar_kamehameha_clash') this.telemetry.solarKamehamehaClashCount++;
+    if (ev.type === 'tile_shatter') this.telemetry.tileShatterCount++;
+    if (ev.type === 'building_collapse') this.telemetry.buildingCollapseCount++;
   }
 
-  step(inputsBySlot = [createEmptyInput(), createEmptyInput()], dt = 1 / 60) {
+  _getHostiles(f) {
+    if (!f) return [];
+    if (this.fighters.length === 2) {
+      const r = this.fighters[1 - f.slot];
+      return r ? [r] : [];
+    }
+    const alive = this.fighters.filter((o) => o && o.slot !== f.slot && o.teamIndex !== f.teamIndex && o.hp > 0 && o.state !== 'ko');
+    if (alive.length) return alive;
+    return this.fighters.filter((o) => o && o.slot !== f.slot && o.teamIndex !== f.teamIndex);
+  }
+
+  _getPrimaryRival(f) {
+    if (!f) return this.fighters[1] || this.fighters[0];
+    if (this.fighters.length === 2) return this.fighters[1 - f.slot];
+    const hostiles = this._getHostiles(f);
+    if (!hostiles.length) return this.fighters[0];
+    let best = hostiles[0];
+    let bestD = vDist(f.pos, best.pos);
+    for (let i = 1; i < hostiles.length; i++) {
+      const d = vDist(f.pos, hostiles[i].pos);
+      if (d < bestD) { best = hostiles[i]; bestD = d; }
+    }
+    return best;
+  }
+
+  /**
+   * Deterministic internal Raid Boss input generator used in `coop_raid` when a caller
+   * (such as 2-input `RollbackController`) passes only `[p1Input, p2Input]`.
+   */
+  _computeDefaultCoopBossInput(boss) {
+    const inp = createEmptyInput();
+    if (!boss || boss.hp <= 0 || boss.state === 'ko' || this.matchOver) return inp;
+    if (this.raidBoss?.isBossSlot?.(boss.slot) && this.raidBoss.staggeredTicks > 0) return inp;
+    const target = this._getPrimaryRival(boss);
+    if (!target) return inp;
+    const dist = vDist(boss.pos, target.pos);
+    const orbitSign = Math.sin(this.tick * 0.02 + 2.4) >= 0 ? 1 : -1;
+
+    if (this.beamClash.clash.active) {
+      if (this.rng() < 0.075) inp.clashMash = true;
+      if (this.rng() < 0.022 && boss.ki >= 0.45) inp.clashSurge = true;
+      return inp;
+    }
+    if (this.raidBoss.telegraphKind !== 'none') {
+      inp.moveZ = this.raidBoss.telegraphKind === 'cyan' ? (dist < 10 ? -0.45 : 0) : (dist > 5.0 ? 0.45 : 0);
+      return inp;
+    }
+    if (this.raidBoss.pendingReleaseKind === 'cyan') {
+      this.raidBoss.consumePendingRelease();
+      if (boss.ki < 1.6) boss.ki = 1.6;
+      if (boss.beamCooldownTicks === 0) { inp.beamPressed = true; return inp; }
+    } else if (this.raidBoss.pendingReleaseKind === 'red') {
+      if (dist > 8.0 && boss.ki >= 1.5 && boss.beamCooldownTicks === 0) {
+        this.raidBoss.consumePendingRelease();
+        inp.beamPressed = true;
+        return inp;
+      }
+      if (dist <= 8.5) { inp.heavyHold = true; inp.heavyRelease = true; inp.finisherDir = -1; return inp; }
+      inp.dash = true; inp.moveZ = 1.0; return inp;
+    } else if (this.raidBoss.pendingReleaseKind === 'gold') {
+      this.raidBoss.consumePendingRelease();
+      if (dist > 7.0 && boss.ki >= 1.0) inp.zBurstPressed = true;
+      else inp.attackPressed = true;
+      return inp;
+    }
+
+    if (boss.pos.y < target.pos.y - 2.2) inp.ascend = true;
+    else if (boss.pos.y > target.pos.y + 2.6) inp.dive = true;
+    inp.moveX = orbitSign * 0.45;
+    if (dist > 14.0) {
+      inp.moveZ = 1.0;
+      if (this.tick % 12 === 0 && boss.ki >= 1.8 && boss.beamCooldownTicks === 0 && this.rng() < 0.16) inp.beamPressed = true;
+      else if (this.tick % 12 === 0 && boss.ki >= 1.2 && boss.specialCooldownTicks === 0 && this.rng() < 0.22) inp.specialPressed = true;
+      else if (boss.ki > 0.8) inp.dash = true;
+    } else if (dist > 4.2) {
+      inp.moveZ = 1.0;
+      if (this.tick % 10 === 0 && boss.ki >= 0.4 && this.rng() < 0.28) inp.kiBlastTap = true;
+    } else if (this.tick % 8 === 0) {
+      if (this.rng() < 0.65) inp.attackPressed = true;
+      else { inp.heavyHold = true; inp.heavyRelease = true; }
+    }
+    return inp;
+  }
+
+  _stepCoopBeams(inputs, dt) {
+    const boss = this.fighters[2];
+    if (!boss) return;
+
+    if (this.beamClash.clash.active) {
+      const cSlot = this._coopClashChallengerSlot === 1 ? 1 : 0;
+      const challenger = this.fighters[cSlot];
+      const ally = this.fighters[1 - cSlot];
+      const inC = inputs[cSlot] || createEmptyInput();
+      const inA = inputs[1 - cSlot] || createEmptyInput();
+      const inBoss = inputs[2] || createEmptyInput();
+      // Co-Op Beam Clash Assist: both allied players' mashes & surges combine against the Raid Boss!
+      const combinedIn = {
+        ...inC,
+        clashMash: Boolean(inC.clashMash || inC.attackPressed || inA.clashMash || inA.attackPressed),
+        clashSurge: Boolean(inC.clashSurge || inA.clashSurge),
+      };
+      const clashEvs = [];
+      const savedSlots = [challenger.slot, boss.slot];
+      // Temporarily map beams ownerSlot for BeamClashSystem 0 vs 1 contract
+      for (const b of this.beamClash.beams) {
+        if (b.ownerSlot === cSlot) b._origSlot = cSlot;
+        else if (b.ownerSlot === 2) b._origSlot = 2;
+        b.ownerSlot = b._origSlot === 2 ? 1 : 0;
+      }
+      challenger.slot = 0;
+      boss.slot = 1;
+      this.beamClash.step([challenger, boss], [combinedIn, inBoss], this.destruction, this.tick, dt, clashEvs);
+      challenger.slot = savedSlots[0];
+      boss.slot = savedSlots[1];
+      for (const b of this.beamClash.beams) {
+        if (b._origSlot != null) { b.ownerSlot = b._origSlot; delete b._origSlot; }
+      }
+      for (const ev of clashEvs) {
+        if (ev.winnerSlot != null) ev.winnerSlot = ev.winnerSlot === 0 ? cSlot : 2;
+        if (ev.loserSlot != null) ev.loserSlot = ev.loserSlot === 0 ? cSlot : 2;
+        if (ev.slot != null) ev.slot = ev.slot === 0 ? cSlot : 2;
+        if (ev.type === 'beam_clash_resolved') this.lastFinisherKind = 'beam_clash';
+        this._emit(ev);
+      }
+      return;
+    }
+
+    // Advance all active beams
+    for (const b of this.beamClash.beams) {
+      b.tickAge++;
+      b.length = Math.min(b.maxRange, b.length + BEAM_EXTEND_SPEED_MPS * dt);
+      const owner = this.fighters[b.ownerSlot];
+      if (owner) b.origin = v3(owner.pos.x, owner.pos.y + 1.18, owner.pos.z);
+    }
+
+    // Check Boss beam vs any Player beam -> trigger Co-Op Beam Clash!
+    const bossBeam = this.beamClash.beams.find((b) => b.ownerSlot === 2);
+    const playerBeam = this.beamClash.beams.find((b) => b.ownerSlot === 0 || b.ownerSlot === 1);
+    if (bossBeam && playerBeam) {
+      const endP = vAdd(playerBeam.origin, vScale(playerBeam.dir, playerBeam.length));
+      const endB = vAdd(bossBeam.origin, vScale(bossBeam.dir, bossBeam.length));
+      const opposingDot = vDot(playerBeam.dir, bossBeam.dir);
+      const seg = segmentToSegmentDistance(playerBeam.origin, endP, bossBeam.origin, endB);
+      if (opposingDot < -0.25 && seg.distance <= 5.5) {
+        const cSlot = playerBeam.ownerSlot;
+        this._coopClashChallengerSlot = cSlot;
+        const challenger = this.fighters[cSlot];
+        const cl = this.beamClash.clash;
+        cl.active = true;
+        cl.originA = { ...playerBeam.origin };
+        cl.originB = { ...bossBeam.origin };
+        cl.axisAtoB = vNorm(vSub(bossBeam.origin, playerBeam.origin), { x: 0, y: 0, z: 1 });
+        cl.balance01 = 0.5;
+        cl.point3D = vLerp(playerBeam.origin, bossBeam.origin, 0.5);
+        cl.remainingTicks = BEAM_CLASH_DURATION_TICKS;
+        cl.mashPowerA = 0; cl.mashPowerB = 0; cl.surgeCooldownA = 0; cl.surgeCooldownB = 0;
+        cl.beamHexA = playerBeam.beamHex; cl.beamHexB = bossBeam.beamHex; cl.winnerSlot = -1;
+        this.beamClash.beams = [playerBeam, bossBeam];
+        for (const f of [challenger, boss]) {
+          f.state = 'beam_clash'; f.animClip = 'Beam_Fire'; f.vel = v3(0, 0, 0);
+        }
+        this._emit({ type: 'beam_clash_started', challengerSlot: cSlot, bossSlot: 2, pos: { ...cl.point3D }, altitudeY: +cl.point3D.y.toFixed(1), hitstopMs: 65 });
+        if (boss.fighterId === 'cell') {
+          this._emit({ type: 'solar_kamehameha_clash', bossId: this.raidBoss.bossId || 'super_perfect_cell_raid', slot: 2, challengerSlot: cSlot, stage: 'clash_active', pos: { ...cl.point3D }, beamHex: bossBeam.beamHex, hitstopMs: 68, tick: this.tick });
+        }
+        return;
+      }
+    }
+
+    // Uncontested beams in Co-Op Raid: strictly hostile-only damage (zero friendly fire!)
+    const surviving = [];
+    for (const b of this.beamClash.beams) {
+      const rockEvs = [];
+      this.destruction.damageAlongRay(b.origin, b.dir, b.length, b.radius, this.tick, rockEvs, b.ownerSlot);
+      for (const re of rockEvs) this._emit(re);
+      const owner = this.fighters[b.ownerSlot];
+      const targets = owner ? this._getHostiles(owner) : [];
+      const end = vAdd(b.origin, vScale(b.dir, b.length));
+      for (const victim of targets) {
+        if (!victim || b.hasHitTarget || victim.invulnTicks > 0 || victim.hp <= 0) continue;
+        const chest = v3(victim.pos.x, victim.pos.y + 1.1, victim.pos.z);
+        const hit = pointToSegmentDistance(chest, b.origin, end);
+        if (hit.distance <= b.radius + 1.15) {
+          if (this.parryBuffer.canDeflectBeam(victim.slot, victim, b)) {
+            b.hasHitTarget = true; b.tickAge = b.maxTicks;
+            const pEv = this.parryBuffer.consumeParry(victim.slot, victim, owner, 'beam_deflect');
+            if (pEv) { pEv.beamHex = b.beamHex; pEv.beamName = b.beamName; this._emit(pEv); }
+            if (this.raidBoss.isBossSlot(b.ownerSlot)) {
+              const stEvs = []; this.raidBoss.applyStaggerDamage(this, 120, stEvs, victim.slot);
+              for (const se of stEvs) this._emit(se);
+            }
+            break;
+          }
+          b.hasHitTarget = true;
+          const guardPierced = victim.state === 'guard' && Boolean(b.piercesGuard);
+          const guarded = victim.state === 'guard' && !b.piercesGuard;
+          const bossMult = this.raidBoss.getIncomingDamageMultiplier(victim.slot);
+          const rawDmg = Math.round(195 * b.power * bossMult);
+          const dmg = guarded ? Math.round(rawDmg * 0.32) : rawDmg;
+          victim.hp = Math.max(0, victim.hp - dmg);
+          victim.lastDamagedAtTick = this.tick;
+          this.lastFinisherKind = 'beam';
+          if (this.raidBoss.isBossSlot(victim.slot)) {
+            const stEvs = []; this.raidBoss.applyStaggerDamage(this, 110, stEvs, b.ownerSlot);
+            for (const se of stEvs) this._emit(se);
+          }
+          if (!guarded && !this.raidBoss.hasSuperArmor(victim.slot)) {
+            victim.vel = vAdd(vScale(b.dir, 34.0), v3(0, 5.5, 0));
+            victim.hitstunTicks = 32; victim.bouncedThisHitstun = false;
+            victim.state = 'hitstun'; victim.animClip = 'Hitstun';
+          }
+          this._emit({ type: 'beam_hit', attackerSlot: b.ownerSlot, victimSlot: victim.slot, damage: dmg, guarded, guardPierced, pos: chest, beamHex: b.beamHex, hitstopMs: guarded ? 32 : 62 });
+          break;
+        }
+      }
+      if (b.tickAge < b.maxTicks) surviving.push(b);
+    }
+    this.beamClash.beams = surviving;
+  }
+
+  step(arg0 = [createEmptyInput(), createEmptyInput()], arg1 = 1 / 60, arg2 = null, arg3 = null) {
     this.events = [];
     this.tick++;
+
+    let inputsBySlot;
+    let dt = 1 / 60;
+    if (typeof arg0 === 'number') {
+      dt = arg0;
+      if (Array.isArray(arg1)) {
+        inputsBySlot = arg1;
+      } else {
+        inputsBySlot = [arg1 || createEmptyInput(), arg2 || createEmptyInput()];
+        if (arg3) inputsBySlot.push(arg3);
+      }
+    } else {
+      inputsBySlot = Array.isArray(arg0) ? arg0 : [createEmptyInput(), createEmptyInput()];
+      dt = typeof arg1 === 'number' ? arg1 : 1 / 60;
+    }
 
     const in0 = inputsBySlot[0] || createEmptyInput();
     const in1 = inputsBySlot[1] || createEmptyInput();
     const inputs = [in0, in1];
+    if (this.fighters.length >= 3) {
+      inputs.push(inputsBySlot[2] || this._computeDefaultCoopBossInput(this.fighters[2]));
+    }
     this.playerLockOn = in0.lockOn !== false;
     this.freeRoam = Boolean(in0.freeRoam);
 
@@ -498,7 +794,11 @@ export class DBZBattleSimulation {
         const waterY = getWaterLevel(this.zoneId);
         const floorY = Math.max(groundY, waterY);
 
-        if (f.slot === this.winnerSlot) {
+        const isWinner = this.mode === 'coop_raid'
+          ? (f.teamIndex === this.winnerTeam && f.hp > 0)
+          : (f.slot === this.winnerSlot);
+
+        if (isWinner) {
           f.state = 'victory';
           f.animClip = 'Victory';
           f.vel = vScale(f.vel, 0.86);
@@ -559,12 +859,19 @@ export class DBZBattleSimulation {
       f.prevPos = { ...f.pos };
     }
 
-    // 1. If Beam Clash is active, BeamClashSystem owns both fighters' struggle ticks (mutually exclusive with Melee Clash)
+    // 1. If Beam Clash is active, BeamClashSystem owns clashing fighters' struggle ticks (mutually exclusive with Melee Clash)
     if (this.beamClash.clash.active) {
       if (this.meleeClash.clash.active) this.meleeClash.reset();
-      const clashEvents = [];
-      this.beamClash.step(this.fighters, inputs, this.destruction, this.tick, dt, clashEvents);
-      for (const ev of clashEvents) this._emit(ev);
+      if (this.mode === 'coop_raid') {
+        this._stepCoopBeams(inputs, dt);
+      } else {
+        const clashEvents = [];
+        this.beamClash.step(this.fighters, inputs, this.destruction, this.tick, dt, clashEvents);
+        for (const ev of clashEvents) {
+          if (ev.type === 'beam_clash_resolved') this.lastFinisherKind = 'beam_clash';
+          this._emit(ev);
+        }
+      }
       for (const f of this.fighters) {
         this.telemetry.clipsPlayed.add(f.animClip);
       }
@@ -573,8 +880,8 @@ export class DBZBattleSimulation {
       return this.events;
     }
 
-    // 1b. If Melee Clash is active, MeleeClashSystem owns both fighters' tug-of-war ticks
-    if (this.meleeClash.clash.active) {
+    // 1b. If Melee Clash is active, MeleeClashSystem owns both fighters' tug-of-war ticks (2-fighter modes)
+    if (this.meleeClash.clash.active && this.mode !== 'coop_raid') {
       const mClashEvents = [];
       this.meleeClash.step(this.fighters, inputs, this.destruction, this.tick, dt, mClashEvents, this.matchOver);
       for (const ev of mClashEvents) this._emit(ev);
@@ -588,88 +895,115 @@ export class DBZBattleSimulation {
     }
 
     // 1c. Defensive Parry / Super Perception buffers + Team Tag-Combo Switch Cancel & bench regen
-    this.parryBuffer.stepSlot(0, this.fighters[0], inputs[0], dt);
-    this.parryBuffer.stepSlot(1, this.fighters[1], inputs[1], dt);
+    for (let s = 0; s < this.fighters.length; s++) {
+      this.parryBuffer.stepSlot(s, this.fighters[s], inputs[s], dt);
+    }
 
-    this.teamBattle.tick(this, dt);
-    for (let s = 0; s < 2; s++) {
-      const reqSlot = inputs[s]?.tagSwitchSlot;
-      if (reqSlot !== undefined && reqSlot >= 0) {
-        const comboSwitched = tryTagComboSwitchCancel(this, s, reqSlot, this.events);
-        if (comboSwitched) {
-          this.telemetry.tagComboCount++;
-          this.telemetry.whiffVfxCount++;
-          this.telemetry.audioEventsCount++;
-        } else if (this.teamBattle.canTagSwitch(this, s, reqSlot)) {
-          this.teamBattle.executeTagSwitch(this, s, reqSlot, this.events, false);
+    if (this.mode !== 'coop_raid') {
+      this.teamBattle.tick(this, dt);
+      for (let s = 0; s < 2; s++) {
+        const reqSlot = inputs[s]?.tagSwitchSlot;
+        if (reqSlot !== undefined && reqSlot >= 0) {
+          const comboSwitched = tryTagComboSwitchCancel(this, s, reqSlot, this.events);
+          if (comboSwitched) {
+            this.telemetry.tagComboCount++;
+            this.telemetry.whiffVfxCount++;
+            this.telemetry.audioEventsCount++;
+          } else if (this.teamBattle.canTagSwitch(this, s, reqSlot)) {
+            this.teamBattle.executeTagSwitch(this, s, reqSlot, this.events, false);
+          }
         }
       }
     }
 
-    // 2. Step each fighter's combat state, 6-DOF flight, Ki, Transformation & Z-Vanish
-    for (let i = 0; i < 2; i++) {
-      this._stepFighter(this.fighters[i], this.fighters[1 - i], inputs[i], inputs[1 - i], dt);
+    // 2. Step each fighter's combat state, 6-DOF flight, Ki, Multi-Tier Transform & Z-Vanish
+    for (let i = 0; i < this.fighters.length; i++) {
+      const f = this.fighters[i];
+      if (!f) continue;
+      if (this.mode === 'coop_raid' && (f.hp <= 0 || f.state === 'ko')) {
+        f.state = 'ko';
+        f.animClip = 'KO_Sprawl';
+        f.vel = vScale(f.vel, 0.85);
+        continue;
+      }
+      const rival = this._getPrimaryRival(f);
+      const rivalInp = inputs[rival?.slot ?? 1] || createEmptyInput();
+      this._stepFighter(f, rival, inputs[i], rivalInp, dt);
     }
 
     // 3. Step homing Ki Blasts, Super Perception Beam Deflection & Beam Clash system
     this._stepKiProjectiles(dt, inputs);
 
-    // Super Perception Ki-Beam Deflection before beam impact
-    if (!this.beamClash.clash.active && this.beamClash.beams.length > 0) {
-      for (const b of this.beamClash.beams) {
-        if (b.hasHitTarget) continue;
-        const victim = this.fighters[1 - b.ownerSlot];
-        const attacker = this.fighters[b.ownerSlot];
-        if (!victim || victim.invulnTicks > 0) continue;
-        if (!this.parryBuffer.canDeflectBeam(victim.slot, victim, b)) continue;
-        const end = vAdd(b.origin, vScale(b.dir, Math.min(b.maxRange, b.length + 3.0)));
-        const chest = v3(victim.pos.x, victim.pos.y + 1.1, victim.pos.z);
-        const hit = pointToSegmentDistance(chest, b.origin, end);
-        if (hit.distance <= b.radius + 1.45) {
-          b.hasHitTarget = true;
-          b.tickAge = b.maxTicks;
-          const parryEv = this.parryBuffer.consumeParry(victim.slot, victim, attacker, 'beam_deflect');
-          if (parryEv) {
-            parryEv.beamHex = b.beamHex;
-            parryEv.beamName = b.beamName;
-            this._emit(parryEv);
+    if (this.mode === 'coop_raid') {
+      this._stepCoopBeams(inputs, dt);
+    } else {
+      // Super Perception Ki-Beam Deflection before beam impact
+      if (!this.beamClash.clash.active && this.beamClash.beams.length > 0) {
+        for (const b of this.beamClash.beams) {
+          if (b.hasHitTarget) continue;
+          const victim = this.fighters[1 - b.ownerSlot];
+          const attacker = this.fighters[b.ownerSlot];
+          if (!victim || victim.invulnTicks > 0) continue;
+          if (!this.parryBuffer.canDeflectBeam(victim.slot, victim, b)) continue;
+          const end = vAdd(b.origin, vScale(b.dir, Math.min(b.maxRange, b.length + 3.0)));
+          const chest = v3(victim.pos.x, victim.pos.y + 1.1, victim.pos.z);
+          const hit = pointToSegmentDistance(chest, b.origin, end);
+          if (hit.distance <= b.radius + 1.45) {
+            b.hasHitTarget = true;
+            b.tickAge = b.maxTicks;
+            const parryEv = this.parryBuffer.consumeParry(victim.slot, victim, attacker, 'beam_deflect');
+            if (parryEv) {
+              parryEv.beamHex = b.beamHex;
+              parryEv.beamName = b.beamName;
+              this._emit(parryEv);
+            }
+            if (this.raidBoss.isBossSlot(b.ownerSlot)) {
+              const stEvs = [];
+              this.raidBoss.applyStaggerDamage(this, 120, stEvs, victim.slot);
+              for (const se of stEvs) this._emit(se);
+            }
           }
-          if (this.raidBoss.isBossSlot(b.ownerSlot)) {
+        }
+      }
+
+      const beamEvents = [];
+      this.beamClash.step(this.fighters, inputs, this.destruction, this.tick, dt, beamEvents);
+      for (const ev of beamEvents) {
+        if (ev.type === 'beam_hit') this.lastFinisherKind = 'beam';
+        if (ev.type === 'beam_clash_started' && (this.fighters[0]?.fighterId === 'cell' || this.fighters[1]?.fighterId === 'cell')) {
+          this._emit({
+            type: 'solar_kamehameha_clash',
+            bossId: this.raidBoss.bossId || 'super_perfect_cell_raid',
+            slot: this.fighters[1]?.fighterId === 'cell' ? 1 : 0,
+            stage: 'clash_active',
+            pos: { ...ev.pos },
+            beamHex: '#22d3ee',
+            hitstopMs: 68,
+            tick: this.tick,
+          });
+        }
+        // Apply Raid Boss stagger damage & stagger-break bonus on Super Beam impact
+        if (ev.type === 'beam_hit' && this.raidBoss.isBossSlot(ev.victimSlot)) {
+          const boss = this.fighters[ev.victimSlot];
+          if (this.raidBoss.staggeredTicks > 0 && boss) {
+            const bonus = Math.round((ev.damage || 0) * 0.5);
+            boss.hp = Math.max(0, boss.hp - bonus);
+            ev.damage = (ev.damage || 0) + bonus;
+          } else {
             const stEvs = [];
-            this.raidBoss.applyStaggerDamage(this, 120, stEvs);
+            this.raidBoss.applyStaggerDamage(this, 110, stEvs, ev.attackerSlot);
             for (const se of stEvs) this._emit(se);
           }
         }
+        this._emit(ev);
       }
     }
 
-    const beamEvents = [];
-    this.beamClash.step(this.fighters, inputs, this.destruction, this.tick, dt, beamEvents);
-    for (const ev of beamEvents) {
-      // Apply Raid Boss stagger damage & stagger-break bonus on Super Beam impact
-      if (ev.type === 'beam_hit' && this.raidBoss.isBossSlot(ev.victimSlot)) {
-        const boss = this.fighters[ev.victimSlot];
-        if (this.raidBoss.staggeredTicks > 0 && boss) {
-          const bonus = Math.round((ev.damage || 0) * 0.5);
-          boss.hp = Math.max(0, boss.hp - bonus);
-          ev.damage = (ev.damage || 0) + bonus;
-        } else {
-          const stEvs = [];
-          this.raidBoss.applyStaggerDamage(this, 110, stEvs);
-          for (const se of stEvs) this._emit(se);
-        }
-      }
-      this._emit(ev);
-    }
-
-    // 3b. Check Dragon Rush / Melee Clash trigger (strictly mutually exclusive with Beam Clash)
+    // 3b. Check Dragon Rush / Melee Clash trigger (strictly mutually exclusive with Beam Clash; 2-fighter modes only)
     const meleeClashEvents = [];
-    const triggeredMeleeClash = this.meleeClash.tryTriggerClash(
-      this.fighters,
-      this.beamClash.clash.active,
-      this.tick,
-      meleeClashEvents
-    );
+    const triggeredMeleeClash = this.mode !== 'coop_raid'
+      ? this.meleeClash.tryTriggerClash(this.fighters, this.beamClash.clash.active, this.tick, meleeClashEvents)
+      : false;
     for (const ev of meleeClashEvents) this._emit(ev);
 
     // 4. Fighter-to-fighter capsule separation & rock formation collisions
@@ -860,8 +1194,10 @@ export class DBZBattleSimulation {
     const postEvs = [];
     this.stageHazards.observeEvents(this, this.events, postEvs);
     this.stageHazards.step(this, dt, postEvs);
-    this.dragonBalls.observeCombatEvents(this.events);
-    this.dragonBalls.step(this, postEvs);
+    if (this.mode !== 'coop_raid') {
+      this.dragonBalls.observeCombatEvents(this.events);
+      this.dragonBalls.step(this, postEvs);
+    }
     this.raidBoss.step(this, postEvs);
     for (const ev of postEvs) this._emit(ev);
 
@@ -876,9 +1212,10 @@ export class DBZBattleSimulation {
 
   _stepFighter(f, rival, inp, rivalInp, dt) {
     const def = getFighterDef(f.fighterId);
-    const speedMult = (f.isAwakened ? def.awakenedSpeedMult : def.baseSpeedMult) * (1.0 + (f.perks.speedBonus || 0)) * (f.isFlying ? (def.airAgilityMult || 1.0) : 1.0);
-    const dmgMult = (f.isAwakened ? def.awakenedDmgMult + f.perks.ssjDamageBonus : def.baseDmgMult) * (1.0 + (f.perks.baseDamageBonus || 0)) * (f.sparkingMode ? 1.15 : 1.0);
-    const kiGainMult = def.kiGainMult || 1.0;
+    const tierMeta = getEffectiveTierMultipliers(f);
+    const speedMult = tierMeta.speedMult * (1.0 + (f.perks.speedBonus || 0)) * (f.isFlying ? (def.airAgilityMult || 1.0) : 1.0);
+    const dmgMult = (tierMeta.dmgMult + (f.isAwakened ? (f.perks.ssjDamageBonus || 0) : 0)) * (1.0 + (f.perks.baseDamageBonus || 0)) * (f.sparkingMode || f.sparkingActive ? 1.15 : 1.0);
+    const kiGainMult = tierMeta.kiGainMult || def.kiGainMult || 1.0;
     if (f.perks.passiveHpRegen > 0 && f.hp > 0 && f.hp < f.maxHp && f.hitstunTicks === 0) {
       f.hp = Math.min(f.maxHp, f.hp + f.perks.passiveHpRegen * dt);
     }
@@ -901,12 +1238,8 @@ export class DBZBattleSimulation {
       f.vanishBufferTicks = Math.max(0, f.vanishBufferTicks - 1);
     }
 
-    // Passive Skill Stock & slow base Ki recovery (generous Ki recovery during Free-Roam / distant Free-Fly!)
-    f.skillAccrual += dt * 0.14;
-    if (f.skillAccrual >= 1.0 && f.skillStocks < 4) {
-      f.skillStocks++;
-      f.skillAccrual -= 1.0;
-    }
+    // Sparking! Overdrive countdown, 0..5 Skill Stock accrual & Revenge Counter status sync
+    stepSparkingTimers(f, dt, Boolean(inp.chargeHold));
     const toRival = vSub(rival.pos, f.pos);
     const distToRival = vLen(toRival);
     const dirToRival = vNorm(toRival, f.facingDir);
@@ -915,10 +1248,6 @@ export class DBZBattleSimulation {
       f.ki = Math.min(f.maxKi, f.ki + dt * 0.85);
     } else if (f.ki < 1.2 && f.state !== 'ki_charge') {
       f.ki = Math.min(1.2, f.ki + dt * 0.22);
-    }
-    if (f.sparkingMode) {
-      f.sparkingTicks--;
-      if (f.sparkingTicks <= 0) f.sparkingMode = false;
     }
 
     // Compute 3D aim direction & movement basis (Lock-On vs true 360-deg spherical 3D Free-Fly!)
@@ -991,60 +1320,25 @@ export class DBZBattleSimulation {
     if (f.state === 'revenge_counter') {
       f.actionTicks++;
       f.animClip = 'Revenge_Counter';
+      f.revengeCounterActive = true;
       f.vel = vScale(f.vel, 0.8);
       f.pos = vAdd(f.pos, vScale(f.vel, dt));
       if (f.actionTicks >= f.actionTotalTicks) {
         f.state = 'idle';
+        f.revengeCounterActive = false;
       }
       return;
     }
 
     // --- HITSTUN / WALL-SLAM / GROUND-SKID STATES (Revenge Counter, Counter-Vanish & Ukemi Buffer!) ---
     if (f.hitstunTicks > 0 || f.wallSlamTicks > 0 || f.skidTicks > 0) {
-      // Clutch Revenge Counter (costs 2 skill stocks, breaks hitstun, 65 non-lethal AoE shockburst!)
-      if (!this.matchOver && inp.revengePressed && f.skillStocks >= 2) {
-        f.skillStocks -= 2;
-        f.hitstunTicks = 0;
-        f.hitstunElapsedTicks = 0;
-        f.wallSlamTicks = 0;
-        f.skidTicks = 0;
-        f.ukemiBufferTicks = 0;
-        f.comboHitsTaken = 0;
-        f.launchChainCount = 0;
-        f.bouncedThisHitstun = false;
-        f.invulnTicks = 16;
-        f.state = 'revenge_counter';
-        f.actionTicks = 0;
-        f.actionTotalTicks = 18;
-        f.animClip = 'Revenge_Counter';
-        f.vel = v3(0, 0, 0);
-        f.actionSeq++;
-
-        let rcDamage = 0;
-        if (distToRival <= 5.8) {
-          rival.hp = Math.max(1, rival.hp - 65);
-          rcDamage = 65;
-          rival.lastDamagedAtTick = this.tick;
-          rival.vel = vAdd(vScale(dirToRival, 22.0), v3(0, 4.0, 0));
-          rival.hitstunTicks = 18;
-          rival.hitstunElapsedTicks = 0;
-          rival.bouncedThisHitstun = false;
-          rival.state = 'hitstun';
-          rival.animClip = 'Hitstun_Launch';
-          rival.hitstunClip = 'Hitstun_Launch';
-          rival.isFlying = true;
+      // Clutch Revenge Counter (costs 2 skill stocks, breaks hitstun, 65 non-lethal AoE shockburst, stuffable by Super Perception!)
+      if (!this.matchOver && inp.revengePressed) {
+        const rcEvs = [];
+        if (tryExecuteRevengeCounter(this, f, rival, this._getHostiles(f), rcEvs)) {
+          for (const ev of rcEvs) this._emit(ev);
+          return;
         }
-        this._emit({
-          type: 'revenge_counter',
-          slot: f.slot,
-          victimSlot: rival.slot,
-          fighterId: f.fighterId,
-          damage: rcDamage,
-          pos: { ...f.pos },
-          colorHex: def.auraHex,
-          hitstopMs: 58,
-        });
-        return;
       }
 
       f.hitstunElapsedTicks++;
@@ -1163,8 +1457,8 @@ export class DBZBattleSimulation {
         f.beamCastTicks = 38;
         f.animClip = 'Beam_Fire';
         f.actionSeq++;
-        const beamHex = f.isAwakened ? def.awakenedBeamHex : def.beamHex;
-        const beamName = f.isAwakened ? def.awakenedBeamName : def.beamName;
+        const beamHex = tierMeta.beamHex || (f.isAwakened ? def.awakenedBeamHex : def.beamHex);
+        const beamName = tierMeta.beamName || (f.isAwakened ? def.awakenedBeamName : def.beamName);
         const targetPoint = inp.lockOn !== false
           ? rival.pos
           : vAdd(f.pos, vScale(f.beamAimDir, 60.0));
@@ -1173,6 +1467,8 @@ export class DBZBattleSimulation {
           type: 'beam_fired',
           slot: f.slot,
           fighterId: f.fighterId,
+          transformTier: f.transformTier || 0,
+          sparkingActive: Boolean(f.sparkingActive),
           pos: v3(f.pos.x, f.pos.y + 1.18, f.pos.z),
           dir: { ...f.beamAimDir },
           beamHex,
@@ -1354,6 +1650,7 @@ export class DBZBattleSimulation {
           dir: launchDir,
           hitstopMs: 60,
         });
+        this.lastFinisherKind = 'throw';
       }
       if (f.actionTicks >= f.actionTotalTicks) {
         f.state = 'idle';
@@ -1419,35 +1716,13 @@ export class DBZBattleSimulation {
       }
     }
 
-    // --- TRIGGER SUPER SAIYAN / GOLDEN AWAKENING (`R`) ---
-    if (inp.transformPressed && !f.isAwakened && (f.ki >= 2.0 || f.skillStocks >= 2)) {
-      if (f.ki >= 2.0) f.ki -= 1.5;
-      else f.skillStocks -= 2;
-      f.isAwakened = true;
-      f.state = 'transform';
-      f.awakeningTicks = 36;
-      f.invulnTicks = 36;
-      f.animClip = 'Transform_Awaken';
-      f.actionSeq++;
-      // Radial transformation shockwave pushes close enemies and shatters nearby rocks!
-      if (distToRival < 11.0) {
-        rival.vel = vAdd(vScale(dirToRival, 20.0), v3(0, 5.0, 0));
-        rival.hitstunTicks = Math.max(rival.hitstunTicks, 14);
-        rival.bouncedThisHitstun = false;
+    // --- TRIGGER MULTI-TIER TRANSFORMATION ASCENSION (`R`, Tier 0 -> 1 -> 2) ---
+    if (inp.transformPressed) {
+      const trEvs = [];
+      if (tryAscendTransformTier(this, f, this._getHostiles(f), trEvs)) {
+        for (const ev of trEvs) this._emit(ev);
+        return;
       }
-      const rockEvs = [];
-      this.destruction.damageInRadius(f.pos, 10.5, 190, this.tick, rockEvs, f.slot);
-      for (const ev of rockEvs) this._emit(ev);
-      this._emit({
-        type: 'super_saiyan_transform',
-        slot: f.slot,
-        fighterId: f.fighterId,
-        awakenedName: def.awakenedName,
-        auraHex: def.awakenedAuraHex,
-        pos: { ...f.pos },
-        hitstopMs: 55,
-      });
-      return;
     }
 
     // --- TRIGGER ULTIMATE SUPER BEAM (`Q` / `Shift+RMB`) ---
@@ -1622,6 +1897,54 @@ export class DBZBattleSimulation {
           maxTicks: 95,
         });
         this._emit({ type: 'special_fired', slot: f.slot, fighterId: f.fighterId, specialName, pos: origin, dir: aimDir, colorHex: gHex });
+      } else if (f.fighterId === 'cell') {
+        // PERFECT CELL: Death Beam Barrage (Base) / Perfect Barrier Nova (Awakened / Tier >= 1)
+        const rightV = vNorm({ x: -aimDir.z, y: 0, z: aimDir.x }, v3(1, 0, 0));
+        const cellHex = f.isAwakened ? '#fde047' : '#22d3ee';
+        if (f.isAwakened || (f.transformTier || 0) >= 1) {
+          // PERFECT BARRIER: armored radial energy dome pushing nearby enemies + 3 precision beams!
+          f.invulnTicks = Math.max(f.invulnTicks, 18);
+          const barrierPos = vAdd(f.pos, v3(0, 1.2, 0));
+          const rockEvs = [];
+          this.destruction.damageInRadius(barrierPos, 9.0, 210, this.tick, rockEvs, f.slot);
+          for (const ev of rockEvs) this._emit(ev);
+          for (const h of this._getHostiles(f)) {
+            if (!h || h.hp <= 0 || h.invulnTicks > 0) continue;
+            if (vDist(h.pos, f.pos) <= 9.0) {
+              const away = vNorm(vSub(h.pos, f.pos), aimDir);
+              const bDmg = Math.round(115 * dmgMult * this.raidBoss.getIncomingDamageMultiplier(h.slot));
+              h.hp = Math.max(0, h.hp - bDmg);
+              h.lastDamagedAtTick = this.tick;
+              this.lastFinisherKind = 'special';
+              h.vel = vAdd(vScale(away, 28.0), v3(0, 6.5, 0));
+              h.hitstunTicks = Math.max(h.hitstunTicks, 24);
+              h.state = 'hitstun';
+              h.animClip = 'Hitstun_Launch';
+              this._emit({ type: 'ki_hit', attackerSlot: f.slot, victimSlot: h.slot, kind: 'perfect_barrier', damage: bDmg, pos: { ...h.pos }, colorHex: '#4ade80', hitstopMs: 48 });
+            }
+          }
+          this._emit({ type: 'special_exploded', slot: f.slot, kind: 'perfect_barrier', pos: barrierPos, radius: 9.0, colorHex: '#4ade80', hitstopMs: 52 });
+        }
+        for (let k = -1; k <= 1; k++) {
+          const beamDir = vNorm(vAdd(aimDir, vScale(rightV, k * 0.11)), aimDir);
+          const origin = vAdd(f.pos, vAdd(vScale(beamDir, 1.5), v3(0, 1.28 + k * 0.12, 0)));
+          this.kiProjectiles.push({
+            id: `${this.tick}_${f.slot}_cell_db_${k + 1}`,
+            ownerSlot: f.slot,
+            kind: 'death_beam',
+            pos: origin,
+            vel: vScale(beamDir, 86.0),
+            colorHex: cellHex,
+            damage: Math.round(46 * dmgMult),
+            hitRadius: 1.25,
+            aoeRadius: 0,
+            pierceChip: 0.42,
+            homing: false,
+            ageTicks: 0,
+            maxTicks: 68,
+          });
+        }
+        this._emit({ type: 'special_fired', slot: f.slot, fighterId: f.fighterId, specialName, pos: vAdd(f.pos, v3(0, 1.3, 0)), dir: aimDir, colorHex: cellHex });
       } else {
         // FRIEZA: Death Ball / Emperor Supernova — giant black-core crimson sun sphere (10m AoE crater)!
         const origin = vAdd(f.pos, vAdd(vScale(aimDir, 1.9), v3(0, 2.25, 0)));
@@ -1663,38 +1986,13 @@ export class DBZBattleSimulation {
       return;
     }
 
-    // --- DRAGON HOMING PURSUIT TRIGGER (Post-launch high-speed chase, capped at launchChainCount < 2) ---
-    if (
-      (inp.dashTap || (inp.dash && distToRival > 4.5)) &&
-      f.pursuitWindowTicks > 0 &&
-      rival.hitstunTicks >= 10 &&
-      rival.launchChainCount < 2 &&
-      f.ki >= 0.35
-    ) {
-      f.ki = Math.max(0, f.ki - 0.35);
-      rival.launchChainCount++;
-      f.pursuitWindowTicks = 0;
-      f.pursuitTicks = 22;
-      f.state = 'dragon_pursuit';
-      f.animClip = 'Dragon_Pursuit';
-      f.isFlying = true;
-      f.isGrounded = false;
-      f.actionTicks = 0;
-      f.actionSeq++;
-      f.vel = vScale(dirToRival, 54.0 * (def.pursuitSpeedMult || 1.0));
-      f.pos = vAdd(f.pos, vScale(f.vel, dt));
-      this._emit({
-        type: 'dragon_pursuit_start',
-        slot: f.slot,
-        targetSlot: rival.slot,
-        fighterId: f.fighterId,
-        pos: { ...f.pos },
-        dir: { ...dirToRival },
-        chain: rival.launchChainCount,
-        colorHex: def.auraHex,
-        hitstopMs: 28,
-      });
-      return;
+    // --- DRAGON HOMING PURSUIT TRIGGER (Post-launch high-speed chase, 2x standard / 3x Sparking!) ---
+    if (inp.dashTap || (inp.dash && distToRival > 4.5)) {
+      const dhEvs = [];
+      if (tryExecuteDragonHomingChase(this, f, rival, dt, dhEvs)) {
+        for (const ev of dhEvs) this._emit(ev);
+        return;
+      }
     }
 
     // --- OFFENSIVE Z-VANISH PURSUIT (Press `F` right after launching enemy!) ---
@@ -1812,7 +2110,7 @@ export class DBZBattleSimulation {
 
           f.attackActiveHitDone = true;
           const releasedBossKind = this.raidBoss.isBossSlot(f.slot) ? this.raidBoss.consumePendingRelease() : 'none';
-          const guardCrush = (isHeavy && f.heavyChargeTicks >= 26) || releasedBossKind === 'red';
+          const guardCrush = (isHeavy && (f.heavyChargeTicks >= 26 || f.sparkingActive)) || releasedBossKind === 'red';
           const guarded = (rival.state === 'guard' || rival.state === 'super_perception') && !guardCrush && !isVanishStrike;
           const finisherOutcome = (isFinisher || isHeavy)
             ? computeDirectionalFinisherOutcome(f.finisherDir || 0, dirToRival, PHYSICS.knockbackLaunchMps)
@@ -1836,6 +2134,7 @@ export class DBZBattleSimulation {
           const dmg = Math.round(baseDmg * dmgMult * gravSlamBonus * bossDmgMult * (guarded ? guardChipMult : 1.0));
           rival.hp = Math.max(0, rival.hp - dmg);
           rival.lastDamagedAtTick = this.tick;
+          this.lastFinisherKind = (isHeavy || isFinisher) ? 'heavy' : 'melee';
           // Gain Ki & Skill stock on clash (Vegeta +15% offensive Ki gain!)
           f.ki = Math.min(f.maxKi, f.ki + 0.28 * kiGainMult);
           rival.ki = Math.min(rival.maxKi, rival.ki + 0.16);
@@ -1845,7 +2144,7 @@ export class DBZBattleSimulation {
           if (!guarded && this.raidBoss.isBossSlot(rival.slot)) {
             const staggerHit = isHeavy ? 95 : isFinisher ? 75 : isVanishStrike ? 65 : 18;
             const stEvs = [];
-            const brokeArmor = this.raidBoss.applyStaggerDamage(this, staggerHit, stEvs);
+            const brokeArmor = this.raidBoss.applyStaggerDamage(this, staggerHit, stEvs, f.slot);
             for (const se of stEvs) this._emit(se);
             bossArmorHeld = !brokeArmor && this.raidBoss.hasSuperArmor(rival.slot) && !isHeavy && !isFinisher && !isVanishStrike;
           }
@@ -1934,8 +2233,8 @@ export class DBZBattleSimulation {
           f.animClip = f.heavyDir === 'up' ? 'Heavy_Up_Kick' : f.heavyDir === 'down' ? 'Heavy_Down_Spike' : 'Attack_Heavy';
           return;
         }
-        if (f.comboStep < 5 && inp.attackPressed) {
-          f.comboStep++;
+        if ((f.comboStep < 5 || (f.sparkingActive && f.comboStep >= 5 && !inp.finisherDir)) && inp.attackPressed) {
+          f.comboStep = f.comboStep >= 5 ? 1 : f.comboStep + 1;
           f.actionTicks = 0;
           f.actionTotalTicks = Math.max(12, Math.round((f.comboStep === 5 ? 28 : 16) * (def.rushRecoveryMult || 1.0)));
           f.attackActiveHitDone = false;
@@ -2068,20 +2367,15 @@ export class DBZBattleSimulation {
       return;
     }
 
-    // --- KI CHARGE & SPARKING! OVERDRIVE (`Hold E`) ---
+    // --- KI CHARGE & SPARKING! OVERDRIVE (`Hold E`, overcharge past 100% + 1 Stock -> 14s Sparking!) ---
     if (inp.chargeHold) {
       f.state = 'ki_charge';
       f.animClip = 'KiCharge';
       const rate = 1.15 * kiGainMult * (1.0 + (f.perks.kiChargeBonus || 0));
       f.ki = Math.min(f.maxKi, f.ki + rate * dt);
-      if (f.ki >= f.maxKi - 0.01 && !f.sparkingMode) {
-        f.sparkingMode = true;
-        f.sparkingTicks = 480; // 8 seconds Sparking! overdrive
-        this._emit({
-          type: 'sparking_overdrive',
-          slot: f.slot,
-          pos: { ...f.pos },
-        });
+      const spEvs = [];
+      if (stepSparkingOvercharge(f, dt, this.tick, spEvs)) {
+        for (const ev of spEvs) this._emit(ev);
       }
       f.vel = vScale(f.vel, 0.8);
       f.pos = vAdd(f.pos, vScale(f.vel, dt));
@@ -2306,6 +2600,7 @@ export class DBZBattleSimulation {
     if (f.hitstunTicks === 0 && (f.state === 'idle' || f.state === 'move')) {
       f.comboHitsTaken = 0;
       f.launchChainCount = 0;
+      f.chaseChainCount = 0;
       if (f.vanishChainCount > 0 && rival.state !== 'z_vanish_strike' && rival.vanishWindowTicks === 0 && f.vanishWindowTicks === 0) {
         f.vanishChainDecayTicks = (f.vanishChainDecayTicks || 0) + 1;
         if (f.vanishChainDecayTicks >= 30) {
@@ -2406,30 +2701,37 @@ export class DBZBattleSimulation {
     this.destruction.damageInRadius(hitPos, p.aoeRadius, Math.max(180, Math.round(p.damage * 1.65)), this.tick, rockEvs, p.ownerSlot);
     for (const ev of rockEvs) this._emit(ev);
 
-    const target = this.fighters[1 - p.ownerSlot];
-    if (!alreadyHitVictim && target && target.invulnTicks <= 0) {
-      const chest = vAdd(target.pos, v3(0, 1.15, 0));
-      const d = vDist(hitPos, chest);
-      if (d <= p.aoeRadius + 1.0) {
-        const falloff = clamp(1.0 - (d / (p.aoeRadius + 1.5)) * 0.45, 0.45, 1.0);
-        const dmg = Math.round(p.damage * falloff);
-        target.hp = Math.max(0, target.hp - dmg);
-        target.lastDamagedAtTick = this.tick;
-        const launch = vNorm(vSub(chest, hitPos), v3(0, 0.5, 1));
-        target.vel = vAdd(vScale(launch, 28.0), v3(0, 7.0, 0));
-        target.hitstunTicks = Math.max(target.hitstunTicks, 24);
-        target.bouncedThisHitstun = false;
-        target.state = 'hitstun';
-        target.animClip = 'Hitstun';
-        this._emit({
-          type: 'ki_hit',
-          attackerSlot: p.ownerSlot,
-          victimSlot: target.slot,
-          damage: dmg,
-          pos: chest,
-          colorHex: p.colorHex,
-          hitstopMs: 42,
-        });
+    const owner = this.fighters[p.ownerSlot];
+    const targets = owner ? this._getHostiles(owner) : [this.fighters[1 - p.ownerSlot]].filter(Boolean);
+    for (const target of targets) {
+      if (!alreadyHitVictim && target && target.invulnTicks <= 0 && target.hp > 0) {
+        const chest = vAdd(target.pos, v3(0, 1.15, 0));
+        const d = vDist(hitPos, chest);
+        if (d <= p.aoeRadius + 1.0) {
+          const falloff = clamp(1.0 - (d / (p.aoeRadius + 1.5)) * 0.45, 0.45, 1.0);
+          const bossMult = this.raidBoss.getIncomingDamageMultiplier(target.slot);
+          const dmg = Math.round(p.damage * falloff * bossMult);
+          target.hp = Math.max(0, target.hp - dmg);
+          target.lastDamagedAtTick = this.tick;
+          this.lastFinisherKind = 'special';
+          const launch = vNorm(vSub(chest, hitPos), v3(0, 0.5, 1));
+          if (!this.raidBoss.hasSuperArmor(target.slot)) {
+            target.vel = vAdd(vScale(launch, 28.0), v3(0, 7.0, 0));
+            target.hitstunTicks = Math.max(target.hitstunTicks, 24);
+            target.bouncedThisHitstun = false;
+            target.state = 'hitstun';
+            target.animClip = 'Hitstun';
+          }
+          this._emit({
+            type: 'ki_hit',
+            attackerSlot: p.ownerSlot,
+            victimSlot: target.slot,
+            damage: dmg,
+            pos: chest,
+            colorHex: p.colorHex,
+            hitstopMs: 42,
+          });
+        }
       }
     }
 
@@ -2448,7 +2750,16 @@ export class DBZBattleSimulation {
     const next = [];
     for (const p of this.kiProjectiles) {
       p.ageTicks++;
-      const target = this.fighters[1 - p.ownerSlot];
+      const owner = this.fighters[p.ownerSlot];
+      const hostiles = owner ? this._getHostiles(owner) : [this.fighters[1 - p.ownerSlot]].filter(Boolean);
+      let target = hostiles[0] || null;
+      if (hostiles.length > 1) {
+        let bestD = vDist(p.pos, target.pos);
+        for (let i = 1; i < hostiles.length; i++) {
+          const d = vDist(p.pos, hostiles[i].pos);
+          if (d < bestD) { target = hostiles[i]; bestD = d; }
+        }
+      }
 
       // Piccolo Hellzone Grenade hover-then-snap-converge phase!
       if (p.kind === 'hellzone_orb' && p.hoverTicks) {
@@ -2570,9 +2881,10 @@ export class DBZBattleSimulation {
             const appliedDmg = Math.round(rawApplied * bossMult);
             target.hp = Math.max(0, target.hp - appliedDmg);
             target.lastDamagedAtTick = this.tick;
+            this.lastFinisherKind = p.aoeRadius > 0 ? 'special' : 'ki';
             if (!guarded && this.raidBoss.isBossSlot(target.slot)) {
               const stEvs = [];
-              this.raidBoss.applyStaggerDamage(this, p.aoeRadius > 0 ? 80 : 14, stEvs);
+              this.raidBoss.applyStaggerDamage(this, p.aoeRadius > 0 ? 80 : 14, stEvs, p.ownerSlot);
               for (const se of stEvs) this._emit(se);
             }
             if (!guarded && !this.raidBoss.hasSuperArmor(target.slot)) {
@@ -2612,26 +2924,40 @@ export class DBZBattleSimulation {
   }
 
   _resolveFighterSeparation() {
-    const a = this.fighters[0];
-    const b = this.fighters[1];
-    // Preserve tight grappling contact during connected grab/throw
-    if (
-      a.state === 'thrown' ||
-      b.state === 'thrown' ||
-      a.state === 'throw_execute' ||
-      b.state === 'throw_execute'
-    ) {
-      return;
-    }
-    const delta = vSub(b.pos, a.pos);
-    const dist = vLen(delta);
     const minSep = 1.45;
-    if (dist < minSep) {
-      const n = dist > 1e-4 ? vScale(delta, 1.0 / dist) : v3(1, 0, 0);
-      const push = (minSep - dist) * 0.5;
-      a.pos = vSub(a.pos, vScale(n, push));
-      b.pos = vAdd(b.pos, vScale(n, push));
+    for (let i = 0; i < this.fighters.length; i++) {
+      for (let j = i + 1; j < this.fighters.length; j++) {
+        const a = this.fighters[i];
+        const b = this.fighters[j];
+        if (!a || !b || a.state === 'ko' || b.state === 'ko') continue;
+        // Preserve tight grappling contact during connected grab/throw
+        if (a.state === 'thrown' || b.state === 'thrown' || a.state === 'throw_execute' || b.state === 'throw_execute') {
+          continue;
+        }
+        const delta = vSub(b.pos, a.pos);
+        const dist = vLen(delta);
+        if (dist < minSep) {
+          const n = dist > 1e-4 ? vScale(delta, 1.0 / dist) : v3(1, 0, 0);
+          const push = (minSep - dist) * 0.5;
+          a.pos = vSub(a.pos, vScale(n, push));
+          b.pos = vAdd(b.pos, vScale(n, push));
+        }
+      }
     }
+  }
+
+  _tryEmitDramaticFinish(winner, loser) {
+    const df = evaluateDramaticFinish(winner, loser, this.zoneId, this.lastFinisherKind);
+    if (!df) return null;
+    this.dramaticFinish = df;
+    this._emit({
+      type: 'dramatic_finish_start',
+      ...df,
+      pos: { ...loser.pos },
+      tick: this.tick,
+      hitstopMs: 85,
+    });
+    return df;
   }
 
   _checkWinCondition() {
@@ -2639,6 +2965,45 @@ export class DBZBattleSimulation {
     if (this.matchRules?.rules?.trainingMode) {
       for (const f of this.fighters) {
         if (f.hp <= 0) f.hp = 1;
+      }
+      return;
+    }
+
+    if (this.mode === 'coop_raid' && this.fighters.length >= 3) {
+      const p0 = this.fighters[0];
+      const p1 = this.fighters[1];
+      const boss = this.fighters[2];
+      // Downed individual ally rests in KO while partner fights on
+      for (const ally of [p0, p1]) {
+        if (ally.hp <= 0 && ally.state !== 'ko') {
+          ally.hp = 0;
+          ally.state = 'ko';
+          ally.animClip = 'KO_Sprawl';
+        }
+      }
+      const playersAlive = p0.hp > 0 || p1.hp > 0;
+      if (boss.hp <= 0 || !playersAlive) {
+        this.matchOver = true;
+        this.koTicks = 0;
+        const playersWon = boss.hp <= 0;
+        this.winnerTeam = playersWon ? 0 : 1;
+        this.winnerSlot = playersWon ? (p0.hp >= p1.hp ? 0 : 1) : 2;
+        const winner = this.fighters[this.winnerSlot];
+        const loser = playersWon ? boss : (p0.hp <= 0 ? p0 : p1);
+        for (const f of this.fighters) {
+          if (f.teamIndex === this.winnerTeam && f.hp > 0) {
+            f.state = 'victory'; f.animClip = 'Victory';
+          } else {
+            f.state = 'ko';
+            const floorY = Math.max(sampleTerrainHeight(this.zoneId, f.pos.x, f.pos.z), getWaterLevel(this.zoneId));
+            f.animClip = f.pos.y <= floorY + 0.15 ? 'KO_Sprawl' : 'Hitstun_Launch';
+          }
+        }
+        this.beamClash.clash.active = false;
+        this.meleeClash.reset();
+        this.telemetry.clipsPlayed.add('Victory');
+        this._tryEmitDramaticFinish(winner, loser);
+        this._emit({ type: 'match_over', winnerSlot: this.winnerSlot, winnerTeam: this.winnerTeam, mode: 'coop_raid' });
       }
       return;
     }
@@ -2651,6 +3016,7 @@ export class DBZBattleSimulation {
       this.matchOver = true;
       this.koTicks = 0;
       this.winnerSlot = this.fighters[0].hp > this.fighters[1].hp ? 0 : 1;
+      this.winnerTeam = this.winnerSlot;
       const loser = this.fighters[1 - this.winnerSlot];
       const winner = this.fighters[this.winnerSlot];
       const floorY = Math.max(
@@ -2669,7 +3035,8 @@ export class DBZBattleSimulation {
       this.beamClash.clash.active = false;
       this.meleeClash.reset();
       this.telemetry.clipsPlayed.add('Victory');
-      this._emit({ type: 'match_over', winnerSlot: this.winnerSlot });
+      this._tryEmitDramaticFinish(winner, loser);
+      this._emit({ type: 'match_over', winnerSlot: this.winnerSlot, winnerTeam: this.winnerTeam });
     }
   }
 
@@ -2713,20 +3080,123 @@ export class DBZBattleSimulation {
     this.beamClash.clash.balance01 = 0.5;
   }
 
+  /**
+   * Lossless deterministic serialization of the complete simulation state
+   * (including all v17 Sparking! fields and 2..3-actor Co-Op Raid state) for rollback & replays.
+   */
+  serializeState() {
+    const deepClone = (v) => (v === null || v === undefined ? v : JSON.parse(JSON.stringify(v)));
+    return {
+      tick: this.tick,
+      zoneId: this.zoneId,
+      mode: this.mode,
+      seed: this.seed,
+      matchOver: this.matchOver,
+      winnerSlot: this.winnerSlot,
+      winnerTeam: this.winnerTeam,
+      koTicks: this.koTicks,
+      lastFinisherKind: this.lastFinisherKind,
+      dramaticFinish: deepClone(this.dramaticFinish),
+      _coopClashChallengerSlot: this._coopClashChallengerSlot,
+      playerLockOn: this.playerLockOn,
+      freeRoam: this.freeRoam,
+      rngState: typeof this.rng?.getState === 'function' ? this.rng.getState() : null,
+      fighters: this.fighters.map((f) => deepClone(f)),
+      kiProjectiles: deepClone(this.kiProjectiles),
+      beamClash: { beams: deepClone(this.beamClash.beams), clash: deepClone(this.beamClash.clash) },
+      meleeClash: { clash: deepClone(this.meleeClash.clash) },
+      destruction: this.destruction.exportFullState(),
+      teamBattle: this.teamBattle.exportSnapshot(),
+      matchRules: {
+        timeRemainingTicks: this.matchRules.timeRemainingTicks,
+        lastAnnouncedSec: this.matchRules.lastAnnouncedSec,
+        volcanicNamekActive: this.matchRules.volcanicNamekActive,
+        metrics: deepClone(this.matchRules.metrics),
+      },
+      parryBuffer: this.parryBuffer.exportState(),
+      stageHazards: this.stageHazards.exportState(),
+      dragonBalls: this.dragonBalls.exportState(),
+      raidBoss: this.raidBoss.exportState(),
+      banter: this.banter ? { lastBanterTick: this.banter.lastBanterTick, firedKeys: [...this.banter.firedKeys] } : null,
+      cpuState: deepClone(this._cpuState),
+    };
+  }
+
+  /** Restores a lossless snapshot produced by `serializeState()` bit-identically. */
+  deserializeState(state) {
+    if (!state || !Array.isArray(state.fighters)) return false;
+    const deepClone = (v) => (v === null || v === undefined ? v : JSON.parse(JSON.stringify(v)));
+    this.tick = state.tick ?? 0;
+    this.zoneId = state.zoneId ?? this.zoneId;
+    this.mode = state.mode ?? this.mode;
+    this.seed = state.seed ?? this.seed;
+    this.matchOver = Boolean(state.matchOver);
+    this.winnerSlot = state.winnerSlot ?? -1;
+    this.winnerTeam = state.winnerTeam ?? -1;
+    this.koTicks = state.koTicks ?? 0;
+    this.lastFinisherKind = state.lastFinisherKind ?? 'melee';
+    this.dramaticFinish = deepClone(state.dramaticFinish ?? null);
+    this._coopClashChallengerSlot = state._coopClashChallengerSlot ?? 0;
+    this.playerLockOn = state.playerLockOn !== false;
+    this.freeRoam = Boolean(state.freeRoam);
+    if (state.rngState != null && typeof this.rng?.setState === 'function') {
+      this.rng.setState(state.rngState);
+    }
+    this.fighters = state.fighters.map((f) => deepClone(f));
+    this.kiProjectiles = deepClone(state.kiProjectiles || []);
+    if (state.beamClash) {
+      this.beamClash.beams = deepClone(state.beamClash.beams || []);
+      Object.assign(this.beamClash.clash, deepClone(state.beamClash.clash || {}));
+    }
+    if (state.meleeClash) {
+      Object.assign(this.meleeClash.clash, deepClone(state.meleeClash.clash || {}));
+    }
+    if (state.destruction) this.destruction.applyFullState(state.destruction);
+    if (state.teamBattle) this.teamBattle.applySnapshot(state.teamBattle);
+    if (state.matchRules) {
+      this.matchRules.timeRemainingTicks = state.matchRules.timeRemainingTicks;
+      this.matchRules.lastAnnouncedSec = state.matchRules.lastAnnouncedSec;
+      this.matchRules.volcanicNamekActive = Boolean(state.matchRules.volcanicNamekActive);
+      this.matchRules.metrics = deepClone(state.matchRules.metrics);
+    }
+    if (state.parryBuffer) this.parryBuffer.applyState(state.parryBuffer);
+    if (state.stageHazards) this.stageHazards.applyState(state.stageHazards);
+    if (state.dragonBalls) this.dragonBalls.applyState(state.dragonBalls);
+    if (state.raidBoss) this.raidBoss.applyState(state.raidBoss);
+    if (state.banter && this.banter) {
+      this.banter.lastBanterTick = state.banter.lastBanterTick;
+      this.banter.firedKeys = new Set(state.banter.firedKeys || []);
+    }
+    this._cpuState = deepClone(state.cpuState || Array.from({ length: this.fighters.length }, () => ({})));
+    return true;
+  }
+
   exportSnapshot() {
     return {
       tick: this.tick,
       zoneId: this.zoneId,
+      mode: this.mode,
       matchOver: this.matchOver,
       winnerSlot: this.winnerSlot,
+      winnerTeam: this.winnerTeam,
+      dramaticFinish: this.dramaticFinish ? { ...this.dramaticFinish } : null,
       fighters: this.fighters.map((f) => ({
         slot: f.slot,
         fighterId: f.fighterId,
+        teamIndex: f.teamIndex ?? (f.slot === 0 ? 0 : 1),
+        isBoss: Boolean(f.isBoss),
         hp: f.hp,
         maxHp: f.maxHp,
         ki: +f.ki.toFixed(3),
         skillStocks: f.skillStocks,
         sparkingMode: f.sparkingMode,
+        sparkingActive: Boolean(f.sparkingActive),
+        sparkingTimerSec: +(f.sparkingTimerSec || 0).toFixed(3),
+        sparkingCharge01: +(f.sparkingCharge01 || 0).toFixed(3),
+        transformTier: f.transformTier || 0,
+        maxTransformTier: f.maxTransformTier || 2,
+        revengeCounterActive: Boolean(f.revengeCounterActive),
+        chaseChainCount: f.chaseChainCount || 0,
         isAwakened: f.isAwakened,
         isFlying: f.isFlying,
         isGrounded: f.isGrounded,
@@ -2784,6 +3254,15 @@ export class DBZBattleSimulation {
       f.ki = sf.ki;
       f.skillStocks = sf.skillStocks;
       f.sparkingMode = sf.sparkingMode;
+      if (sf.sparkingActive != null) f.sparkingActive = Boolean(sf.sparkingActive);
+      if (sf.sparkingTimerSec != null) f.sparkingTimerSec = sf.sparkingTimerSec;
+      if (sf.sparkingCharge01 != null) f.sparkingCharge01 = sf.sparkingCharge01;
+      if (sf.transformTier != null) f.transformTier = sf.transformTier;
+      if (sf.maxTransformTier != null) f.maxTransformTier = sf.maxTransformTier;
+      if (sf.revengeCounterActive != null) f.revengeCounterActive = Boolean(sf.revengeCounterActive);
+      if (sf.chaseChainCount != null) f.chaseChainCount = sf.chaseChainCount;
+      if (sf.teamIndex != null) f.teamIndex = sf.teamIndex;
+      if (sf.isBoss != null) f.isBoss = Boolean(sf.isBoss);
       f.isAwakened = sf.isAwakened;
       f.isFlying = sf.isFlying;
       f.isGrounded = sf.isGrounded;

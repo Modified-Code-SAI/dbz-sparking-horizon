@@ -1,13 +1,16 @@
 /**
- * Unified Market-Ready Input Manager:
- *  - Custom Rebindable Keyboard Mapping (persisted to localStorage)
+ * Unified Market-Ready Input Manager (v17.0 AAA Evolution):
+ *  - Standard (Sparking! ZERO) vs. Classic Tenkaichi control presets + Custom Keybind Remapping (localStorage persisted)
+ *  - Alt hold-to-peek Technique/Transform Radial Wheel, Revenge Counter, Sparking! Overdrive charge, Tier Ascension & Co-Op Target Switch
  *  - Plug-and-Play Web Gamepad API (`navigator.getGamepads()`) + Dual-Rumble Haptics
- *  - Accessibility & Camera Comfort Settings (Sensitivity, Invert Y, Screen Shake, Subtitles, Colorblind Palette)
- * Pure zero-DOM-at-import design so headless Node unit tests can test remapping & gamepad decoding cleanly.
+ *  - Accessibility & Camera Comfort Settings (Sensitivity, Invert Y, Screen Shake, Base FOV, Flash/Fog Relief, Subtitles, Colorblind Palette)
+ *  - Opt-in Free-Fly Pointer Lock strictly OFF by default (`pointerLockFreeFly: false`) and NEVER enabled in `?agent=1`.
+ * Pure zero-DOM-at-import design so headless Node unit tests can test presets, remapping & gamepad decoding cleanly.
  */
 
 export const KEYBINDS_SAVE_KEY = 'dbz_sparking_horizon_keybinds_v1';
 export const ACCESSIBILITY_SAVE_KEY = 'dbz_sparking_horizon_a11y_v1';
+export const CONTROL_PRESET_SAVE_KEY = 'dbz_sparking_horizon_ctrl_preset_v1';
 
 export const DEFAULT_KEYBINDS = {
   moveForward: 'KeyW',
@@ -21,14 +24,54 @@ export const DEFAULT_KEYBINDS = {
   kiCharge: 'KeyE',
   guardVanish: 'KeyF',
   grab: 'KeyV',
+  revengeCounter: 'KeyB',
   special: 'KeyG',
   superBeam: 'KeyQ',
   awaken: 'KeyR',
+  radialPeek: 'AltLeft',
   lockOn: 'Tab',
+  targetSwitch: 'KeyN',
   tagNext: 'Digit1',
   tagPrev: 'Digit2',
   resetTraining: 'Backspace',
 };
+
+export const CONTROL_PRESETS = Object.freeze({
+  standard: Object.freeze({
+    id: 'standard',
+    label: 'STANDARD (SPARKING)',
+    hint: 'SPACE Ascend · SHIFT Dash · E Charge Ki · F Guard/Vanish · R Transform · Q Ultimate · ALT Tech Wheel',
+    binds: Object.freeze({ ...DEFAULT_KEYBINDS }),
+  }),
+  classic_tenkaichi: Object.freeze({
+    id: 'classic_tenkaichi',
+    label: 'CLASSIC TENKAICHI',
+    hint: 'R/F Ascend-Dive · SPACE Dash · SHIFT Charge Ki · C Guard/Vanish · T Transform · Q Ultimate · ALT Tech Wheel',
+    binds: Object.freeze({
+      moveForward: 'KeyW',
+      moveBack: 'KeyS',
+      moveLeft: 'KeyA',
+      moveRight: 'KeyD',
+      ascend: 'KeyR',
+      dive: 'KeyF',
+      dash: 'Space',
+      zBurst: 'KeyX',
+      kiCharge: 'ShiftLeft',
+      guardVanish: 'KeyC',
+      grab: 'KeyV',
+      revengeCounter: 'KeyB',
+      special: 'KeyE',
+      superBeam: 'KeyQ',
+      awaken: 'KeyT',
+      radialPeek: 'AltLeft',
+      lockOn: 'Tab',
+      targetSwitch: 'KeyN',
+      tagNext: 'Digit1',
+      tagPrev: 'Digit2',
+      resetTraining: 'Backspace',
+    }),
+  }),
+});
 
 export const KEYBIND_LABELS = {
   moveForward: 'Forward',
@@ -39,13 +82,16 @@ export const KEYBIND_LABELS = {
   dive: 'Dive Down',
   dash: 'Dragon Dash / Z-Step',
   zBurst: 'Z-Burst Flank Dash',
-  kiCharge: 'Charge Ki / Surge',
+  kiCharge: 'Charge Ki / Sparking!',
   guardVanish: 'Guard / Just-Guard / Vanish',
   grab: 'Grab / Throw Break',
+  revengeCounter: 'Revenge Counter',
   special: 'Signature Special',
   superBeam: 'Ultimate Super Beam',
-  awaken: 'Awaken / Transform',
+  awaken: 'Ascend Tier / Transform',
+  radialPeek: 'Technique Radial Wheel',
   lockOn: 'Lock-On / Free-Fly',
+  targetSwitch: 'Co-Op Target Switch',
   tagNext: 'Tag Switch Next',
   tagPrev: 'Tag Switch Prev',
   resetTraining: 'Training Reset',
@@ -87,6 +133,7 @@ export function formatKeyCodeLabel(code) {
   if (code.startsWith('Digit')) return code.slice(5);
   if (code === 'ShiftLeft' || code === 'ShiftRight') return 'SHIFT';
   if (code === 'ControlLeft' || code === 'ControlRight') return 'CTRL';
+  if (code === 'AltLeft' || code === 'AltRight') return 'ALT';
   if (code === 'Space') return 'SPACE';
   if (code === 'Tab') return 'TAB';
   if (code === 'Backspace') return 'BKSP';
@@ -96,6 +143,7 @@ export function formatKeyCodeLabel(code) {
 export class InputConfigStore {
   constructor(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
     this.storage = storage;
+    this.controlPreset = 'standard';
     this.binds = { ...DEFAULT_KEYBINDS };
     this.a11y = { ...DEFAULT_A11Y_SETTINGS };
     this.activeDevice = 'kbm'; // 'kbm' | 'gamepad'
@@ -106,8 +154,20 @@ export class InputConfigStore {
   load() {
     if (!this.storage) return;
     try {
+      const savedPreset = this.storage.getItem(CONTROL_PRESET_SAVE_KEY);
+      if (savedPreset && CONTROL_PRESETS[savedPreset]) {
+        this.controlPreset = savedPreset;
+        this.binds = { ...DEFAULT_KEYBINDS, ...CONTROL_PRESETS[savedPreset].binds };
+      }
+    } catch (_) {}
+    try {
       const rawK = this.storage.getItem(KEYBINDS_SAVE_KEY);
-      if (rawK) this.binds = { ...DEFAULT_KEYBINDS, ...JSON.parse(rawK) };
+      if (rawK) {
+        const parsed = JSON.parse(rawK);
+        if (parsed && typeof parsed === 'object') {
+          this.binds = { ...this.binds, ...parsed };
+        }
+      }
     } catch (_) {}
     try {
       const rawA = this.storage.getItem(ACCESSIBILITY_SAVE_KEY);
@@ -124,9 +184,22 @@ export class InputConfigStore {
   save() {
     if (!this.storage) return;
     try {
+      this.storage.setItem(CONTROL_PRESET_SAVE_KEY, this.controlPreset);
       this.storage.setItem(KEYBINDS_SAVE_KEY, JSON.stringify(this.binds));
       this.storage.setItem(ACCESSIBILITY_SAVE_KEY, JSON.stringify(this.a11y));
     } catch (_) {}
+  }
+
+  getControlPreset() {
+    return this.controlPreset;
+  }
+
+  setControlPreset(presetId = 'standard') {
+    const preset = CONTROL_PRESETS[presetId] || CONTROL_PRESETS.standard;
+    this.controlPreset = preset.id;
+    this.binds = { ...DEFAULT_KEYBINDS, ...preset.binds };
+    this.save();
+    return { preset: this.controlPreset, binds: { ...this.binds } };
   }
 
   rebind(action, newCode) {
@@ -144,13 +217,22 @@ export class InputConfigStore {
   }
 
   resetBinds() {
-    this.binds = { ...DEFAULT_KEYBINDS };
+    const preset = CONTROL_PRESETS[this.controlPreset] || CONTROL_PRESETS.standard;
+    this.binds = { ...DEFAULT_KEYBINDS, ...preset.binds };
     this.save();
   }
 
   updateA11y(partial) {
     this.a11y = sanitizeA11ySettings({ ...this.a11y, ...(partial || {}) });
     this.save();
+  }
+
+  /**
+   * Strict guard for opt-in Free-Fly Pointer Lock: OFF by default and NEVER allowed in `?agent=1`.
+   */
+  shouldAllowPointerLock({ isAgentMode = false, lockOn = true, isAttract = false, settingsOpen = false } = {}) {
+    if (isAgentMode || lockOn || isAttract || settingsOpen) return false;
+    return Boolean(this.a11y.pointerLockFreeFly);
   }
 
   getGlyph(action) {
@@ -161,12 +243,16 @@ export class InputConfigStore {
         special: 'LB+Y',
         superBeam: 'RT+Y',
         guardVanish: 'B',
+        revengeCounter: 'B+LT',
         awaken: 'R3',
+        radialPeek: 'VIEW',
         ascend: 'A',
         dash: 'RB',
         zBurst: 'LT+RB',
         kiCharge: 'LT',
+        targetSwitch: 'D-D',
         tagNext: 'D-R',
+        tagPrev: 'D-L',
         lockOn: 'L3',
       };
       if (gpMap[action]) return gpMap[action];
@@ -196,8 +282,9 @@ export class InputConfigStore {
 
     // Standard W3C Mapping:
     // 0=A (Jump/Ascend), 1=B (Guard/Vanish), 2=X (Melee Rush/Heavy), 3=Y (Ki Blast)
-    // 4=LB (Dive / Mod), 5=RB (Dragon Dash/Z-Step), 6=LT (Ki Charge), 7=RT (Beam/Special Mod)
-    // 10=L3 (Lock-On), 11=R3 (Awaken), 14=D-Left (Tag Prev), 15=D-Right (Tag Next)
+    // 4=LB (Dive / Mod), 5=RB (Dragon Dash/Z-Step), 6=LT (Ki Charge / Sparking), 7=RT (Beam/Special Mod)
+    // 8=View/Share (Radial Tech Wheel), 9=Start (Pause), 10=L3 (Lock-On), 11=R3 (Tier Ascend)
+    // 12=D-Up (Special), 13=D-Down (Co-Op Target Switch), 14=D-Left (Tag Prev), 15=D-Right (Tag Next)
     const rt = held(7);
     const lb = held(4);
     const out = {
@@ -224,9 +311,12 @@ export class InputConfigStore {
       perceptionHold: held(1) && held(4),
       vanishPressed: edge(1),
       grabPressed: held(1) && edge(2),
-      revengePressed: held(1) && edge(6),
+      revengePressed: (held(1) && edge(6)) || (lb && edge(1)),
       chargeHold: held(6),
+      sparkingChargeHold: held(6),
       transformPressed: edge(11) || (lb && edge(7)),
+      radialPeek: held(8),
+      targetSwitchPressed: edge(13),
       clashMash: edge(0) || edge(2),
       clashSurge: edge(6),
       toggleLockOn: edge(10),

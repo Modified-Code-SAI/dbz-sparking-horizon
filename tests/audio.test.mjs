@@ -126,7 +126,7 @@ test('1. Audio manifest indexes 108+ SFX/ambience, 8 music suites/stingers, and 
   }
 
   const voiceSpeakers = Object.keys(MANIFEST.voices);
-  assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'frieza', 'gohan', 'goku', 'piccolo', 'trunks', 'vegeta']);
+  assert.deepEqual(voiceSpeakers.sort(), ['announcer', 'cell', 'frieza', 'gohan', 'goku', 'piccolo', 'trunks', 'vegeta']);
 
   const totalVoiceCues = Object.values(MANIFEST.voices).reduce((sum, v) => sum + Object.keys(v).length, 0);
   assert.ok(totalVoiceCues >= 160, `Expected >= 160 unified voice cues, got ${totalVoiceCues}`);
@@ -454,13 +454,13 @@ test('5. Adaptive music state machine (122/168/174 BPM phase-locked stems) and r
   assert.equal(tel.music.bpm, 122);
   assert.equal(tel.music.activeSources, 1);
 
-  // Gizard Wasteland 168 BPM (2 synchronized stems started at exact same timestamp!)
+  // Gizard Wasteland 168 BPM (4 synchronized beat-locked vertical stems started at exact same timestamp!)
   audio.setMusicState('battle', { zoneId: 'wasteland', freeRoam: false });
   tel = audio.getAudioTelemetry();
   assert.equal(tel.music.bpm, 168);
-  assert.equal(tel.music.activeSources, 2);
-  const lastTwo = ctx.startedSources.slice(-2);
-  assert.equal(lastTwo[0].startedAt, lastTwo[1].startedAt, 'Rhythm and Lead stems must start at identical sample timestamp');
+  assert.equal(tel.music.activeSources, 4);
+  const lastFour = ctx.startedSources.slice(-4);
+  assert.ok(lastFour.every((s) => s.startedAt === lastFour[0].startedAt), 'All 4 vertical battle stems must start at identical sample timestamp');
 
   // Planet Namek 174 BPM
   audio.setMusicState('battle', { zoneId: 'namek', freeRoam: false });

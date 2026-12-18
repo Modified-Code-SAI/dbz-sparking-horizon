@@ -16,3 +16,5 @@ raw_*.obj
 .env.*
 .agents/qa_captures/*.webm
 .agents/qa_captures/motion_frame_*.png
+/chrome_*.png
+/reference_vs_chrome_comparison.png

@@ -84,7 +84,8 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
 }
 
 function getCpuSlotState(sim, slotIdx) {
-  if (!sim._cpuState) sim._cpuState = [{}, {}];
+  if (!sim._cpuState) sim._cpuState = [{}, {}, {}];
+  while (sim._cpuState.length <= slotIdx) sim._cpuState.push({});
   if (!sim._cpuState[slotIdx]) sim._cpuState[slotIdx] = {};
   const st = sim._cpuState[slotIdx];
   if (st._initTick === undefined || st._initTick > sim.tick) {
@@ -124,7 +125,39 @@ function applyArchetypeTuning(cfg, def) {
   if (arch === 'prodigy_burst') {
     return { ...cfg, pursuitChance: Math.min(0.90, cfg.pursuitChance * 1.22), meleeAttackChance: Math.min(0.95, cfg.meleeAttackChance * 1.12) };
   }
+  if (arch === 'adaptive_mimic') {
+    return {
+      ...cfg,
+      parryChance: Math.min(0.72, cfg.parryChance * 1.22),
+      beamFireChance: Math.min(0.60, cfg.beamFireChance * 1.18),
+      zBurstChance: Math.min(0.62, cfg.zBurstChance * 1.20),
+      pursuitChance: Math.min(0.88, cfg.pursuitChance * 1.18),
+      kiPokeChance: Math.min(0.75, cfg.kiPokeChance * 1.15),
+      grabVsGuardChance: Math.min(0.88, cfg.grabVsGuardChance * 1.18),
+    };
+  }
   return { ...cfg, zBurstChance: Math.min(0.55, cfg.zBurstChance * 1.15) };
+}
+
+function resolveBotRival(sim, me, slotIdx) {
+  if (!sim?.fighters?.length) return null;
+  if (sim.fighters.length === 2) return sim.fighters[1 - slotIdx] || null;
+  const hostiles = sim.fighters.filter(
+    (f) => f && f.slot !== slotIdx && (f.teamIndex ?? (f.slot === 0 ? 0 : 1)) !== (me.teamIndex ?? (slotIdx === 0 ? 0 : 1)) && f.hp > 0 && f.state !== 'ko'
+  );
+  if (!hostiles.length) {
+    return sim.fighters.find((f) => f && f.slot !== slotIdx) || null;
+  }
+  let best = hostiles[0];
+  let bestDist = vDist(me.pos, best.pos);
+  for (let i = 1; i < hostiles.length; i++) {
+    const d = vDist(me.pos, hostiles[i].pos);
+    if (d < bestDist) {
+      best = hostiles[i];
+      bestDist = d;
+    }
+  }
+  return best;
 }
 
 /**
@@ -137,8 +170,8 @@ export function computeDisconnectTakeoverInput(sim, slotIdx, difficultyOrSkill =
 export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warrior', rng = Math.random) {
   const inp = createEmptyInput();
   const me = sim.fighters[slotIdx];
-  const rival = sim.fighters[1 - slotIdx];
-  if (!me || !rival || sim.matchOver) return inp;
+  const rival = me ? resolveBotRival(sim, me, slotIdx) : null;
+  if (!me || !rival || sim.matchOver || me.hp <= 0 || me.state === 'ko') return inp;
 
   const def = getFighterDef(me.fighterId);
   const cfg = applyArchetypeTuning(resolveBotProfile(difficultyOrSkill), def);
@@ -162,15 +195,23 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     // Full 4.5s Stagger-Break punish window: boss cannot attack/block while staggered!
     if (sim.raidBoss.staggeredTicks > 0) return inp;
 
-    // Telegraph charging stance (Gold = parryable/vanishable, Red = unblockable!)
-    if (sim.raidBoss.telegraphKind === 'gold' || sim.raidBoss.telegraphKind === 'red') {
-      inp.moveZ = dist > 5.0 ? 0.45 : 0;
+    // Telegraph charging stance (Gold = parryable/vanishable, Red = unblockable, Cyan = Solar Kamehameha Beam-Clash!)
+    if (sim.raidBoss.telegraphKind === 'gold' || sim.raidBoss.telegraphKind === 'red' || sim.raidBoss.telegraphKind === 'cyan') {
+      inp.moveZ = sim.raidBoss.telegraphKind === 'cyan' ? (dist < 10.0 ? -0.55 : 0) : (dist > 5.0 ? 0.45 : 0);
       if (me.pos.y < rival.pos.y - 2.0) inp.ascend = true;
       else if (me.pos.y > rival.pos.y + 2.5) inp.dive = true;
       return inp;
     }
 
-    // Telegraph release frame -> unleash telegraphed Gold or Red boss attack!
+    // Telegraph release frame -> unleash telegraphed Cyan / Red / Gold boss attack!
+    if (sim.raidBoss.pendingReleaseKind === 'cyan') {
+      sim.raidBoss.consumePendingRelease();
+      if (me.ki < 1.6) me.ki = 1.6;
+      if (me.beamCooldownTicks === 0) {
+        inp.beamPressed = true;
+        return inp;
+      }
+    }
     if (sim.raidBoss.pendingReleaseKind === 'red') {
       if (dist > 8.0 && me.ki >= 1.5 && me.beamCooldownTicks === 0) {
         sim.raidBoss.consumePendingRelease();
@@ -361,9 +402,10 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     }
   }
 
-  // 2. React to opponent's incoming Super Beam — evaluated AT MOST ONCE per beam!
+  // 2. React to opponent's incoming Super Beam or Cyan Solar Kamehameha Telegraph — evaluated AT MOST ONCE per beam!
   const rivalBeam = sim.beamClash.beams.find((b) => b.ownerSlot === rival.slot);
-  if ((rival.state === 'beam_charge' || rivalBeam) && dist >= 7.0 && dist <= 75.0) {
+  const rivalCyanTelegraph = sim.raidBoss?.isCyanClashableActive?.(rival.slot);
+  if ((rival.state === 'beam_charge' || rivalBeam || rivalCyanTelegraph) && dist >= 7.0 && dist <= 75.0) {
     const beamStartedRecently = rival.state === 'beam_charge' && (14 - rival.beamChargeTicks) < cfg.reactionDelayTicks;
     if (!beamStartedRecently && tick - st.lastBeamReactTick > 42) {
       st.lastBeamReactTick = tick;

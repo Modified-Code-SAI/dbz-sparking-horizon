@@ -21,8 +21,190 @@ export class DestructibleFormationSystem {
     this.zoneId = zoneId;
     this.seed = seed;
     this.shatteredCount = 0;
-    const rng = createSeededRng(seed + (zoneId === 'namek' ? 997 : zoneId === 'tournament' ? 541 : zoneId === 'time_chamber' ? 773 : 101));
+    const zoneSeedOff =
+      zoneId === 'namek' ? 997 :
+      zoneId === 'tournament' ? 541 :
+      zoneId === 'time_chamber' ? 773 :
+      zoneId === 'cell_games' ? 1237 :
+      zoneId === 'west_city' ? 1489 : 101;
+    const rng = createSeededRng(seed + zoneSeedOff);
     this.formations = [];
+
+    if (zoneId === 'cell_games') {
+      // Hero Cell Games stone monument arch behind northern edge of the marble ring
+      const heroY = sampleTerrainHeight(zoneId, 0, -28);
+      this.formations.push({
+        id: 'cell_games_hero_landmark',
+        kind: 'cell_games_ring',
+        pos: v3(0, +heroY.toFixed(2), -28),
+        yaw: 0.0,
+        scale: 1.22,
+        radius: 6.4,
+        height: 15.0,
+        hp: 260,
+        maxHp: 260,
+        intact: true,
+        shatteredAtTick: -1,
+        debrisImpulses: [],
+      });
+      // 4 carved corner dragon pedestals flanking the 36m x 36m Cell Games ring
+      const corners = [[-21, -21], [21, -21], [21, 21], [-21, 21]];
+      corners.forEach(([cx, cz], idx) => {
+        const y = sampleTerrainHeight(zoneId, cx, cz);
+        this.formations.push({
+          id: `cell_games_corner_${idx}`,
+          kind: 'cell_games_spire',
+          pos: v3(cx, +y.toFixed(2), cz),
+          yaw: +(idx * Math.PI * 0.5).toFixed(3),
+          scale: 0.68,
+          radius: 2.8,
+          height: 9.2,
+          hp: 130,
+          maxHp: 130,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      });
+      // 18 jagged surrounding canyon spires + 12 rocky outcrops
+      for (let i = 0; i < 18; i++) {
+        const ring = i < 9 ? 0 : 1;
+        const k = i % 9;
+        const ang = (k / 9) * Math.PI * 2 + ring * 0.34 + rngRange(rng, -0.18, 0.18);
+        const dist = ring === 0 ? rngRange(rng, 38, 72) : rngRange(rng, 86, 146);
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        if (Math.hypot(x, z + 28) < 11.0) continue;
+        const y = sampleTerrainHeight(zoneId, x, z);
+        this.formations.push({
+          id: `cell_games_spire_${i}`,
+          kind: 'cell_games_spire',
+          pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+          yaw: +(ang + rngRange(rng, -0.5, 0.5)).toFixed(3),
+          scale: +rngRange(rng, 0.85, 1.32).toFixed(3),
+          radius: +rngRange(rng, 3.6, 5.4).toFixed(2),
+          height: +rngRange(rng, 14.0, 26.0).toFixed(2),
+          hp: 165,
+          maxHp: 165,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      }
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + 0.17;
+        const dist = rngRange(rng, 28, 110);
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        if (Math.hypot(x, z + 28) < 9.5) continue;
+        const y = sampleTerrainHeight(zoneId, x, z);
+        this.formations.push({
+          id: `cell_games_outcrop_${i}`,
+          kind: 'sandstone_outcrop',
+          pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+          yaw: +rngRange(rng, 0, Math.PI * 2).toFixed(3),
+          scale: +rngRange(rng, 0.42, 0.62).toFixed(3),
+          radius: +rngRange(rng, 2.3, 3.2).toFixed(2),
+          height: +rngRange(rng, 4.5, 7.2).toFixed(2),
+          hp: 85,
+          maxHp: 85,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      }
+      return;
+    }
+
+    if (zoneId === 'west_city') {
+      // Hero Capsule Corp shattered tower north of the central intersection
+      const heroY = sampleTerrainHeight(zoneId, 0, -28);
+      this.formations.push({
+        id: 'west_city_hero_landmark',
+        kind: 'west_city_tower',
+        pos: v3(0, +heroY.toFixed(2), -28),
+        yaw: 0.08,
+        scale: 1.28,
+        radius: 6.6,
+        height: 24.0,
+        hp: 280,
+        maxHp: 280,
+        intact: true,
+        shatteredAtTick: -1,
+        debrisImpulses: [],
+      });
+      // 2 iconic cracked highway overpass archways framing the main ruined avenue
+      const arches = [
+        { id: 'west_city_arch_w', x: -30, z: -6, yaw: 1.48 },
+        { id: 'west_city_arch_e', x: 30, z: 10, yaw: -1.48 },
+      ];
+      for (const a of arches) {
+        const y = sampleTerrainHeight(zoneId, a.x, a.z);
+        this.formations.push({
+          id: a.id,
+          kind: 'west_city_archway',
+          pos: v3(a.x, +y.toFixed(2), a.z),
+          yaw: a.yaw,
+          scale: 1.12,
+          radius: 5.8,
+          height: 13.5,
+          hp: 195,
+          maxHp: 195,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      }
+      // 14 shattered urban towers along ruined city blocks
+      for (let i = 0; i < 14; i++) {
+        const ring = i < 7 ? 0 : 1;
+        const k = i % 7;
+        const ang = (k / 7) * Math.PI * 2 + ring * 0.42 + rngRange(rng, -0.15, 0.15);
+        const dist = ring === 0 ? rngRange(rng, 34, 66) : rngRange(rng, 78, 134);
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        if (Math.hypot(x, z + 28) < 12.0 || Math.hypot(x + 30, z + 6) < 10.0 || Math.hypot(x - 30, z - 10) < 10.0) continue;
+        const y = sampleTerrainHeight(zoneId, x, z);
+        this.formations.push({
+          id: `west_city_tower_${i}`,
+          kind: 'west_city_tower',
+          pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+          yaw: +(Math.round(ang / (Math.PI * 0.5)) * (Math.PI * 0.5)).toFixed(3),
+          scale: +rngRange(rng, 0.85, 1.30).toFixed(3),
+          radius: +rngRange(rng, 4.2, 5.8).toFixed(2),
+          height: +rngRange(rng, 16.0, 28.0).toFixed(2),
+          hp: 185,
+          maxHp: 185,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      }
+      // 16 concrete street rubble piles / ruined pylons
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2 + 0.19;
+        const dist = rngRange(rng, 22, 108);
+        const x = Math.cos(ang) * dist;
+        const z = Math.sin(ang) * dist;
+        if (Math.hypot(x, z + 28) < 10.0) continue;
+        const y = sampleTerrainHeight(zoneId, x, z);
+        this.formations.push({
+          id: `west_city_rubble_${i}`,
+          kind: i % 3 === 0 ? 'west_city_archway' : 'sandstone_outcrop',
+          pos: v3(+x.toFixed(2), +y.toFixed(2), +z.toFixed(2)),
+          yaw: +rngRange(rng, 0, Math.PI * 2).toFixed(3),
+          scale: +rngRange(rng, 0.44, 0.68).toFixed(3),
+          radius: +rngRange(rng, 2.4, 3.6).toFixed(2),
+          height: +rngRange(rng, 4.6, 8.2).toFixed(2),
+          hp: 95,
+          maxHp: 95,
+          intact: true,
+          shatteredAtTick: -1,
+          debrisImpulses: [],
+        });
+      }
+      return;
+    }
 
     if (zoneId === 'tournament') {
       // Hero Tenkaichi Budokai Dragon Gate Pavilion standing cleanly north of the 33m x 33m ring!
@@ -410,6 +592,19 @@ export class DestructibleFormationSystem {
         causeSlot,
         hitstopMs: 58,
       });
+      if (form.kind === 'west_city_tower' || form.kind === 'west_city_archway') {
+        eventsOut.push({
+          type: 'building_collapse',
+          formationId: form.id,
+          kind: form.kind,
+          zoneId: this.zoneId,
+          pos: v3(form.pos.x, form.pos.y + form.height * 0.35, form.pos.z),
+          basePos: { ...form.pos },
+          radius: form.radius,
+          causeSlot,
+          hitstopMs: 64,
+        });
+      }
     }
   }
 

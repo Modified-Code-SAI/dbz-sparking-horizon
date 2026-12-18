@@ -47,6 +47,11 @@ export const FIGHTERS_DATA = {
     preferredFinisherDir: 1,
     altCostumes: ['CLASSIC ORANGE GI', 'END-OF-Z TEAL GI'],
     stats: { power: 88, speed: 86, ki: 90, defense: 82 },
+    transformTiers: [
+      { tier: 0, id: 'base', name: 'GOKU', shortName: 'BASE', stockCost: 0, speedMult: 1.02, dmgMult: 1.00, kiGainMult: 1.00, auraHex: '#ff9e00', beamName: 'KAMEHAMEHA', beamHex: '#38bdf8', electricArcs: false },
+      { tier: 1, id: 'ssj1', name: 'SUPER SAIYAN GOKU', shortName: 'SSJ', stockCost: 1, speedMult: 1.18, dmgMult: 1.25, kiGainMult: 1.08, auraHex: '#fbbf24', beamName: 'SUPER KAMEHAMEHA', beamHex: '#60a5fa', electricArcs: false },
+      { tier: 2, id: 'ssj2', name: 'SUPER SAIYAN 2 GOKU', shortName: 'SSJ2', stockCost: 2, speedMult: 1.26, dmgMult: 1.36, kiGainMult: 1.16, auraHex: '#fde047', beamName: 'INSTANT SUPER KAMEHAMEHA', beamHex: '#38bdf8', electricArcs: true },
+    ],
   },
   vegeta: {
     id: 'vegeta',
@@ -91,6 +96,11 @@ export const FIGHTERS_DATA = {
     preferredFinisherDir: -1,
     altCostumes: ['SAIYAN BATTLE ARMOR', 'ROYAL TRAINING SUIT'],
     stats: { power: 90, speed: 88, ki: 92, defense: 78 },
+    transformTiers: [
+      { tier: 0, id: 'base', name: 'VEGETA', shortName: 'BASE', stockCost: 0, speedMult: 1.05, dmgMult: 1.02, kiGainMult: 1.15, auraHex: '#38bdf8', beamName: 'GALICK GUN', beamHex: '#c084fc', electricArcs: false },
+      { tier: 1, id: 'ssj1', name: 'SUPER SAIYAN VEGETA', shortName: 'SSJ', stockCost: 1, speedMult: 1.17, dmgMult: 1.26, kiGainMult: 1.22, auraHex: '#fbbf24', beamName: 'FINAL FLASH', beamHex: '#facc15', electricArcs: false },
+      { tier: 2, id: 'super_vegeta', name: 'SUPER VEGETA', shortName: 'SUPER VEGETA', stockCost: 2, speedMult: 1.24, dmgMult: 1.38, kiGainMult: 1.28, auraHex: '#fde047', beamName: 'FINAL FLASH OVERDRIVE', beamHex: '#fef08a', electricArcs: true },
+    ],
   },
   piccolo: {
     id: 'piccolo',
@@ -136,6 +146,11 @@ export const FIGHTERS_DATA = {
     preferredFinisherDir: 2,
     altCostumes: ['WEIGHTED CAPE', 'UNWEIGHTED GI'],
     stats: { power: 84, speed: 80, ki: 88, defense: 94 },
+    transformTiers: [
+      { tier: 0, id: 'base', name: 'PICCOLO', shortName: 'WEIGHTED', stockCost: 0, speedMult: 0.98, dmgMult: 1.01, kiGainMult: 1.00, auraHex: '#34d399', beamName: 'SPECIAL BEAM CANNON', beamHex: '#f59e0b', electricArcs: false },
+      { tier: 1, id: 'super_namek', name: 'SUPER NAMEKIAN PICCOLO', shortName: 'SUPER NAMEK', stockCost: 1, speedMult: 1.15, dmgMult: 1.24, kiGainMult: 1.08, auraHex: '#34d399', beamName: 'HYPER MAKANKOSAPPO', beamHex: '#fde047', electricArcs: false },
+      { tier: 2, id: 'awakened', name: 'AWAKENED POTENTIAL PICCOLO', shortName: 'AWAKENED', stockCost: 2, speedMult: 1.22, dmgMult: 1.34, kiGainMult: 1.16, auraHex: '#f59e0b', beamName: 'LIGHT GRENADE CANNON', beamHex: '#fbbf24', electricArcs: true },
+    ],
   },
   frieza: {
     id: 'frieza',
@@ -180,6 +195,11 @@ export const FIGHTERS_DATA = {
     preferredFinisherDir: -1,
     altCostumes: ['FINAL FORM', 'GOLDEN EMPEROR'],
     stats: { power: 86, speed: 94, ki: 88, defense: 76 },
+    transformTiers: [
+      { tier: 0, id: 'final', name: 'FRIEZA', shortName: 'FINAL FORM', stockCost: 0, speedMult: 1.08, dmgMult: 1.00, kiGainMult: 1.00, auraHex: '#e879f9', beamName: 'DEATH WAVE', beamHex: '#f43f5e', electricArcs: false },
+      { tier: 1, id: 'full_power', name: '100% FULL POWER FRIEZA', shortName: '100% POWER', stockCost: 1, speedMult: 1.22, dmgMult: 1.25, kiGainMult: 1.08, auraHex: '#f43f5e', beamName: 'NOVA SUPERNOVA BEAM', beamHex: '#fb7185', electricArcs: false },
+      { tier: 2, id: 'golden', name: 'GOLDEN FRIEZA', shortName: 'GOLDEN', stockCost: 2, speedMult: 1.29, dmgMult: 1.38, kiGainMult: 1.18, auraHex: '#facc15', beamName: 'EMPEROR DEATH BEAM', beamHex: '#fde047', electricArcs: true },
+    ],
   },
   trunks: {
     id: 'trunks',
@@ -225,6 +245,11 @@ export const FIGHTERS_DATA = {
     preferredFinisherDir: 2,
     altCostumes: ['CAPSULE JACKET', 'SLATE COMBAT SUIT'],
     stats: { power: 89, speed: 91, ki: 84, defense: 80 },
+    transformTiers: [
+      { tier: 0, id: 'base', name: 'FUTURE TRUNKS', shortName: 'BASE', stockCost: 0, speedMult: 1.06, dmgMult: 1.03, kiGainMult: 1.05, auraHex: '#a78bfa', beamName: 'BURNING ATTACK', beamHex: '#fbbf24', electricArcs: false },
+      { tier: 1, id: 'ssj1', name: 'SUPER SAIYAN TRUNKS', shortName: 'SSJ', stockCost: 1, speedMult: 1.20, dmgMult: 1.26, kiGainMult: 1.12, auraHex: '#fde047', beamName: 'HEAT DOME ATTACK', beamHex: '#f59e0b', electricArcs: false },
+      { tier: 2, id: 'super_trunks', name: 'SUPER TRUNKS', shortName: 'SUPER TRUNKS', stockCost: 2, speedMult: 1.25, dmgMult: 1.37, kiGainMult: 1.18, auraHex: '#38bdf8', beamName: 'HOPE BLADE FINAL FLASH', beamHex: '#fef08a', electricArcs: true },
+    ],
   },
   gohan: {
     id: 'gohan',
@@ -270,6 +295,63 @@ export const FIGHTERS_DATA = {
     preferredFinisherDir: 1,
     altCostumes: ['PICCOLO DEMON GI', 'TURTLE HERMIT GI'],
     stats: { power: 94, speed: 92, ki: 93, defense: 74 },
+    transformTiers: [
+      { tier: 0, id: 'base', name: 'TEEN GOHAN', shortName: 'BASE', stockCost: 0, speedMult: 1.07, dmgMult: 1.01, kiGainMult: 1.12, auraHex: '#facc15', beamName: 'MASENKO', beamHex: '#fde047', electricArcs: false },
+      { tier: 1, id: 'ssj1', name: 'SUPER SAIYAN GOHAN', shortName: 'SSJ', stockCost: 1, speedMult: 1.19, dmgMult: 1.24, kiGainMult: 1.18, auraHex: '#fbbf24', beamName: 'SUPER KAMEHAMEHA', beamHex: '#60a5fa', electricArcs: false },
+      { tier: 2, id: 'ssj2', name: 'SUPER SAIYAN 2 GOHAN', shortName: 'SSJ2', stockCost: 2, speedMult: 1.28, dmgMult: 1.40, kiGainMult: 1.26, auraHex: '#38bdf8', beamName: 'FATHER-SON KAMEHAMEHA', beamHex: '#38bdf8', electricArcs: true },
+    ],
+  },
+  cell: {
+    id: 'cell',
+    name: 'PERFECT CELL',
+    subtitle: 'Ultimate Bio-Android',
+    awakenedName: 'SUPER PERFECT CELL',
+    modelPath: './assets/models/fighter_cell.glb',
+    portraitPath: './assets/ui/portrait_cell.png',
+    heightM: 2.02,
+    maxHp: 1040,
+    baseSpeedMult: 1.06,
+    baseDmgMult: 1.03,
+    awakenedSpeedMult: 1.23,
+    awakenedDmgMult: 1.31,
+    accentHex: '#22c55e',
+    auraHex: '#4ade80',
+    awakenedAuraHex: '#facc15',
+    beamName: 'PERFECT KAMEHAMEHA',
+    awakenedBeamName: 'SOLAR KAMEHAMEHA',
+    beamHex: '#38bdf8',
+    awakenedBeamHex: '#22d3ee',
+    specialName: 'DEATH BEAM BARRAGE',
+    awakenedSpecialName: 'PERFECT BARRIER',
+    kiStyle: 'death_beam',
+    kiHoldCadence: 6,
+    kiGainMult: 1.10,
+    rushRecoveryMult: 0.86,
+    vanishBonusFrames: 2,
+    beamPiercesGuard: false,
+    meleeReachBonus: 0.45,
+    hasWings: true,
+    isBioAndroid: true,
+    airAgilityMult: 1.08,
+    awakenedBeamRadiusBonus: 0.46,
+    grabReachM: 2.70,
+    throwName: 'PERFECT BIO-CRUSH SLAM',
+    throwDamage: 128,
+    throwLaunchVec: { forward: 27, up: -16 },
+    pursuitSpeedMult: 1.12,
+    clashPushBonus: 1.15,
+    swayWindowBonusFrames: 2,
+    rushFinisherStyle: 'perfect_solar_combo',
+    aiStyle: 'adaptive_mimic',
+    archetype: 'adaptive_mimic',
+    preferredFinisherDir: -1,
+    altCostumes: ['PERFECT EMERALD CARAPACE', 'CRIMSON BIO-CARAPACE'],
+    stats: { power: 95, speed: 92, ki: 94, defense: 88 },
+    transformTiers: [
+      { tier: 0, id: 'perfect', name: 'PERFECT CELL', shortName: 'PERFECT', stockCost: 0, speedMult: 1.06, dmgMult: 1.03, kiGainMult: 1.10, auraHex: '#4ade80', beamName: 'PERFECT KAMEHAMEHA', beamHex: '#38bdf8', electricArcs: false },
+      { tier: 1, id: 'full_perfect', name: 'FULL POWER PERFECT CELL', shortName: 'FULL POWER', stockCost: 1, speedMult: 1.18, dmgMult: 1.24, kiGainMult: 1.16, auraHex: '#fbbf24', beamName: 'PERFECT BARRIER WAVE', beamHex: '#38bdf8', electricArcs: false },
+      { tier: 2, id: 'super_perfect', name: 'SUPER PERFECT CELL', shortName: 'SUPER PERFECT', stockCost: 2, speedMult: 1.28, dmgMult: 1.39, kiGainMult: 1.24, auraHex: '#fde047', beamName: 'SOLAR KAMEHAMEHA', beamHex: '#22d3ee', electricArcs: true },
+    ],
   },
 };
 
@@ -316,10 +398,53 @@ export const ZONES_DATA = {
     gravityMultDefault: 1.85,
     hazardSummary: 'Periodic 1.85x to 4.0x Gravity Surge Pulses',
   },
+  cell_games: {
+    id: 'cell_games',
+    name: 'CELL GAMES RING',
+    subtitle: 'Elevated Marble Ring & Jagged Canyon Spires',
+    waterHex: '#0284c7',
+    defaultMood: 'cell_games_noon',
+    supportsRingOut: true,
+    gravityMultDefault: 1.0,
+    hazardSummary: '16 Shatterable Marble Ring Tiles, Spire Shockwaves & Crater',
+  },
+  west_city: {
+    id: 'west_city',
+    name: 'RUINED WEST CITY',
+    subtitle: 'Shattered Capsule Corp Skyline & Storm Avenues',
+    waterHex: '#0f172a',
+    defaultMood: 'west_city_storm',
+    supportsRingOut: false,
+    gravityMultDefault: 1.0,
+    hazardSummary: 'Collapsing Tower Debris, Conduit Surges & Apocalyptic Sky',
+  },
 };
 
 export const ZONE_IDS = Object.keys(ZONES_DATA);
 
 export function getFighterDef(id) {
   return FIGHTERS_DATA[id] || FIGHTERS_DATA.goku;
+}
+
+export function getFighterTransformTier(id, tier = 0) {
+  const def = getFighterDef(id);
+  const tiers = Array.isArray(def.transformTiers) && def.transformTiers.length ? def.transformTiers : null;
+  if (!tiers) {
+    return {
+      tier: tier > 0 ? 1 : 0,
+      id: tier > 0 ? 'awakened' : 'base',
+      name: tier > 0 ? def.awakenedName : def.name,
+      shortName: tier > 0 ? 'AWAKENED' : 'BASE',
+      stockCost: tier > 0 ? 1 : 0,
+      speedMult: tier > 0 ? def.awakenedSpeedMult : def.baseSpeedMult,
+      dmgMult: tier > 0 ? def.awakenedDmgMult : def.baseDmgMult,
+      kiGainMult: def.kiGainMult || 1.0,
+      auraHex: tier > 0 ? def.awakenedAuraHex : def.auraHex,
+      beamName: tier > 0 ? def.awakenedBeamName : def.beamName,
+      beamHex: tier > 0 ? def.awakenedBeamHex : def.beamHex,
+      electricArcs: tier >= 2,
+    };
+  }
+  const idx = Math.max(0, Math.min(tiers.length - 1, Math.floor(tier || 0)));
+  return tiers[idx];
 }

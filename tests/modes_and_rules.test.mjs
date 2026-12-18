@@ -42,13 +42,14 @@ import {
 import { createBanterDirector, evaluateBanterEvent } from '../src/modes/banterSystem.mjs';
 import { InputConfigStore, DEFAULT_KEYBINDS } from '../src/input/inputManager.mjs';
 
-test('M1. 6-warrior roster contract includes Future Trunks (sword) & Teen Gohan (SSJ2) plus 4 arenas', () => {
-  assert.equal(FIGHTER_IDS.length, 6);
+test('M1. 7-warrior roster contract includes Future Trunks (sword), Teen Gohan (SSJ2), Perfect Cell plus 6 arenas', () => {
+  assert.equal(FIGHTER_IDS.length, 7);
   assert.ok(FIGHTERS_DATA.trunks.hasSword);
   assert.ok(FIGHTERS_DATA.trunks.meleeReachBonus >= 1.0);
   assert.ok(FIGHTERS_DATA.gohan.isSSJ2);
   assert.equal(FIGHTERS_DATA.gohan.awakenedBeamName, 'FATHER-SON KAMEHAMEHA');
-  assert.deepEqual(ZONE_IDS, ['wasteland', 'namek', 'tournament', 'time_chamber']);
+  assert.ok(FIGHTERS_DATA.cell && FIGHTERS_DATA.cell.awakenedBeamName === 'SOLAR KAMEHAMEHA');
+  assert.deepEqual(ZONE_IDS, ['wasteland', 'namek', 'tournament', 'time_chamber', 'cell_games', 'west_city']);
   assert.ok(ZONES_DATA.tournament.supportsRingOut);
 });
 
@@ -184,8 +185,8 @@ test('M7. Dynamic Crumbling Planet Namek triggers after shattering threshold for
   assert.ok(evs.some((e) => e.type === 'volcanic_namek_triggered'));
 });
 
-test('M8. Episode Battle has 8 Saga chapters and evaluates primary & What-If Sparking routes', () => {
-  assert.equal(CAMPAIGN_CHAPTERS.length, 8);
+test('M8. Episode Battle has 12 Saga chapters and evaluates primary & What-If Sparking routes', () => {
+  assert.equal(CAMPAIGN_CHAPTERS.length, 12);
   const ch1 = CAMPAIGN_CHAPTERS[0];
   const sim = new DBZBattleSimulation({ zoneId: ch1.zoneId, fighter0: ch1.playerFighter, fighter1: ch1.rivalFighter });
   const grade = { won: true, elapsedSec: 52, grade: 'S', maxCombo: 7, hpPct: 0.72, vanishesLanded: 2, perfectGuards: 1 };
@@ -331,8 +332,8 @@ test('M14. v16 Rival Banter Director triggers non-blocking banter across intro, 
   }
 });
 
-test('M15. v16 Campaign: Chapters 5 & 7 host 3-Phase Raid Bosses + What-If Sparking unlockable chapters', () => {
-  assert.equal(CAMPAIGN_CHAPTERS.length, 8);
+test('M15. v16/v17 Campaign: Chapters 5, 7 & 12 host 3-Phase Raid Bosses + What-If Sparking unlockable chapters', () => {
+  assert.equal(CAMPAIGN_CHAPTERS.length, 12);
   const ch5 = CAMPAIGN_CHAPTERS.find((c) => c.id === 'ch5_crumbling_namek');
   const ch7 = CAMPAIGN_CHAPTERS.find((c) => c.id === 'ch7_time_chamber');
   assert.equal(ch5.isRaidBoss, true);
@@ -346,16 +347,16 @@ test('M15. v16 Campaign: Chapters 5 & 7 host 3-Phase Raid Bosses + What-If Spark
   prog.campaignWhatIf.ch1_saiyan_arrival = true;
   prog.campaignWhatIf.ch7_time_chamber = true;
   assert.equal(getUnlockedWhatIfChapters(prog).length, 2);
-  assert.equal(getAllCampaignChapters(prog).length, 8 + WHAT_IF_CHAPTERS.length);
+  assert.equal(getAllCampaignChapters(prog).length, 12 + WHAT_IF_CHAPTERS.length);
 });
 
-test('M16. v16 Progression: Mastery Ranks (D -> Z-GOD) & Unlockable Techniques / Alt Forms', () => {
+test('M16. v16/v17 Progression: Mastery Ranks (D -> Z-GOD) & Unlockable Techniques / Alt Forms', () => {
   assert.deepEqual(MASTERY_RANKS.map((r) => r.rank), ['D', 'C', 'B', 'A', 'S', 'Z', 'Z-GOD']);
   assert.equal(getMasteryRank(9001).rank, 'D');
   assert.equal(getMasteryRank(28000).rank, 'A');
   assert.equal(getMasteryRank(85000).rank, 'Z-GOD');
-  assert.equal(UNLOCKABLE_TECHNIQUES.length, 6);
-  assert.equal(UNLOCKABLE_FORMS.length, 6);
+  assert.equal(UNLOCKABLE_TECHNIQUES.length, 7);
+  assert.equal(UNLOCKABLE_FORMS.length, 7);
 
   const prog = createDefaultProgression();
   const res = awardFighterMastery(prog, 'frieza', 2000, { raidBossId: 'emperor_frieza_raid', bountyMultiplier: 1.35 });

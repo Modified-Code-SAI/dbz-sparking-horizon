@@ -11,7 +11,29 @@ import {
   createAtmosphericMoteField,
   applyBacklitSubsurfaceScattering,
 } from './aaa_render_kernel.mjs';
-import { sampleTerrainHeight, TOURNAMENT_RING_HALF } from '../sim/math3d.mjs';
+import { sampleTerrainHeight, TOURNAMENT_RING_HALF, CELL_GAMES_RING_HALF } from '../sim/math3d.mjs';
+
+function loadTextureWithFallback(texLoader, primaryUrl, fallbackUrl, { srgb = true, repeat = [1, 1], anisotropy = 4 } = {}) {
+  const tex = texLoader.load(
+    primaryUrl,
+    undefined,
+    undefined,
+    () => {
+      if (fallbackUrl && fallbackUrl !== primaryUrl) {
+        texLoader.load(fallbackUrl, (fb) => {
+          tex.image = fb.image;
+          tex.needsUpdate = true;
+        });
+      }
+    }
+  );
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat[0], repeat[1]);
+  tex.anisotropy = anisotropy;
+  return tex;
+}
 
 export function buildTournamentArenaDetails(zoneGroup, renderer, texLoader) {
   const group = new THREE.Group();
@@ -156,26 +178,537 @@ export function buildTimeChamberDetails(zoneGroup, renderer) {
   return { group };
 }
 
+/**
+ * v17.0 Cell Games Ring Biome Architectural Details (Plates 01 & 03 Parity):
+ * Elevated 36m x 36m travertine marble tournament podium (`top at y = 2.4m`) with 2 stepped
+ * stone ledges & 4 carved corner pedestals. Loads sculpted `prop_cell_games_ring.glb` when
+ * available, with a crisp baked-2K marble PBR fallback so zero untextured primitives ever appear!
+ */
+export function buildCellGamesArenaDetails(zoneGroup, renderer, texLoader, ringGlbTemplate = null) {
+  const group = new THREE.Group();
+  group.name = 'DBZ_CellGamesRingDetails';
+  const aniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 4;
+  const ringHalf = CELL_GAMES_RING_HALF || 18.0;
+  const ringSpan = ringHalf * 2.0;
+
+  const deckGroup = new THREE.Group();
+  deckGroup.name = 'CellGames_PBRMarbleDeck';
+  const pedestalGroup = new THREE.Group();
+  pedestalGroup.name = 'CellGames_FallbackPedestals';
+
+  const marbleAlbedo = loadTextureWithFallback(
+    texLoader,
+    './assets/textures/cell_marble_tile.png',
+    './assets/textures/tournament_tile_albedo.png',
+    { srgb: true, repeat: [15, 15], anisotropy: aniso }
+  );
+  const marbleNormal = loadTextureWithFallback(
+    texLoader,
+    './assets/textures/tournament_tile_normal.png',
+    null,
+    { srgb: false, repeat: [15, 15], anisotropy: aniso }
+  );
+  const marbleMat = new THREE.MeshStandardMaterial({
+    map: marbleAlbedo,
+    normalMap: marbleNormal,
+    normalScale: new THREE.Vector2(2.2, 2.2),
+    roughness: 0.68,
+    metalness: 0.03,
+    color: new THREE.Color('#d6c6aa'),
+  });
+  // Crisp world-space travertine stone mineral grain, carved tile grout bevels & weathered sandstone micro-veining
+  // (pure world-space coordinates — zero screen-space moire, matches Plate 01 & Plate 03 weathered travertine!)
+  marbleMat.customProgramCacheKey = () => 'cell_games_travertine_v17_r3';
+  marbleMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMarbleWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvMarbleWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vMarbleWPos;
+        float cgHash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+        float cgNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(cgHash21(i), cgHash21(i + vec2(1.0, 0.0)), u.x),
+            mix(cgHash21(i + vec2(0.0, 1.0)), cgHash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec2 mXZ = vMarbleWPos.xz;
+        float grainCoarse = cgNoise(mXZ * 2.8);
+        float grainMid = cgNoise(mXZ * 9.5 + vec2(grainCoarse * 1.4, -grainCoarse * 1.1));
+        float grainFine = cgNoise(mXZ * 23.0 + vec2(3.7, 8.1));
+        float travVein = abs(cgNoise(mXZ * vec2(1.9, 5.4) + vec2(grainMid * 1.2, 0.0)) * 2.0 - 1.0);
+        float veinDark = smoothstep(0.0, 0.22, travVein);
+        // 2.4m x 2.4m carved travertine slab seams with weathered grout mortar lines
+        vec2 tileCell = abs(fract(mXZ / 2.4 + 0.5) - 0.5) * 2.4;
+        float groutDist = min(tileCell.x, tileCell.y);
+        float groutLine = smoothstep(0.014, 0.052, groutDist);
+        float tileIdVar = (cgHash21(floor(mXZ / 2.4 + 0.5)) - 0.5) * 0.10;
+        // Hairline battle-scuff stone fissures
+        float crackField = abs(cgNoise(mXZ * 4.2 + vec2(grainMid * 1.6)) * 2.0 - 1.0);
+        float hairlineCrack = smoothstep(0.015, 0.075, crackField);
+        float stoneMod = (0.87 + grainMid * 0.14 + grainFine * 0.12 + tileIdVar)
+          * mix(0.84, 1.0, veinDark)
+          * mix(0.68, 1.0, groutLine)
+          * mix(0.84, 1.0, hairlineCrack);
+        diffuseColor.rgb *= clamp(stoneMod, 0.58, 1.18);`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float rPit = cgNoise(vMarbleWPos.xz * 19.0 + vec2(11.3, 4.9));
+        roughnessFactor = clamp(roughnessFactor + (rPit - 0.5) * 0.24, 0.42, 0.94);`
+      );
+  };
+
+  const trimAlbedo = loadTextureWithFallback(
+    texLoader,
+    './assets/textures/cell_marble_tile.png',
+    './assets/textures/tournament_tile_albedo.png',
+    { srgb: true, repeat: [15, 2], anisotropy: aniso }
+  );
+  const trimMat = new THREE.MeshStandardMaterial({
+    map: trimAlbedo,
+    normalMap: marbleNormal,
+    normalScale: new THREE.Vector2(1.6, 1.6),
+    roughness: 0.72,
+    metalness: 0.03,
+    color: new THREE.Color('#c4b294'),
+  });
+
+  // 2-step elevated travertine marble podium — ALWAYS visible above recessed terrain (`top at y = 2.42m`!)
+  const lowerStep = new THREE.Mesh(new THREE.BoxGeometry(ringSpan + 2.8, 1.24, ringSpan + 2.8), trimMat);
+  lowerStep.name = 'CellGames_LowerStep';
+  lowerStep.position.set(0, 0.60, 0);
+  lowerStep.receiveShadow = true;
+  lowerStep.castShadow = true;
+  deckGroup.add(lowerStep);
+
+  const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(ringSpan + 0.2, 1.26, ringSpan + 0.2), marbleMat);
+  upperDeck.name = 'CellGames_MarbleDeck';
+  upperDeck.position.set(0, 1.79, 0);
+  upperDeck.receiveShadow = true;
+  upperDeck.castShadow = true;
+  deckGroup.add(upperDeck);
+
+  // 4 carved travertine corner pedestals matching Plate 03 (shown until sculpted GLB pedestals attach!)
+  const pedGeo = new THREE.BoxGeometry(2.45, 3.4, 2.45);
+  const capGeo = new THREE.BoxGeometry(2.85, 0.44, 2.85);
+  const corners = [
+    [-ringHalf + 0.55, -ringHalf + 0.55],
+    [ringHalf - 0.55, -ringHalf + 0.55],
+    [ringHalf - 0.55, ringHalf - 0.55],
+    [-ringHalf + 0.55, ringHalf - 0.55],
+  ];
+  for (let i = 0; i < corners.length; i++) {
+    const [cx, cz] = corners[i];
+    const ped = new THREE.Mesh(pedGeo, trimMat);
+    ped.name = `CellGames_CornerPedestal_${i}`;
+    ped.position.set(cx, 2.42, cz);
+    ped.castShadow = true;
+    ped.receiveShadow = true;
+    const cap = new THREE.Mesh(capGeo, marbleMat);
+    cap.position.set(cx, 4.30, cz);
+    cap.castShadow = true;
+    cap.receiveShadow = true;
+    pedestalGroup.add(ped, cap);
+  }
+
+  group.add(deckGroup, pedestalGroup);
+
+  let glbRingInst = null;
+  const attachRingGlb = (tmpl) => {
+    if (!tmpl || glbRingInst) return;
+    const inst = tmpl.clone(true);
+    inst.name = 'CellGames_SculptedMarbleRingGLB';
+    // Scale GLB horizontally to hug the 36m x 36m marble podium perimeter and keep its 4 sculpted
+    // corner stone pedestals rising heroically ABOVE y = 2.42m while keeping `deckGroup` crisp under feet!
+    const box = new THREE.Box3().setFromObject(inst);
+    const szX = Math.max(0.5, box.max.x - box.min.x);
+    const szY = Math.max(0.25, box.max.y - box.min.y);
+    const szZ = Math.max(0.5, box.max.z - box.min.z);
+    const targetSpan = ringSpan + 2.2;
+    const scaleXZ = targetSpan / Math.max(szX, szZ);
+    const scaleY = Math.max(0.52, Math.min(scaleXZ * 0.54, 6.2 / szY));
+    inst.scale.set(scaleXZ, scaleY, scaleXZ);
+    const scaledBox = new THREE.Box3().setFromObject(inst);
+    // Elevate GLB slightly so its carved steps wrap the lower podium & its 4 corner obelisks crown the 2.42m deck
+    inst.position.set(
+      -(scaledBox.min.x + scaledBox.max.x) * 0.5,
+      -scaledBox.min.y + 0.18,
+      -(scaledBox.min.z + scaledBox.max.z) * 0.5
+    );
+    inst.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    glbRingInst = inst;
+    group.add(inst);
+    // Hide ONLY fallback corner pedestals — keep the bright cream-white `deckGroup` marble tiles at y = 2.42m!
+    pedestalGroup.visible = false;
+  };
+  if (ringGlbTemplate) attachRingGlb(ringGlbTemplate);
+
+  // Subtle carved gold-amber tile seam highlight around the 36m fighting ring edge (VFX accent)
+  const edgeMat = new THREE.MeshBasicMaterial({
+    color: 0xfde68a,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+  });
+  const edgePts = [
+    [0, 2.43, -ringHalf, ringSpan, 0.04, 0.14],
+    [0, 2.43, ringHalf, ringSpan, 0.04, 0.14],
+    [-ringHalf, 2.43, 0, 0.14, 0.04, ringSpan],
+    [ringHalf, 2.43, 0, 0.14, 0.04, ringSpan],
+  ];
+  for (const [x, y, z, w, h, d] of edgePts) {
+    const e = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), edgeMat);
+    e.position.set(x, y, z);
+    e.userData.isVFX = true;
+    group.add(e);
+  }
+
+  // Sunlit warm golden-olive canyon grass tufts ringing the travertine podium (Plate 03!)
+  let foliage = null;
+  try {
+    foliage = scatterBiomeSpriteFoliage(group, renderer, {
+      albedoUrl: './assets/textures/foliage_wasteland_scrub_albedo.png',
+      normalUrl: './assets/textures/foliage_wasteland_scrub_normal.png',
+      mode: 'star3',
+      count: 155,
+      areaSize: 210,
+      cardWidth: 2.35,
+      cardHeight: 1.50,
+      excludeRadius: ringHalf + 3.2,
+      minAltitude: -2.0,
+      maxAltitude: 12.0,
+      minScale: 0.82,
+      maxScale: 1.62,
+      windSpeed: 1.55,
+      windStrength: 0.12,
+      castShadow: false,
+      colorTint: '#dcd47e',
+      sssColor: 0xf2ea80,
+      sssIntensity: 0.72,
+      sunlitLift: 0.24,
+      heightFn: (x, z) => sampleTerrainHeight('cell_games', x, z) - 0.06,
+    });
+  } catch (_) {}
+
+  zoneGroup.add(group);
+  return { group, foliage, attachRingGlb };
+}
+
+/**
+ * Generates a crisp 512px cracked urban asphalt intersection + faded Capsule Corp road stripe decal.
+ */
+function createWestCityRoadDecalTexture(size = 512) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  // Sunlit weathered concrete-asphalt avenue intersection (Plate 02 bright urban plaza parity!)
+  const roadW = size * 0.36;
+  const mid = size * 0.5;
+  ctx.fillStyle = 'rgba(136, 142, 152, 0.42)';
+  ctx.fillRect(mid - roadW * 0.5, 0, roadW, size);
+  ctx.fillRect(0, mid - roadW * 0.5, size, roadW);
+
+  // Bright weathered concrete curb borders
+  ctx.fillStyle = 'rgba(218, 212, 198, 0.55)';
+  ctx.fillRect(mid - roadW * 0.5 - 6, 0, 6, size);
+  ctx.fillRect(mid + roadW * 0.5, 0, 6, size);
+  ctx.fillRect(0, mid - roadW * 0.5 - 6, size, 6);
+  ctx.fillRect(0, mid + roadW * 0.5, size, 6);
+
+  // Crisp sunlit lane dividers
+  ctx.fillStyle = 'rgba(245, 212, 128, 0.62)';
+  for (let i = 18; i < size - 18; i += 44) {
+    if (Math.abs(i - mid) < roadW * 0.58) continue;
+    ctx.fillRect(mid - 3, i, 6, 22);
+    ctx.fillRect(i, mid - 3, 22, 6);
+  }
+
+  // Crisp painted crosswalk stripes at all 4 intersection crossings
+  ctx.fillStyle = 'rgba(242, 245, 248, 0.62)';
+  const cwOff = roadW * 0.56;
+  for (let k = -3; k <= 3; k++) {
+    const o = k * 20;
+    ctx.fillRect(mid + o - 5, mid - cwOff - 22, 10, 20);
+    ctx.fillRect(mid + o - 5, mid + cwOff + 2, 10, 20);
+    ctx.fillRect(mid - cwOff - 22, mid + o - 5, 20, 10);
+    ctx.fillRect(mid + cwOff + 2, mid + o - 5, 20, 10);
+  }
+
+  // Crisp battle fracture cracks + pebble concrete rubble flecks for rich micro-texture!
+  ctx.strokeStyle = 'rgba(42, 40, 38, 0.72)';
+  ctx.lineWidth = 2.2;
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + 0.12;
+    const len = size * (0.16 + (i % 4) * 0.06);
+    ctx.beginPath();
+    ctx.moveTo(mid, mid);
+    ctx.lineTo(mid + Math.cos(a + 0.08) * len * 0.55, mid + Math.sin(a + 0.08) * len * 0.55);
+    ctx.lineTo(mid + Math.cos(a) * len, mid + Math.sin(a) * len);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(182, 166, 146, 0.45)';
+  for (let i = 0; i < 90; i++) {
+    const px = ((i * 73) % size);
+    const py = ((i * 137) % size);
+    ctx.fillRect(px, py, 3 + (i % 4), 2 + (i % 3));
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * v17.0 Ruined West City Biome Details (Plate 02 Parity):
+ * Sunlit cracked Capsule Corp urban avenue plaza, dense ruined Capsule Corp skyline cluster
+ * on the left/west flank + warm terracotta canyon mesa cliffs on the right/east flank!
+ */
+export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTemplates = null) {
+  const group = new THREE.Group();
+  group.name = 'DBZ_WestCityDetails';
+
+  const roadTex = createWestCityRoadDecalTexture(512);
+  const roadMat = new THREE.MeshBasicMaterial({
+    map: roadTex,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const roadPlane = new THREE.Mesh(new THREE.PlaneGeometry(92, 92), roadMat);
+  roadPlane.rotation.x = -Math.PI * 0.5;
+  roadPlane.position.set(0, 0.08, 0);
+  roadPlane.userData.isVFX = true;
+  group.add(roadPlane);
+
+  // Dense background skyline vista: Ruined Capsule Corp Towers & Overpasses LEFT (x < -16),
+  // Warm Sunlit Terracotta Canyon Cliffs RIGHT (x > 26) — matching Plate 02 composition!
+  // Shares exact geometries/materials from cached `propTemplates` so 0 extra GPU memory leaks!
+  const skylineGroup = new THREE.Group();
+  skylineGroup.name = 'WestCity_SkylineAndCanyonBackdrop';
+  group.add(skylineGroup);
+  let skylinePopulated = false;
+
+  const populateSkyline = (tmpls) => {
+    if (!tmpls || skylinePopulated) return;
+    const towerTmpl = tmpls.west_city_tower;
+    const archTmpl = tmpls.west_city_archway;
+    const mesaTmpl = tmpls.mesa_pillar;
+    const outcropTmpl = tmpls.wasteland_outcrop;
+    if (!towerTmpl && !mesaTmpl) return;
+    skylinePopulated = true;
+
+    if (towerTmpl) {
+      const leftTowers = [
+        [-42, -52, 1.35, 0.2], [-66, -34, 1.65, 1.1], [-58, -82, 1.85, 0.6],
+        [-88, -60, 2.05, 2.2], [-34, -88, 1.50, 0.9], [-78, -14, 1.55, 1.7],
+        [-94, -26, 1.90, 0.4], [-50, -18, 1.18, 2.6], [-24, -64, 1.28, 1.4],
+        [-106, -86, 2.35, 0.8], [-64, 24, 1.45, 2.0], [-84, 12, 1.75, 0.3],
+      ];
+      for (const [x, z, sc, yaw] of leftTowers) {
+        const inst = towerTmpl.clone(true);
+        const y = sampleTerrainHeight('west_city', x, z);
+        inst.position.set(x, y - 0.8, z);
+        inst.rotation.y = yaw;
+        inst.scale.set(sc, sc * (0.95 + ((Math.abs(x) % 5) * 0.08)), sc);
+        inst.userData.isVistaLayer = true;
+        skylineGroup.add(inst);
+      }
+    }
+    if (archTmpl) {
+      const overpasses = [
+        [-38, -28, 1.25, 0.35], [-56, -46, 1.45, 0.52], [-22, -40, 1.15, 0.18],
+        [-72, -16, 1.35, 1.15], [-44, 14, 1.20, 0.78],
+      ];
+      for (const [x, z, sc, yaw] of overpasses) {
+        const inst = archTmpl.clone(true);
+        const y = sampleTerrainHeight('west_city', x, z);
+        inst.position.set(x, y - 0.5, z);
+        inst.rotation.y = yaw;
+        inst.scale.setScalar(sc);
+        inst.userData.isVistaLayer = true;
+        skylineGroup.add(inst);
+      }
+    }
+    if (mesaTmpl) {
+      // Warm sunlit terracotta canyon plateau cliffs rising along right/east edge (clear of vista camera foreground!)
+      const rightMesas = [
+        [52, -48, 1.65, 0.4], [68, -28, 1.95, 1.2], [58, -80, 2.15, 2.1],
+        [86, -56, 2.45, 0.8], [68, 16, 1.55, 1.7], [82, 6, 2.05, 2.6],
+        [102, -20, 2.60, 0.3], [74, 48, 1.85, 1.4], [92, -92, 2.75, 1.9],
+      ];
+      for (const [x, z, sc, yaw] of rightMesas) {
+        const inst = mesaTmpl.clone(true);
+        const y = sampleTerrainHeight('west_city', x, z);
+        inst.position.set(x, y - 1.2, z);
+        inst.rotation.y = yaw;
+        inst.scale.set(sc * 1.45, sc * 1.15, sc * 1.35);
+        inst.userData.isVistaLayer = true;
+        skylineGroup.add(inst);
+      }
+    }
+    if (outcropTmpl) {
+      const rubbleCliffs = [
+        [28, -22, 1.35, 0.6], [34, -38, 1.75, 1.8], [46, 2, 1.55, 2.4],
+        [22, -52, 1.45, 0.9], [54, 28, 1.60, 1.1],
+      ];
+      for (const [x, z, sc, yaw] of rubbleCliffs) {
+        const inst = outcropTmpl.clone(true);
+        const y = sampleTerrainHeight('west_city', x, z);
+        inst.position.set(x, y - 0.6, z);
+        inst.rotation.y = yaw;
+        inst.scale.setScalar(sc * 1.65);
+        inst.userData.isVistaLayer = true;
+        skylineGroup.add(inst);
+      }
+    }
+  };
+  if (propTemplates) populateSkyline(propTemplates);
+
+  // Subtle glowing amber ember fissures around ruined avenue perimeter (VFX glow accents)
+  const fissureMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0 },
+      uStormFlash: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uStormFlash;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 0.98) discard;
+        float pulse = 0.72 + 0.28 * sin(uTime * 3.8 + p.x * 5.0);
+        float core = smoothstep(0.96, 0.14, r);
+        vec3 col = mix(vec3(0.95, 0.34, 0.08), vec3(1.0, 0.76, 0.24), core * pulse);
+        gl_FragColor = vec4(col, core * 0.28 * pulse);
+      }
+    `,
+  });
+  const fissureGeo = new THREE.PlaneGeometry(6.5, 6.5);
+  fissureGeo.rotateX(-Math.PI * 0.5);
+  const fissureSpots = [[-22, -16], [24, -18], [-20, 20], [28, -22]];
+  for (const [fx, fz] of fissureSpots) {
+    const fm = new THREE.Mesh(fissureGeo, fissureMat);
+    const fy = sampleTerrainHeight('west_city', fx, fz);
+    fm.position.set(fx, fy + 0.09, fz);
+    fm.userData.isVFX = true;
+    group.add(fm);
+  }
+
+  // Subtle distant storm-cloud lightning point light (intensifies during devastated storm mode)
+  const stormLight = new THREE.PointLight(0xffcf96, 0.0, 220, 1.2);
+  stormLight.position.set(-45, 78, -68);
+  group.add(stormLight);
+
+  let foliage = null;
+  try {
+    foliage = scatterBiomeSpriteFoliage(group, renderer, {
+      albedoUrl: './assets/textures/foliage_wasteland_scrub_albedo.png',
+      normalUrl: './assets/textures/foliage_wasteland_scrub_normal.png',
+      mode: 'star3',
+      count: 92,
+      areaSize: 195,
+      cardWidth: 2.05,
+      cardHeight: 1.35,
+      excludeRadius: 20.0,
+      minAltitude: -2.0,
+      maxAltitude: 10.0,
+      minScale: 0.78,
+      maxScale: 1.45,
+      windSpeed: 1.9,
+      windStrength: 0.14,
+      castShadow: false,
+      colorTint: '#b8b07a',
+      sssColor: 0xe6d478,
+      sssIntensity: 0.58,
+      sunlitLift: 0.20,
+      heightFn: (x, z) => sampleTerrainHeight('west_city', x, z) - 0.06,
+    });
+  } catch (_) {}
+
+  zoneGroup.add(group);
+  return {
+    group,
+    foliage,
+    populateSkyline,
+    update(elapsedSec, reducedFlash = false) {
+      fissureMat.uniforms.uTime.value = elapsedSec;
+      if (reducedFlash) {
+        stormLight.intensity = 0.0;
+      } else {
+        const cycle = (elapsedSec * 0.24) % 1.0;
+        const flicker = cycle > 0.94 ? Math.sin(((cycle - 0.94) / 0.06) * Math.PI * 3.0) : 0.0;
+        stormLight.intensity = Math.max(0.0, flicker) * 2.0;
+      }
+    },
+  };
+}
+
 export function scatterZoneFoliage(zoneId, zoneGroup, renderer, waterY) {
   if (zoneId === 'wasteland') {
     try {
+      // Lush sunlit warm golden-olive canyon grass tufts (replaces tiny dark-dot shrubs!)
       return scatterBiomeSpriteFoliage(zoneGroup, renderer, {
         albedoUrl: './assets/textures/foliage_wasteland_scrub_albedo.png',
         normalUrl: './assets/textures/foliage_wasteland_scrub_normal.png',
-        mode: 'cross2',
-        count: 140,
+        mode: 'star3',
+        count: 155,
         areaSize: 220,
-        cardWidth: 1.85,
-        cardHeight: 1.35,
+        cardWidth: 2.35,
+        cardHeight: 1.50,
         excludeRadius: 15.5,
         minAltitude: waterY + 0.55,
         maxAltitude: 13.0,
-        minScale: 0.75,
-        maxScale: 1.55,
+        minScale: 0.85,
+        maxScale: 1.65,
         windSpeed: 1.65,
         windStrength: 0.13,
         castShadow: false,
-        heightFn: (x, z) => sampleTerrainHeight('wasteland', x, z) - 0.08,
+        colorTint: '#dad27c',
+        sssColor: 0xf2ea80,
+        sssIntensity: 0.72,
+        sunlitLift: 0.24,
+        heightFn: (x, z) => sampleTerrainHeight('wasteland', x, z) - 0.06,
       });
     } catch (_) {
       return null;
@@ -186,20 +719,24 @@ export function scatterZoneFoliage(zoneId, zoneGroup, renderer, waterY) {
       return scatterBiomeSpriteFoliage(zoneGroup, renderer, {
         albedoUrl: './assets/textures/foliage_namek_fern_albedo.png',
         normalUrl: './assets/textures/foliage_namek_fern_normal.png',
-        mode: 'cross2',
+        mode: 'star3',
         count: 165,
         areaSize: 220,
-        cardWidth: 1.95,
-        cardHeight: 1.55,
+        cardWidth: 2.15,
+        cardHeight: 1.65,
         excludeRadius: 14.5,
         minAltitude: waterY + 0.55,
         maxAltitude: 13.5,
-        minScale: 0.80,
-        maxScale: 1.60,
+        minScale: 0.84,
+        maxScale: 1.64,
         windSpeed: 1.9,
         windStrength: 0.15,
         castShadow: false,
-        heightFn: (x, z) => sampleTerrainHeight('namek', x, z) - 0.08,
+        colorTint: '#94f2c4',
+        sssColor: 0x5eead4,
+        sssIntensity: 0.65,
+        sunlitLift: 0.20,
+        heightFn: (x, z) => sampleTerrainHeight('namek', x, z) - 0.06,
       });
     } catch (_) {
       return null;
@@ -214,15 +751,18 @@ export function createZoneAtmosphereMotes(zoneId, zoneGroup) {
     namek: 0xa7f3d0,
     tournament: 0xfef9c3,
     time_chamber: 0xe0f2fe,
+    cell_games: 0xfef08a,
+    west_city: 0xff7b29,
   };
+  const isEmbers = zoneId === 'west_city';
   try {
     return createAtmosphericMoteField(zoneGroup, {
-      count: zoneId === 'time_chamber' ? 140 : 220,
+      count: zoneId === 'time_chamber' ? 140 : isEmbers ? 280 : 220,
       areaSize: 96,
-      heightSpan: 28,
-      mode: zoneId === 'namek' ? 'pollen' : 'pollen',
+      heightSpan: isEmbers ? 32 : 28,
+      mode: isEmbers ? 'embers' : 'pollen',
       color: colorMap[zoneId] || 0xfde68a,
-      pointSize: zoneId === 'time_chamber' ? 5.5 : 7.5,
+      pointSize: zoneId === 'time_chamber' ? 5.5 : isEmbers ? 8.5 : 7.5,
     });
   } catch (_) {
     return null;
@@ -460,28 +1000,56 @@ function createCrackedTileTexture(size = 256) {
   const cy = size * 0.5;
   ctx.clearRect(0, 0, size, size);
 
-  // Subtle fractured stone darken halo
-  const grad = ctx.createRadialGradient(cx, cy, size * 0.05, cx, cy, size * 0.48);
-  grad.addColorStop(0.0, 'rgba(22, 18, 16, 0.78)');
-  grad.addColorStop(0.55, 'rgba(42, 34, 28, 0.48)');
-  grad.addColorStop(0.85, 'rgba(72, 58, 46, 0.16)');
-  grad.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  // Soft feathered warm-charcoal & weathered travertine dust bowl (ground-integrated on Cell Games & Tournament marble!)
+  const grad = ctx.createRadialGradient(cx, cy, size * 0.02, cx, cy, size * 0.47);
+  grad.addColorStop(0.0, 'rgba(48, 40, 35, 0.50)');
+  grad.addColorStop(0.32, 'rgba(68, 56, 48, 0.36)');
+  grad.addColorStop(0.62, 'rgba(98, 84, 70, 0.18)');
+  grad.addColorStop(0.84, 'rgba(128, 112, 94, 0.06)');
+  grad.addColorStop(1.0, 'rgba(136, 120, 102, 0.0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(cx, cy, size * 0.48, 0, Math.PI * 2);
+  ctx.arc(cx, cy, size * 0.47, 0, Math.PI * 2);
   ctx.fill();
 
-  // Sharp spiderweb tournament marble cracks
-  ctx.strokeStyle = 'rgba(12, 10, 10, 0.92)';
-  ctx.lineWidth = 3.0;
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2 + (i % 2) * 0.14;
-    const r1 = size * (0.18 + (i % 3) * 0.05);
-    const r2 = size * (0.38 + (i % 4) * 0.025);
+  // Subtle broken-marble chips & stone dust rim mottling
+  for (let i = 0; i < 22; i++) {
+    const a = (i * 2.399963) % (Math.PI * 2);
+    const dist = size * (0.18 + ((i * 29) % 17) * 0.012);
+    const rx = size * (0.016 + (i % 4) * 0.007);
+    const ry = rx * (0.52 + (i % 3) * 0.22);
+    ctx.save();
+    ctx.translate(cx + Math.cos(a) * dist, cy + Math.sin(a) * dist);
+    ctx.rotate(a + (i % 5) * 0.4);
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(148, 132, 112, 0.18)' : 'rgba(54, 46, 40, 0.16)';
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(a + 0.12) * r1, cy + Math.sin(a + 0.12) * r1);
-    ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Delicate tapered hairline marble fissures strictly inside the feathered bowl (ZERO harsh black spider-web spikes!)
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + (i % 3) * 0.18;
+    const len = size * (0.20 + (i % 3) * 0.05);
+    const x0 = cx + Math.cos(a) * size * 0.03;
+    const y0 = cy + Math.sin(a) * size * 0.03;
+    const midA = a + ((i % 2 === 0 ? 1 : -1) * 0.14);
+    const x1 = cx + Math.cos(midA) * len * 0.52;
+    const y1 = cy + Math.sin(midA) * len * 0.52;
+    const x2 = cx + Math.cos(a + (i % 2 === 0 ? -0.06 : 0.06)) * len;
+    const y2 = cy + Math.sin(a + (i % 2 === 0 ? -0.06 : 0.06)) * len;
+    const lineGrad = ctx.createLinearGradient(x0, y0, x2, y2);
+    lineGrad.addColorStop(0.0, 'rgba(42, 36, 32, 0.34)');
+    lineGrad.addColorStop(0.62, 'rgba(60, 52, 46, 0.16)');
+    lineGrad.addColorStop(1.0, 'rgba(84, 72, 62, 0.0)');
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = 1.05;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.lineTo(x2, y2);
     ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -693,7 +1261,7 @@ export function createHazardsAndStakesRig(scene) {
       map: crackedTex,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.56,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -3,
@@ -887,13 +1455,16 @@ export function createHazardsAndStakesRig(scene) {
           slot.core.scale.set(rad * 0.48, colH, rad * 0.48);
           slot.outer.scale.set(rad * 0.62, colH * 0.92, rad * 0.62);
           slot.outerMat.opacity = erupting ? 0.36 : 0.14;
-        } else if (kind.includes('rock') && rockIdx < rockslidePool.length) {
+        } else if ((kind.includes('rock') || kind.includes('debris')) && rockIdx < rockslidePool.length) {
           const slot = rockslidePool[rockIdx++];
+          const isDebris = kind.includes('debris');
           slot.grp.visible = true;
           slot.grp.position.set(px, py, pz);
           const pulse = 0.94 + 0.10 * Math.sin(elapsedSec * 20.0 + i);
           slot.ring.scale.setScalar(rad * pulse);
           slot.fill.scale.setScalar(rad * (0.25 + teleProg * 0.75));
+          slot.ringMat.color.set(isDebris ? '#f97316' : '#f59e0b');
+          slot.shardMat.color.set(isDebris ? '#52525b' : '#b46a3e');
           slot.ringMat.opacity = 0.55 + teleProg * 0.40;
           slot.fillMat.opacity = erupting ? 0.38 : (0.12 + teleProg * 0.22);
           const fallH = erupting ? Math.max(0.4, (1.0 - Math.min(1.0, (elapsedSec * 2.6 + i * 0.37) % 1.0)) * 16.0) : (18.0 - teleProg * 8.0);
@@ -903,20 +1474,30 @@ export function createHazardsAndStakesRig(scene) {
             const sh = slot.shards[s];
             sh.position.set(Math.cos(ang) * sr, Math.max(0.5, fallH + (s - 1.5) * 2.2), Math.sin(ang) * sr);
             sh.rotation.set(elapsedSec * 5.0 + s, elapsedSec * 4.2, s);
-            sh.scale.setScalar(erupting ? 1.15 : 0.78);
+            sh.scale.setScalar(erupting ? (isDebris ? 1.35 : 1.15) : 0.78);
           }
-        } else if ((kind.includes('updraft') || kind.includes('vent') || kind.includes('lightning') || kind.includes('storm')) && updraftIdx < updraftPool.length) {
+        } else if ((kind.includes('updraft') || kind.includes('vent') || kind.includes('lightning') || kind.includes('storm') || kind.includes('spire') || kind.includes('conduit') || kind.includes('swarm') || kind.includes('cell_jr')) && updraftIdx < updraftPool.length) {
           const slot = updraftPool[updraftIdx++];
           const isLightning = kind.includes('lightning') || kind.includes('storm');
+          const isConduit = kind.includes('conduit');
+          const isSwarm = kind.includes('swarm') || kind.includes('cell_jr');
+          const isSpire = kind.includes('spire');
           slot.grp.visible = true;
           slot.grp.position.set(px, py, pz);
-          const colH = isLightning ? 34.0 : Math.max(14.0, Number(h.height) || 20.0);
+          const colH = isLightning ? 34.0 : isSwarm ? 26.0 : Math.max(14.0, Number(h.height) || 20.0);
           slot.colMat.uniforms.uTime.value = elapsedSec;
-          slot.colMat.uniforms.uColor.value.set(isLightning ? (erupting ? '#fef08a' : '#34d399') : '#7dd3fc');
-          slot.colMat.uniforms.uAlpha.value = isLightning ? (erupting ? 0.88 : 0.34) : 0.48;
-          slot.col.scale.set(isLightning ? rad * 0.28 : rad * 0.65, colH, isLightning ? rad * 0.28 : rad * 0.65);
-          slot.ringMat.color.set(isLightning ? '#fde047' : '#bae6fd');
-          const rProgA = (elapsedSec * 1.45 + i * 0.31) % 1.0;
+          const colHex =
+            isSwarm ? (erupting ? '#22c55e' : '#38bdf8')
+            : isConduit ? (erupting ? '#38bdf8' : '#f59e0b')
+            : isSpire ? (erupting ? '#22d3ee' : '#fde047')
+            : isLightning ? (erupting ? '#fef08a' : '#34d399')
+            : '#7dd3fc';
+          slot.colMat.uniforms.uColor.value.set(colHex);
+          slot.colMat.uniforms.uAlpha.value = (isLightning || isConduit || isSwarm || isSpire) ? (erupting ? 0.86 : 0.36) : 0.48;
+          const colRad = (isLightning || isConduit) ? rad * 0.34 : rad * 0.65;
+          slot.col.scale.set(colRad, colH, colRad);
+          slot.ringMat.color.set(isSwarm ? '#4ade80' : isConduit ? '#38bdf8' : isLightning ? '#fde047' : '#bae6fd');
+          const rProgA = (elapsedSec * (isSwarm ? 2.2 : 1.45) + i * 0.31) % 1.0;
           const rProgB = (rProgA + 0.5) % 1.0;
           slot.rA.position.y = rProgA * colH * 0.85;
           slot.rA.scale.setScalar(rad * (0.55 + rProgA * 0.45));
@@ -939,13 +1520,14 @@ export function createHazardsAndStakesRig(scene) {
         if (!Number.isFinite(tx) || !Number.isFinite(tz)) continue;
         const slot = crackedTilePool[tileIdx++];
         const isShattered = ct.state === 'shattered' || Boolean(ct.shattered || ct.broken || (ct.hp !== undefined && ct.hp <= 0));
-        const tileSz = Math.max(2.6, Number(ct.size || ct.radius * 2) || 4.8);
+        const tileSz = Math.min(5.2, Math.max(2.2, Number(ct.size || ct.radius * 2) || 3.8));
         slot.mesh.visible = true;
-        slot.mesh.position.set(tx, (ct.pos?.y ?? ct.y ?? 2.06) + 0.05, tz);
+        const defaultTileY = zoneId === 'cell_games' ? 2.42 : 2.06;
+        slot.mesh.position.set(tx, (ct.pos?.y ?? ct.y ?? defaultTileY) + 0.045, tz);
         slot.mesh.scale.set(tileSz, 1.0, tileSz);
         slot.mesh.rotation.y = (i * 1.17) % (Math.PI * 2);
-        slot.mat.color.set(isShattered ? '#382218' : '#e2d8c8');
-        slot.mat.opacity = isShattered ? 0.96 : 0.78;
+        slot.mat.color.set(isShattered ? '#786858' : '#d6c8b2');
+        slot.mat.opacity = isShattered ? 0.58 : 0.44;
       }
       for (let i = tileIdx; i < crackedTilePool.length; i++) crackedTilePool[i].mesh.visible = false;
 

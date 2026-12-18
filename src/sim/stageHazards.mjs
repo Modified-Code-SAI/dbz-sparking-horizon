@@ -28,11 +28,19 @@ const TOURNAMENT_PERIMETER = [
   [-5.0, 14.8], [-14.5, 14.5], [-14.8, 5.0], [-14.8, -5.0],
 ];
 
+const CELL_GAMES_TILE_GRID = [-13.5, -4.5, 4.5, 13.5].flatMap((x) =>
+  [-13.5, -4.5, 4.5, 13.5].map((z) => [x, z])
+);
+
 const HAZARD_SPECS = {
   rockslide: { radius: 6.2, height: 16.0, telegraphTicks: 78, activeTicks: 72, damage: 56, colorHex: '#d97706', evType: 'hazard_rockslide' },
   updraft: { radius: 5.5, height: 28.0, telegraphTicks: 0, activeTicks: 300, damage: 0, colorHex: '#38bdf8', evType: null },
   lava_geyser: { radius: 5.6, height: 24.0, telegraphTicks: 76, activeTicks: 90, damage: 64, colorHex: '#ef4444', evType: 'hazard_lava_geyser' },
   storm_lightning: { radius: 4.8, height: 48.0, telegraphTicks: 62, activeTicks: 22, damage: 48, colorHex: '#facc15', evType: 'hazard_lava_geyser' },
+  spire_shockwave: { radius: 6.4, height: 22.0, telegraphTicks: 70, activeTicks: 54, damage: 58, colorHex: '#22d3ee', evType: 'hazard_spire_shockwave' },
+  cell_jr_swarm: { radius: 5.2, height: 32.0, telegraphTicks: 56, activeTicks: 110, damage: 52, colorHex: '#38bdf8', evType: 'cell_jr_swarm' },
+  falling_debris: { radius: 6.5, height: 28.0, telegraphTicks: 72, activeTicks: 64, damage: 62, colorHex: '#f97316', evType: 'building_collapse' },
+  conduit_surge: { radius: 5.8, height: 18.0, telegraphTicks: 64, activeTicks: 84, damage: 54, colorHex: '#38bdf8', evType: 'hazard_conduit_surge' },
 };
 
 export class StageHazardSystem {
@@ -56,9 +64,12 @@ export class StageHazardSystem {
     this.nextHazardTick = zoneId === 'namek' ? 540 : 720;
     this.hazardSeq = 0;
     this.bossEscalationLevel = 0;
+    this.westCityDevastated = false;
     this.crackedRingTiles = zoneId === 'tournament'
       ? TOURNAMENT_PERIMETER.map(([x, z], idx) => ({ id: `ring_slab_${idx}`, index: idx, x, z, y: 2.0, radius: 3.4, hp: 100, maxHp: 100, state: 'intact' }))
-      : [];
+      : zoneId === 'cell_games'
+        ? CELL_GAMES_TILE_GRID.map(([x, z], idx) => ({ id: `cell_marble_${idx}`, index: idx, x, z, y: 2.4, radius: 4.2, hp: 100, maxHp: 100, state: 'intact' }))
+        : [];
   }
 
   getEffectiveGravityMult(baseGravityMult = 1.0) {
@@ -66,17 +77,19 @@ export class StageHazardSystem {
   }
 
   triggerScorchedCrater(sim, pos, eventsOut) {
-    if (this.zoneId !== 'wasteland' || this.scorchedCrater) return false;
+    if ((this.zoneId !== 'wasteland' && this.zoneId !== 'cell_games' && this.zoneId !== 'west_city') || this.scorchedCrater) return false;
     const cx = clamp(pos?.x || 0, -90, 90);
     const cz = clamp(pos?.z || 0, -90, 90);
     this.scorchedCrater = true;
-    this.scorchedCraterPos = v3(+cx.toFixed(2), +sampleTerrainHeight('wasteland', cx, cz).toFixed(2), +cz.toFixed(2));
-    eventsOut?.push({ type: 'stage_scorched_crater', zoneId: 'wasteland', pos: { ...this.scorchedCraterPos }, radius: 22.0, tick: sim?.tick || 0 });
+    this.scorchedCraterPos = v3(+cx.toFixed(2), +sampleTerrainHeight(this.zoneId, cx, cz).toFixed(2), +cz.toFixed(2));
+    if (this.zoneId === 'west_city') this.westCityDevastated = true;
+    eventsOut?.push({ type: 'stage_scorched_crater', zoneId: this.zoneId, pos: { ...this.scorchedCraterPos }, radius: 22.0, tick: sim?.tick || 0 });
     return true;
   }
 
   damageRingSlabs(pos, radius = 4.0, damage = 65, eventsOut = null, tick = 0) {
-    if (this.zoneId !== 'tournament' || !this.crackedRingTiles.length) return 0;
+    if ((this.zoneId !== 'tournament' && this.zoneId !== 'cell_games') || !this.crackedRingTiles.length) return 0;
+    const isCell = this.zoneId === 'cell_games';
     let affected = 0;
     for (const tile of this.crackedRingTiles) {
       if (tile.state === 'shattered') continue;
@@ -88,8 +101,15 @@ export class StageHazardSystem {
           affected++;
           eventsOut?.push({
             type: 'terrain_impact', kind: tile.state === 'shattered' ? 'ring_slab_shattered' : 'ring_slab_cracked',
-            tileId: tile.id, pos: v3(tile.x, tile.y, tile.z), isWater: false, radius: tile.radius, colorHex: '#f59e0b', tick,
+            tileId: tile.id, zoneId: this.zoneId, pos: v3(tile.x, tile.y, tile.z), isWater: false, radius: tile.radius,
+            colorHex: isCell ? '#22d3ee' : '#f59e0b', tick,
           });
+          if (isCell && tile.state === 'shattered') {
+            eventsOut?.push({
+              type: 'tile_shatter', tileId: tile.id, index: tile.index, zoneId: 'cell_games',
+              pos: v3(tile.x, tile.y, tile.z), radius: tile.radius, tick, hitstopMs: 36,
+            });
+          }
         }
       }
     }
@@ -161,20 +181,34 @@ export class StageHazardSystem {
       this.triggerGravityPulse(sim, eventsOut, true);
     } else if (this.zoneId === 'tournament') {
       this.damageRingSlabs(sim.fighters[1]?.pos || v3(14, 2, 0), 9.0, 70, eventsOut, sim.tick);
+    } else if (this.zoneId === 'cell_games') {
+      const bossPos = sim.fighters[sim.raidBoss?.slot ?? 1]?.pos || v3(0, 2.4, 0);
+      this.damageRingSlabs(bossPos, 11.5, 105, eventsOut, sim.tick);
+      if (phase === 2 && sim.raidBoss?.bossId === 'super_perfect_cell_raid') {
+        this.spawnHazard(sim, 'cell_jr_swarm', null, eventsOut);
+      } else {
+        this.spawnHazard(sim, 'spire_shockwave', null, eventsOut);
+      }
+      if (phase >= 3) this.triggerScorchedCrater(sim, bossPos, eventsOut);
+    } else if (this.zoneId === 'west_city') {
+      this.westCityDevastated = true;
+      const bossPos = sim.fighters[sim.raidBoss?.slot ?? 1]?.pos || v3(0, 0, 0);
+      this.triggerScorchedCrater(sim, bossPos, eventsOut);
+      this.spawnHazard(sim, phase >= 3 ? 'conduit_surge' : 'falling_debris', null, eventsOut);
     }
   }
 
   observeEvents(sim, events, eventsOut) {
     if (!events?.length) return;
     for (const ev of events) {
-      if (this.zoneId === 'wasteland' && !this.scorchedCrater) {
+      if ((this.zoneId === 'wasteland' || this.zoneId === 'cell_games' || this.zoneId === 'west_city') && !this.scorchedCrater) {
         if (ev.type === 'beam_clash_resolved' || (ev.type === 'beam_hit' && !ev.guarded) || (ev.type === 'special_exploded' && (ev.radius || 0) >= 8.0)) {
           this.triggerScorchedCrater(sim, ev.pos, eventsOut);
         }
       }
-      if (this.zoneId === 'tournament') {
+      if (this.zoneId === 'tournament' || this.zoneId === 'cell_games') {
         if (ev.type === 'beam_hit' || ev.type === 'special_exploded' || (ev.type === 'terrain_impact' && ev.kind === 'ground_bounce')) {
-          this.damageRingSlabs(ev.pos, ev.radius || 5.0, 60, eventsOut, sim.tick);
+          this.damageRingSlabs(ev.pos, ev.radius || 5.0, this.zoneId === 'cell_games' ? 75 : 60, eventsOut, sim.tick);
         } else if (ev.type === 'melee_hit' && ev.isHeavy) {
           this.damageRingSlabs(ev.pos, 3.8, 55, eventsOut, sim.tick);
         }
@@ -214,6 +248,12 @@ export class StageHazardSystem {
       } else if (this.zoneId === 'namek' && sim.matchRules?.volcanicNamekActive) {
         this.spawnHazard(sim, this._rng() < 0.65 ? 'lava_geyser' : 'storm_lightning', null, eventsOut);
         this.nextHazardTick = tick + Math.round((540 + this._rng() * 320) * accel);
+      } else if (this.zoneId === 'cell_games') {
+        this.spawnHazard(sim, 'spire_shockwave', null, eventsOut);
+        this.nextHazardTick = tick + Math.round((780 + this._rng() * 360) * accel);
+      } else if (this.zoneId === 'west_city') {
+        this.spawnHazard(sim, this._rng() < 0.55 ? 'falling_debris' : 'conduit_surge', null, eventsOut);
+        this.nextHazardTick = tick + Math.round((660 + this._rng() * 340) * accel);
       } else {
         this.nextHazardTick = tick + 240;
       }
@@ -229,7 +269,7 @@ export class StageHazardSystem {
           h.phase = 'active';
           h.timerTicks = 0;
           h.progress01 = 1.0;
-          const evType = h.kind === 'rockslide' ? 'hazard_rockslide' : 'hazard_lava_geyser';
+          const evType = HAZARD_SPECS[h.kind]?.evType || 'hazard_lava_geyser';
           eventsOut.push({ type: evType, subkind: h.kind, phase: 'active', id: h.id, pos: { ...h.pos }, radius: h.radius, tick });
         }
         survivors.push(h);
@@ -267,7 +307,7 @@ export class StageHazardSystem {
             f.isFlying = true;
           }
           eventsOut.push({
-            type: h.kind === 'rockslide' ? 'hazard_rockslide' : 'hazard_lava_geyser',
+            type: HAZARD_SPECS[h.kind]?.evType || 'hazard_lava_geyser',
             subkind: h.kind, phase: 'hit', id: h.id, victimSlot: f.slot, damage: dmg, guarded, pos: { ...f.pos }, hitstopMs: guarded ? 24 : 42, tick,
           });
         }
@@ -285,6 +325,7 @@ export class StageHazardSystem {
       gravityPulseActive: this.gravityPulseActive, gravityPulsePhase: this.gravityPulsePhase,
       gravityPulseTicks: this.gravityPulseTicks, nextGravityPulseTick: this.nextGravityPulseTick,
       nextHazardTick: this.nextHazardTick, hazardSeq: this.hazardSeq, bossEscalationLevel: this.bossEscalationLevel,
+      westCityDevastated: this.westCityDevastated,
       crackedRingTiles: this.crackedRingTiles.map((t) => ({ ...t })),
     };
   }
@@ -303,6 +344,7 @@ export class StageHazardSystem {
     this.nextHazardTick = snap.nextHazardTick ?? 720;
     this.hazardSeq = snap.hazardSeq || 0;
     this.bossEscalationLevel = snap.bossEscalationLevel || 0;
+    this.westCityDevastated = Boolean(snap.westCityDevastated);
     this.crackedRingTiles = (snap.crackedRingTiles || []).map((t) => ({ ...t }));
   }
 }

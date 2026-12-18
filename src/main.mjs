@@ -1,11 +1,13 @@
 /**
- * DRAGON BALL Z: SPARKING HORIZON (v16.0 Evolution) — Main Three.js Client Entry Point.
- * Integrates:
- *  - 6 Playable Sculpted Rigged Draco GLB Warriors (lazy-loaded + cached) + 2 Costumes each
- *  - 4 Living 3D Arenas (lazy-streamed per zone) with Interactive Stage Hazards, Scorched Crater & Dragon Ball Stakes
- *  - 3-Phase Raid Bosses, Kinetic Rival Banter, Optional 45s First-Run Onboarding Ribbon, Skippable 4s Face-Off
- *  - Full Comfort & Accessibility Suite (Base FOV 54-82°, Flash/Motion Relief, Fog Relief, Protan/Deuteran/Tritan, Opt-In Pointer Lock)
- *  - Resilient 2P Online PvP (1v1 & 3v3 Squads) with 6-Frame Rollback, WebRTC DataChannel + Configurable WS Relay + DDA AI Takeover
+ * DRAGON BALL Z: SPARKING HORIZON (v17.0 AAA Evolution) — Main Three.js Client Entry Point.
+ * Integrates ALL 6 v17.0 Lanes:
+ *  - 7 Playable Sculpted Rigged Draco GLB Warriors (incl. Perfect Cell) + 3-Slot Fighter Pool for 2P Co-Op Raid
+ *  - 6 Destructible Interactive Biomes (Wasteland, Namek, Tournament, Time Chamber, Cell Games Ring, Ruined West City)
+ *  - Sparking! ZERO Combat Economy (14s Overdrive, Tier 0/1/2 Ascension, Super Perception, Revenge Counter, Dragon Homing, Dramatic Finishes)
+ *  - Bold Manga-Panel Stepped Live-3D Menus + 7-Dragon-Ball Shenron Wish Altar + 12-Chapter Branching What-If Saga
+ *  - 4-Tier Beat-Synced Cinema Audio + Sidechain Ducking + Isolated Manga UI Foley + Kokoro-82M 8-Speaker Voices
+ *  - Resilient 4-Tier Online Multiplayer (Dual-Channel WebRTC P2P, WS Relay, BroadcastChannel, `?room=Z-XXXX` Auto-Join,
+ *    6-Frame Rollback w/ 30-Tick FNV-1a Checksums, 2P Co-Op Raid Sync, Instant Rematch & `PEER_LEFT` DDA Bot Backfill)
  */
 
 import * as THREE from 'three';
@@ -24,22 +26,28 @@ import { sampleFloorOrWaterY } from './sim/math3d.mjs';
 import { computeCpuBotInput, computeDisconnectTakeoverInput } from './sim/cpuBot.mjs';
 import { DynamicDifficultyDirector } from './sim/dynamicDifficulty.mjs';
 import { RollbackController } from './sim/rollbackNet.mjs';
-import { FIGHTERS_DATA, ZONES_DATA } from './sim/fightersData.mjs';
+import { FIGHTERS_DATA, ZONES_DATA, ZONE_IDS } from './sim/fightersData.mjs';
+import { getRaidBossDef } from './sim/raidBoss.mjs';
 import { createSeededRng } from './sim/prng.mjs';
 import { DBZWorldZones } from './rendering/worldZones.mjs';
-import { FighterView } from './rendering/fighterView.mjs';
+import { FighterView, createFighterViewPool } from './rendering/fighterView.mjs';
 import { DBZCombatVFX } from './vfx/dbzCombatVfx.mjs';
 import { DBZBattleCameraRig } from './camera/dbzCameraRig.mjs';
 import { DBZBattleHud } from './ui/dbzHud.mjs';
 import { isAgentCaptureMode } from './ui/onboardingRibbon.mjs';
-import { NetClient } from './net/NetClient.mjs';
+import { NetClient, parseInviteRoomFromUrl, buildInviteRoomUrl } from './net/NetClient.mjs';
 import { CAMPAIGN_CHAPTERS, evaluateCampaignResult } from './modes/campaignData.mjs';
+import { Z_SOUL_CATALOG, saveProgressionV2 } from './modes/progressionSystem.mjs';
+import { summonShenronWish, awardDragonBall, ensureShenronState } from './modes/shenronAltar.mjs';
 import { TournamentManager } from './modes/tournamentManager.mjs';
 import { SurvivalManager } from './modes/survivalManager.mjs';
 import { TrainingDirector } from './modes/trainingDirector.mjs';
 import { installDebugAndLookDevBridge } from './core/debugAndLookDev.mjs';
 
 const MOOD_ORDER = [
+  'cell_games_noon',
+  'west_city_dusk',
+  'west_city_storm',
   'photoreal_daylight',
   'high_fantasy_day',
   'tournament_noon',
@@ -49,20 +57,31 @@ const MOOD_ORDER = [
   'storm_noir',
 ];
 
-function moodForZone(zoneId, volcanic = false) {
+function moodForZone(zoneId, volcanic = false, storm = false) {
+  if (zoneId === 'cell_games') return 'cell_games_noon';
+  if (zoneId === 'west_city') return storm ? 'west_city_storm' : 'west_city_dusk';
   if (zoneId === 'namek') return volcanic ? 'volcanic_namek' : 'high_fantasy_day';
   if (zoneId === 'tournament') return 'tournament_noon';
   if (zoneId === 'time_chamber') return 'time_chamber_white';
   return 'photoreal_daylight';
 }
 
+function slotVoiceChannel(slot) {
+  return slot === 0 ? 'slot0' : slot === 1 ? 'slot1' : 'slot2';
+}
+
 async function boot() {
   const isAgentMode = isAgentCaptureMode();
+  const urlParams = new URLSearchParams(window.location.search);
+  const inviteInfo = parseInviteRoomFromUrl(window.location.href);
 
-  // 1. AAA v16.0 Render Pipeline + Non-Blocking WebGPU Detection
+  const bootZoneId = inviteInfo?.zoneId || (inviteInfo?.mode === 'coop_raid' ? 'cell_games' : inviteInfo ? 'wasteland' : 'cell_games');
+  let inviteAutoJoining = Boolean(inviteInfo && !isAgentMode);
+
+  // 1. AAA v17.0 Render Pipeline + Non-Blocking WebGPU Detection
   const pipe = createAAARenderPipeline({
     container: document.body,
-    mood: 'photoreal_daylight',
+    mood: moodForZone(bootZoneId),
     shadowAreaRadius: 125,
     enableSAO: false,
   });
@@ -70,17 +89,17 @@ async function boot() {
   const { renderer, scene, camera, bloomPass, finishPass, applyMood, setQualityTier, renderFrame } = pipe;
   camera.far = 900;
   camera.updateProjectionMatrix();
-  if (finishPass?.uniforms?.uSharpness) finishPass.uniforms.uSharpness.value = 0.48;
+  if (finishPass?.uniforms?.uSharpness) finishPass.uniforms.uSharpness.value = 0.44;
 
   scene.traverse((obj) => {
     if (obj.isMesh && obj.material?.isShaderMaterial) obj.userData.isVistaLayer = true;
   });
 
   const cyclorama = createCalibratedLookDevCyclorama(scene, {
-    topLinear: [0.0092, 0.0145, 0.0225],
-    midLinear: [0.0205, 0.0285, 0.0410],
-    floorLinear: [0.0325, 0.0425, 0.0560],
-    exposureCompensation: 1.05,
+    topLinear: [0.0178, 0.0212, 0.0262],
+    midLinear: [0.0314, 0.0360, 0.0415],
+    floorLinear: [0.1044, 0.1162, 0.1289],
+    exposureCompensation: 1.0,
   });
 
   // 2. Draco + GLTF Loader
@@ -89,8 +108,8 @@ async function boot() {
   dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
   gltfLoader.setDRACOLoader(dracoLoader);
 
-  // 3. Deterministic Simulation, Modes & Spatial Audio Studio
-  const sim = new DBZBattleSimulation({ zoneId: 'wasteland', fighter0: 'goku', fighter1: 'vegeta', seed: 4201 });
+  // 3. Deterministic Simulation, Modes & Spatial Cinema Audio Studio (Plate 06 Boot Showcase: Cell Games Ring, Goku vs Cell!)
+  const sim = new DBZBattleSimulation({ zoneId: bootZoneId, fighter0: 'goku', fighter1: 'cell', seed: 4201 });
   const fixedEngine = new FixedTimestepEngine({ fixedHz: 60, maxFrameDelta: 0.05 });
   const audio = new AAAProceduralAudioStudio();
   const tournamentMgr = new TournamentManager();
@@ -101,69 +120,102 @@ async function boot() {
   const _listenerUp = new THREE.Vector3(0, 1, 0);
   const _reticleProj = new THREE.Vector3();
 
-  // 4. Desktop-First Lazy World Zones, Cached Rigged Fighters, DBZ VFX & Camera Rig
+  // 4. Desktop-First Lazy 6-Biome World Zones, 3-Slot Rigged Fighter Pool, VFX Pre-Warm & Camera Rig
   const worldZones = new DBZWorldZones(scene, renderer, gltfLoader);
-  await worldZones.preloadZoneProps('wasteland');
-  worldZones.buildZone('wasteland', sim.destruction);
+  const fighterViews = createFighterViewPool(scene, gltfLoader, 3);
+  fighterViews[2].setVisible(false);
 
-  const fighterViews = [new FighterView(scene, gltfLoader), new FighterView(scene, gltfLoader)];
-  await Promise.all([fighterViews[0].setFighter('goku'), fighterViews[1].setFighter('vegeta')]);
-
-  // Lazy-stream extra roster views in background idle (await immediately only in ?agent=1 LookDev mode)
-  const extraRosterViews = [new FighterView(scene, gltfLoader), new FighterView(scene, gltfLoader)];
-  const loadExtraRoster = async () => {
-    await Promise.all([extraRosterViews[0].setFighter('piccolo'), extraRosterViews[1].setFighter('frieza')]);
-    extraRosterViews.forEach((fv) => { fv.root.visible = false; fv.contactShadow.mesh.visible = false; });
-  };
-  if (isAgentMode) {
-    await loadExtraRoster();
+  // When `?room=Z-XXXX` is present, defer heavy showcase GLB decodes until WS invite handshake initiates so Tab 2 joins Tab 1 immediately!
+  if (!inviteAutoJoining) {
+    await worldZones.preloadZoneProps(bootZoneId);
+    worldZones.buildZone(bootZoneId, sim.destruction);
+    await Promise.all([fighterViews[0].setFighter('goku'), fighterViews[1].setFighter('cell')]);
   } else {
-    setTimeout(() => { loadExtraRoster().catch(() => {}); }, 600);
+    worldZones.buildZone(bootZoneId, sim.destruction);
   }
 
+  // Extra 5 roster views for the full 7-warrior Plate 05 LookDev lineup (lazy-streamed in background idle!)
+  const extraRosterIds = ['gohan', 'vegeta', 'trunks', 'piccolo', 'frieza'];
+  const extraRosterViews = extraRosterIds.map(() => new FighterView(scene, gltfLoader));
+  extraRosterViews.forEach((fv) => { fv.setVisible(false); });
+  let extraRosterPromise = null;
+  const ensureExtraRosterLoaded = () => {
+    if (!extraRosterPromise) {
+      extraRosterPromise = Promise.all(
+        extraRosterViews.map((fv, idx) => fv.setFighter(extraRosterIds[idx]))
+      ).then(() => {
+        extraRosterViews.forEach((fv) => { fv.setVisible(false); });
+      }).catch(() => {});
+    }
+    return extraRosterPromise;
+  };
+  if (isAgentMode) {
+    await ensureExtraRosterLoaded();
+  } else if (!inviteAutoJoining) {
+    setTimeout(() => { ensureExtraRosterLoaded(); }, 750);
+  }
+
+  // Pre-allocated showcase & LookDev lights (ZERO per-frame Three.js allocations!)
   const lookDevKeyLight = new THREE.PointLight(0xffe4b5, 0, 18);
   scene.add(lookDevKeyLight);
+  const titleFillLight = new THREE.PointLight(0xffcf9e, 0, 16, 1.2);
+  titleFillLight.name = 'TitlePortraitFillLight';
+  scene.add(titleFillLight);
 
   const vfx = new DBZCombatVFX(scene);
   vfx.setRenderPipeline?.(pipe);
+  if (!inviteAutoJoining) {
+    vfx.prewarmShaders?.(renderer, camera);
+  }
   const cameraRig = new DBZBattleCameraRig(camera, { cyclorama });
-  try { renderer.compile(scene, camera); } catch (_) {}
+  cameraRig.setMenuCameraStage('hub_showcase');
+  if (!inviteAutoJoining) {
+    try { renderer.compile(scene, camera); } catch (_) {}
+  }
 
   // 5. Game State & Controllers
   let isAttract = true;
-  let activeMode = 'vs'; // 'vs' | 'campaign' | 'tournament' | 'training' | 'survival' | 'online'
+  let menuStage = 'hub_showcase';
+  let previewTransformTier = 0;
+  let activeMode = 'vs'; // 'vs' | 'coop_raid' | 'campaign' | 'tournament' | 'training' | 'survival' | 'online'
   let localSlot = 0;
+  let coopTargetSlot = -1;
   let cpuDifficulty = 'dynamic';
   let moodIdx = 0;
   let lockOn = true;
   let freeRoam = false;
-  let altCostumes = [0, 0];
+  let altCostumes = [0, 0, 0];
   let activeCampaignChapter = null;
   let trainingConfig = { dummyBehavior: 'stand', infiniteKi: true, autoRegenHp: true };
   let matchOutcomeSaved = false;
   let koOverlayTimer = null;
   let introRivalTimer = null;
-  let lowHpSpoken = [false, false];
+  let lowHpSpoken = [false, false, false];
   let dda = null;
-  let rollback = new RollbackController({ maxRollbackFrames: 6, localSlot: 0, initialDelayFrames: 2 });
+  let rollback = new RollbackController({ maxRollbackFrames: 6, localSlot: 0, initialDelayFrames: 2, maxWaitFrames: 240, mode: 'pvp_1v1', checksumInterval: 30 });
+  let onlineMatchReady = true;
   let peerDisconnectedTakeover = false;
+  let peerBackfillRole = 'pvp_rival';
   let remoteTakeoverSlot = 1;
+  let lastSentLocalTick = -1;
   let remoteLatestInput = createEmptyInput();
   let currentFps = 60;
   let lastDashTapAtMs = 0;
+  let lastMusicTier = -1;
 
   const keys = new Set();
   const touchState = {};
   const touchAnalog = { x: 0, z: 0 };
   const edgePress = {
     attack: false, heavyRelease: false, kiTap: false, special: false,
-    vanish: false, grab: false, dashTap: false, zBurst: false, ascendPressed: false,
+    vanish: false, grab: false, revenge: false, dashTap: false, zBurst: false, ascendPressed: false,
     transform: false, beam: false, clashMash: false, clashSurge: false,
     touchCharge: false, tagSwitchSlot: -1,
   };
   let pointerDrag = false, lmbDown = false, lmbDownAtMs = 0, lmbHeavyTriggered = false;
   let rmbShootHold = false, mmbDown = false, mmbDragged = false, mmbStartX = 0, mmbStartY = 0;
   let lastMouseX = 0, lastMouseY = 0;
+  let prevGamepadRadialPeek = false;
 
   function exitFreeFlyPointerLock() {
     if (typeof document !== 'undefined' && document.pointerLockElement === renderer.domElement) {
@@ -179,6 +231,7 @@ async function boot() {
     cameraRig.setBaseFov?.(baseFov);
     pipe.setComfortOptions?.({ reducedFlash, fogRelief, baseFov });
     vfx.setReducedFlash?.(reducedFlash);
+    worldZones.setReducedFlash?.(reducedFlash);
     if (!a11y.pointerLockFreeFly) exitFreeFlyPointerLock();
   }
 
@@ -204,49 +257,96 @@ async function boot() {
     introRivalTimer = setTimeout(() => {
       introRivalTimer = null;
       if (isAttract || sim.matchOver || freeRoam) return;
-      const rivalSlot = 1 - localSlot;
+      const rivalSlot = sim.fighters.length >= 3 ? (sim.raidBoss?.slot ?? 2) : (1 - localSlot);
       const rival = sim.fighters[rivalSlot];
-      if (rival) audio.playVoice?.(rivalSlot === 0 ? 'slot0' : 'slot1', rival.fighterId, 'intro_rival');
+      if (rival) audio.playVoice?.(slotVoiceChannel(rivalSlot), rival.fighterId, 'intro_rival');
     }, 550);
   }
 
-  function resetCombatRuntime({ zoneId, fighter0, fighter1, team0 = null, team1 = null, alt0 = 0, alt1 = 0, seed, perks0, rules = {} }) {
+  function getActiveStormMood(zoneId) {
+    if (zoneId !== 'west_city') return false;
+    const unlocked = hud?.progression?.shenron?.unlockedArenaVariants || [];
+    return unlocked.includes('west_city_storm');
+  }
+
+  function resetCombatRuntime({
+    zoneId,
+    mode = 'pvp_1v1',
+    fighter0,
+    fighter1,
+    fighter2 = null,
+    team0 = null,
+    team1 = null,
+    alt0 = 0,
+    alt1 = 0,
+    alt2 = 0,
+    raidBossId = null,
+    seed,
+    perks0 = {},
+    rules = {},
+  }) {
     clearTimers();
     exitFreeFlyPointerLock();
     hud.hideMatchResult();
     hud.clearSubtitle?.();
     hud.clearBanter?.();
     hud.showNetBanner?.('');
+    hud.setRadialPeekOpen?.(false);
     matchOutcomeSaved = false;
     lowHpSpoken[0] = false;
     lowHpSpoken[1] = false;
+    lowHpSpoken[2] = false;
+    coopTargetSlot = -1;
+    lastMusicTier = -1;
     fixedEngine.hitStopRemaining = 0;
     cameraRig.trauma = 0;
+    cameraRig.skipDramaticFinishCam?.();
     vfx.clearTransientVfx();
     worldZones.clearDebris();
-    fighterViews[0].clearHitFlash?.();
-    fighterViews[1].clearHitFlash?.();
+    fighterViews.forEach((fv) => fv?.clearHitFlash?.());
     if (dda) dda.resetMatch();
-    sim.reset({ zoneId, fighter0, fighter1, team0, team1, alt0, alt1, seed, perks0, rules });
+
+    sim.reset({
+      zoneId,
+      mode,
+      fighter0,
+      fighter1,
+      fighter2,
+      team0,
+      team1,
+      alt0,
+      alt1,
+      alt2,
+      raidBossId,
+      seed,
+      perks0,
+      rules,
+    });
+    if (fighterViews[2]) fighterViews[2].setVisible(sim.fighters.length >= 3);
+
     worldZones.buildZone(zoneId, sim.destruction);
     if (rules.volcanicNamekForced && zoneId === 'namek') {
       worldZones.triggerVolcanicNamek();
       applyMood('volcanic_namek');
     } else {
-      applyMood(moodForZone(zoneId, false));
+      applyMood(moodForZone(zoneId, false, getActiveStormMood(zoneId)));
     }
     audio.director?.setZoneAmbience?.(zoneId);
   }
 
   async function launchBattleSession({
     modeName = 'vs',
-    zoneId = 'wasteland',
+    simMode = 'pvp_1v1',
+    zoneId = 'cell_games',
     fighter0 = 'goku',
-    fighter1 = 'vegeta',
+    fighter1 = 'cell',
+    fighter2 = null,
     team0 = null,
     team1 = null,
     alt0 = 0,
     alt1 = 0,
+    alt2 = 0,
+    raidBossId = null,
     difficulty = 'dynamic',
     rules = {},
     perks0 = null,
@@ -259,13 +359,16 @@ async function boot() {
     peerDisconnectedTakeover = false;
     cpuDifficulty = difficulty;
     freeRoam = difficulty === 'free_roam';
-    altCostumes = [alt0 ? 1 : 0, alt1 ? 1 : 0];
+    altCostumes = [alt0 ? 1 : 0, alt1 ? 1 : 0, alt2 ? 1 : 0];
     isAttract = false;
     ensureAudioUnlocked();
 
+    const isCoop = simMode === 'coop_raid' || modeName === 'coop_raid';
     const effectiveRules = {
       ...rules,
-      timeLimitSec: freeRoam || modeName === 'training' ? 0 : (rules.timeLimitSec ?? 180),
+      mode: isCoop ? 'coop_raid' : simMode,
+      raidBossId: raidBossId || rules.raidBossId || (isCoop ? 'super_perfect_cell_raid' : null),
+      timeLimitSec: freeRoam || modeName === 'training' ? 0 : (rules.timeLimitSec ?? (isCoop ? 240 : 180)),
       ringOutEnabled: Boolean(rules.ringOutEnabled ?? (zoneId === 'tournament')),
       gravityMult: rules.gravityMult ?? (zoneId === 'time_chamber' ? 1.85 : 1.0),
       trainingMode: modeName === 'training',
@@ -279,9 +382,12 @@ async function boot() {
 
     const f0Id = typeof team0?.[0] === 'string' ? team0[0] : (team0?.[0]?.fighterId || fighter0);
     const f1Id = typeof team1?.[0] === 'string' ? team1[0] : (team1?.[0]?.fighterId || fighter1);
+    const bossDef = effectiveRules.raidBossId ? getRaidBossDef(effectiveRules.raidBossId) : null;
+    const f2Id = isCoop ? (fighter2 || bossDef?.fighterId || 'cell') : null;
     const allMatchFighters = [
       f0Id,
       f1Id,
+      ...(f2Id ? [f2Id] : []),
       ...(Array.isArray(team0) ? team0.map((x) => (typeof x === 'string' ? x : x?.fighterId)).filter(Boolean) : []),
       ...(Array.isArray(team1) ? team1.map((x) => (typeof x === 'string' ? x : x?.fighterId)).filter(Boolean) : []),
     ];
@@ -292,12 +398,16 @@ async function boot() {
 
     resetCombatRuntime({
       zoneId,
+      mode: isCoop ? 'coop_raid' : (team0?.length > 1 || team1?.length > 1 ? 'pvp_3v3' : 'pvp_1v1'),
       fighter0: f0Id,
       fighter1: f1Id,
+      fighter2: f2Id,
       team0,
       team1,
       alt0: altCostumes[0],
       alt1: altCostumes[1],
+      alt2: altCostumes[2],
+      raidBossId: effectiveRules.raidBossId,
       seed: Date.now() & 0xffff,
       perks0: perks0 || hud.getActivePerks(),
       rules: effectiveRules,
@@ -305,10 +415,16 @@ async function boot() {
     if (startHp0 !== null && Number.isFinite(startHp0)) {
       sim.fighters[0].hp = Math.min(sim.fighters[0].maxHp, Math.max(120, startHp0));
     }
-    await Promise.all([
+
+    const viewLoads = [
       fighterViews[0].setFighter(sim.fighters[0].fighterId, { altCostume: altCostumes[0] }),
       fighterViews[1].setFighter(sim.fighters[1].fighterId, { altCostume: altCostumes[1] }),
-    ]);
+    ];
+    if (sim.fighters[2] && fighterViews[2]) {
+      viewLoads.push(fighterViews[2].setFighter(sim.fighters[2].fighterId, { altCostume: altCostumes[2] }));
+    }
+    await Promise.all(viewLoads);
+    if (fighterViews[2]) fighterViews[2].setVisible(sim.fighters.length >= 3);
 
     lockOn = !freeRoam;
     if (freeRoam) {
@@ -316,8 +432,7 @@ async function boot() {
       cameraRig.syncFreeAnglesFromCamera();
       cameraRig.introTimerSec = 0;
     } else if (!skipIntro && modeName !== 'training' && !isAgentMode) {
-      if (typeof cameraRig.startIntroFaceOff === 'function') cameraRig.startIntroFaceOff(4.0);
-      else cameraRig.introTimerSec = 4.0;
+      cameraRig.startIntroFaceOff(5.0);
     } else {
       cameraRig.introTimerSec = 0;
       cameraRig.snapToPlayer(sim, localSlot);
@@ -326,7 +441,10 @@ async function boot() {
     audio.setMusicState('battle', { zoneId, freeRoam });
     if (modeName !== 'training') audio.playMusicStinger('stinger_fight');
     if (!freeRoam && modeName !== 'training') {
-      audio.playVoice('announcer', 'announcer', 'fight');
+      if (isCoop) audio.playVoice('announcer', 'announcer', 'coop_raid');
+      else if (zoneId === 'cell_games') audio.playVoice('announcer', 'announcer', 'cell_games');
+      else if (zoneId === 'west_city') audio.playVoice('announcer', 'announcer', 'west_city');
+      else audio.playVoice('announcer', 'announcer', 'fight');
       scheduleIntroRivalVoice();
     }
     hud.setFlightMode(lockOn, freeRoam);
@@ -340,15 +458,22 @@ async function boot() {
     audio.director?.ensureZoneLoaded?.(zoneId);
     const prev0 = sim.fighters[0].fighterId;
     const prev1 = sim.fighters[1].fighterId;
+    const prev2 = sim.fighters[2]?.fighterId || null;
     resetCombatRuntime({
       zoneId,
+      mode: sim.mode,
       fighter0: prev0,
       fighter1: prev1,
+      fighter2: prev2,
       alt0: altCostumes[0],
       alt1: altCostumes[1],
+      alt2: altCostumes[2],
+      raidBossId: sim.raidBoss?.active ? sim.raidBoss.bossId : null,
       seed: Date.now() & 0xffff,
       perks0: hud.getActivePerks(),
       rules: {
+        mode: sim.mode,
+        raidBossId: sim.raidBoss?.active ? sim.raidBoss.bossId : null,
         ringOutEnabled: zoneId === 'tournament',
         gravityMult: zoneId === 'time_chamber' ? 1.85 : 1.0,
         volcanicNamekForced: volcanic && zoneId === 'namek',
@@ -356,59 +481,150 @@ async function boot() {
     });
     const zName = ZONES_DATA[zoneId]?.name || zoneId;
     if (audio.unlocked) audio.setMusicState(isAttract ? 'lobby' : 'battle', { zoneId, freeRoam });
-    hud.showCallout(volcanic && zoneId === 'namek' ? 'CRUMBLING PLANET NAMEK' : zName.toUpperCase());
+    if (!isAttract) {
+      hud.showCallout(volcanic && zoneId === 'namek' ? 'CRUMBLING PLANET NAMEK' : zName.toUpperCase());
+    }
   }
 
-  // Online NetClient (WebRTC DataChannel + Configurable External WS Relay + BroadcastChannel P2P)
+  function getUnifiedNetTelemetry() {
+    if (activeMode !== 'online') return null;
+    const netTel = net.getNetTelemetry?.(rollback) || {};
+    const rbStats = rollback.getTelemetry?.() || rollback.getStats?.() || {};
+    return {
+      active: true,
+      connected: net.connected,
+      mode: sim.mode,
+      transport: netTel.transport || net.getTransportLabel(),
+      dualChannelWebRTC: Boolean(netTel.dualChannelWebRTC),
+      rttMs: net.rttMs || rbStats.rttMs || 1,
+      rollbackFrames: rbStats.lastRollbackFrames || rbStats.maxRollbackDepth || 0,
+      rollbackCount: rbStats.rollbackCount || 0,
+      inputDelayFrames: rbStats.inputDelayFrames || rollback.getInputDelayFrames(),
+      checksumMatch: rbStats.checksumMatch !== false,
+      desyncCount: rbStats.desyncCount || 0,
+      peerDisconnectedTakeover,
+      backfillRole: peerDisconnectedTakeover ? peerBackfillRole : null,
+    };
+  }
+
+  // Online NetClient (Dual-Channel WebRTC P2P + WS Relay + BroadcastChannel P2P + 2P Co-Op Raid + 30-Tick Checksums)
   const net = new NetClient({
     onStatus: (st) => {
-      hud.setOnlineStatus(st);
+      const enriched = { ...st };
+      if (st?.roomCode && !enriched.inviteUrl) {
+        enriched.inviteUrl = net.getInviteUrl?.() || buildInviteRoomUrl(st.roomCode, net.relayUrl, {
+          mode: st.mode || net.mode,
+          raidBossId: st.raidBossId || net.raidBossId,
+          zoneId: sim.zoneId,
+        });
+      }
+      hud.setOnlineStatus(enriched);
       if (st?.rttMs > 0) rollback.updateRtt(st.rttMs);
     },
     onMatchReady: async (msg) => {
+      inviteAutoJoining = false;
+      onlineMatchReady = false;
+      isAttract = true;
+      const onlineMode = msg.mode || ((msg.teams?.[0]?.length || 1) >= 3 ? 'pvp_3v3' : 'pvp_1v1');
+      const isOnlineCoop = onlineMode === 'coop_raid';
       activeMode = 'online';
       localSlot = msg.yourSlot ?? 0;
       peerDisconnectedTakeover = false;
+      peerBackfillRole = isOnlineCoop ? 'coop_ally' : 'pvp_rival';
       remoteTakeoverSlot = 1 - localSlot;
-      rollback = new RollbackController({ maxRollbackFrames: 6, localSlot, initialDelayFrames: 2 });
+      rollback = new RollbackController({
+        maxRollbackFrames: 6,
+        localSlot,
+        initialDelayFrames: 2,
+        maxWaitFrames: 240,
+        mode: onlineMode,
+        checksumInterval: 30,
+      });
+      net.attachRollbackController?.(rollback);
       rollback.updateRtt(net.rttMs || 25);
       remoteLatestInput = createEmptyInput();
-      isAttract = false;
+      lastSentLocalTick = -1;
       freeRoam = false;
       hud.hideLobby();
       ensureAudioUnlocked();
-      const zId = msg.zoneId || 'wasteland';
+
+      const zId = msg.zoneId || (isOnlineCoop ? 'cell_games' : 'wasteland');
       const team0 = Array.isArray(msg.teams?.[0]) && msg.teams[0].length > 1 ? msg.teams[0] : null;
       const team1 = Array.isArray(msg.teams?.[1]) && msg.teams[1].length > 1 ? msg.teams[1] : null;
       const f0 = msg.fighters?.[0] || team0?.[0] || 'goku';
       const f1 = msg.fighters?.[1] || team1?.[0] || 'vegeta';
+      const rBossId = isOnlineCoop ? (msg.raidBossId || 'super_perfect_cell_raid') : null;
+      const bossDef = rBossId ? getRaidBossDef(rBossId) : null;
+      const f2 = isOnlineCoop ? (msg.fighters?.[2] || bossDef?.fighterId || 'cell') : null;
+
       await worldZones.preloadZoneProps(zId);
-      audio.director?.preloadMatchContext?.({ zoneId: zId, fighters: [...(team0 || [f0]), ...(team1 || [f1])] });
+      audio.director?.preloadMatchContext?.({
+        zoneId: zId,
+        fighters: [...(team0 || [f0]), ...(team1 || [f1]), ...(f2 ? [f2] : [])],
+      });
+
+      // Deterministic online match init (symmetric zero local-perk drift so both tabs match <= 0.01 m & exact FNV-1a checksum!)
       resetCombatRuntime({
         zoneId: zId,
+        mode: onlineMode,
         fighter0: f0,
         fighter1: f1,
-        team0,
-        team1,
+        fighter2: f2,
+        team0: isOnlineCoop ? null : team0,
+        team1: isOnlineCoop ? null : team1,
+        raidBossId: rBossId,
         seed: msg.seed || 4201,
-        perks0: hud.getActivePerks(),
-        rules: { ringOutEnabled: zId === 'tournament', gravityMult: zId === 'time_chamber' ? 1.85 : 1.0 },
+        perks0: {},
+        rules: {
+          mode: onlineMode,
+          raidBossId: rBossId,
+          ringOutEnabled: zId === 'tournament',
+          gravityMult: zId === 'time_chamber' ? 1.85 : 1.0,
+          timeLimitSec: isOnlineCoop ? 240 : 180,
+        },
       });
-      await Promise.all([
+
+      const loads = [
         fighterViews[0].setFighter(sim.fighters[0].fighterId),
         fighterViews[1].setFighter(sim.fighters[1].fighterId),
-      ]);
+      ];
+      if (sim.fighters[2] && fighterViews[2]) {
+        loads.push(fighterViews[2].setFighter(sim.fighters[2].fighterId));
+      }
+      await Promise.all(loads);
+      if (fighterViews[2]) fighterViews[2].setVisible(sim.fighters.length >= 3);
+
+      // Prime initial delay window inputs (`0..delayFrames-1`) so both peers confirm tick 0 immediately
+      const initDelay = rollback.getInputDelayFrames();
+      const emptyInit = createEmptyInput();
+      lastSentLocalTick = -1;
+      for (let t = 0; t < initDelay; t++) {
+        rollback.recordLocalInput(t, emptyInit);
+        net.sendInputTick(t, emptyInit);
+        lastSentLocalTick = t;
+      }
+
+      onlineMatchReady = true;
+      isAttract = false;
       lockOn = true;
       hud.setFlightMode(lockOn, false);
+      cameraRig.introTimerSec = 0;
       cameraRig.snapToPlayer(sim, localSlot);
       audio.setMusicState('battle', { zoneId: sim.zoneId, freeRoam: false });
       audio.playMusicStinger('stinger_fight');
-      audio.playVoice('announcer', 'announcer', 'fight');
+      audio.playVoice('announcer', 'announcer', isOnlineCoop ? 'coop_raid' : 'fight');
       scheduleIntroRivalVoice();
-      const fmt = (team0?.length || 1) >= 3 ? '3V3 ' : '';
-      hud.showCallout(`ONLINE ${fmt}· ROOM ${msg.roomCode}`);
+      const fmt = isOnlineCoop ? '2P CO-OP RAID · ' : (team0?.length || 1) >= 3 ? '3V3 · ' : '';
+      hud.showCallout(`ONLINE ${fmt}ROOM ${msg.roomCode}`);
     },
-    onRematchRequested: () => hud.showCallout('RIVAL WANTS REMATCH — PRESS REMATCH!'),
+    onChecksumSync: (msg) => {
+      if (activeMode === 'online' && !peerDisconnectedTakeover && Number.isFinite(msg?.tick) && msg?.checksum) {
+        rollback.receiveRemoteChecksum(msg.tick, msg.checksum);
+      }
+    },
+    onRematchRequested: () => hud.showCallout('PEER WANTS REMATCH — PRESS REMATCH!'),
+    onRematchReady: () => hud.showCallout('PEER READY FOR REMATCH!'),
+    onRematchStart: () => hud.showCallout('INSTANT REMATCH!'),
     onRemoteInput: (msg) => {
       if (msg?.input) {
         const cleanIn = { ...createEmptyInput(), ...msg.input };
@@ -419,46 +635,190 @@ async function boot() {
       }
     },
     onSnapshot: (snap) => {
-      if (activeMode === 'online' && !peerDisconnectedTakeover && localSlot === 1 && snap) {
-        if (Math.abs((snap.tick ?? sim.tick) - sim.tick) > 6 || sim.tick % 45 === 0) {
-          sim.applyAuthoritativeSnapshot(snap, 0.40);
+      if (activeMode === 'online' && onlineMatchReady && !peerDisconnectedTakeover && localSlot === 1 && snap) {
+        const tickDrift = Math.abs((snap.tick ?? sim.tick) - sim.tick);
+        if (rollback.stats.desyncCount > 0 || tickDrift > 45) {
+          sim.applyAuthoritativeSnapshot(snap, 1.0);
         }
       }
     },
     onPeerLeft: (info) => {
-      if (activeMode !== 'online' || isAttract) return;
+      if (activeMode !== 'online' || (isAttract && onlineMatchReady)) return;
       peerDisconnectedTakeover = true;
+      peerBackfillRole = info?.backfillRole || (sim.mode === 'coop_raid' ? 'coop_ally' : 'pvp_rival');
       remoteTakeoverSlot = Number.isInteger(info?.departedSlot) ? info.departedSlot : (1 - localSlot);
-      hud.showNetBanner('RIVAL DISCONNECTED — AI TAKEOVER', 6000);
-      hud.showCallout('AI TAKEOVER');
+      const banner = peerBackfillRole === 'coop_ally'
+        ? 'ALLY DISCONNECTED — DDA ALLY BOT BACKFILL TAKEOVER'
+        : 'RIVAL DISCONNECTED — AI BOT BACKFILL TAKEOVER';
+      hud.showNetBanner(banner, 6500);
+      hud.showCallout(peerBackfillRole === 'coop_ally' ? 'ALLY BOT TAKEOVER' : 'AI TAKEOVER');
     },
     onError: (err) => hud.setOnlineStatus({ error: err }),
   });
 
-  // 6. Full-Game HUD & Menu Wiring
+  // 6. Bold Manga-Panel Stepped Menu & Sparking! ZERO Corner HUD Wiring
   const hud = new DBZBattleHud({
-    onPreviewFighter: async (fighterId, altIdx = 0) => {
+    onMenuStageChange: async (stageTag, meta = {}) => {
+      menuStage = stageTag || 'hub_showcase';
+      cameraRig.setMenuCameraStage(menuStage);
+      if (inviteAutoJoining) return;
+      ensureAudioUnlocked();
+      audio.director?.playUiFoley?.(menuStage === 'faceoff' ? 'faceoff_clash' : 'manga_slash');
+      if (meta.fighter0 && sim.fighters[0].fighterId !== meta.fighter0) {
+        sim.fighters[0].fighterId = meta.fighter0;
+        await fighterViews[0].setFighter(meta.fighter0, { altCostume: meta.alt0 ? 1 : 0 });
+      }
+      if (meta.fighter1 && sim.fighters[1].fighterId !== meta.fighter1) {
+        sim.fighters[1].fighterId = meta.fighter1;
+        await fighterViews[1].setFighter(meta.fighter1, { altCostume: 0 });
+      }
+      if (Number.isFinite(meta.transformTier)) {
+        previewTransformTier = meta.transformTier;
+        fighterViews[0].setTransformTier?.(previewTransformTier);
+      }
+      if (meta.zoneId && meta.zoneId !== sim.zoneId && isAttract) {
+        await applyZoneSwitch(meta.zoneId);
+      }
+    },
+    onPreviewFighter: async (fighterId, altIdx = 0, meta = {}) => {
       altCostumes[0] = altIdx ? 1 : 0;
       sim.fighters[0].fighterId = fighterId;
       audio.director?.ensureSpeakerLoaded?.(fighterId);
-      await fighterViews[0].setFighter(fighterId, { altCostume: altCostumes[0] });
+      const loads = [fighterViews[0].setFighter(fighterId, { altCostume: altCostumes[0] })];
+      if (meta?.rivalId) {
+        sim.fighters[1].fighterId = meta.rivalId;
+        audio.director?.ensureSpeakerLoaded?.(meta.rivalId);
+        loads.push(fighterViews[1].setFighter(meta.rivalId, { altCostume: 0 }));
+      }
+      await Promise.all(loads);
+      if (Number.isFinite(meta?.transformTier)) {
+        previewTransformTier = meta.transformTier;
+        fighterViews[0].setTransformTier?.(previewTransformTier);
+      }
     },
-    onStartSolo: async ({ fighter0, fighter1, team0, team1, alt0, zoneId, difficulty, ringOutEnabled, perks }) => {
+    onPreviewTransform: (fighterId, tier = 0, altIdx = 0) => {
+      previewTransformTier = Math.max(0, Math.min(2, Number(tier) || 0));
+      sim.fighters[0].transformTier = previewTransformTier;
+      sim.fighters[0].isAwakened = previewTransformTier >= 1;
+      fighterViews[0].setAltCostume?.(altIdx ? 1 : 0);
+      fighterViews[0].setTransformTier?.(previewTransformTier);
+      ensureAudioUnlocked();
+      const p = sim.fighters[0].pos;
+      if (previewTransformTier >= 1) {
+        const col = fighterId === 'cell' ? '#22c55e' : previewTransformTier >= 2 ? '#fde047' : '#fbbf24';
+        vfx.pool.spawnShockwaveRing(p, { hex: col, maxRadius: previewTransformTier >= 2 ? 9.5 : 6.8, durationSec: 0.44 });
+        vfx.velocitySparks.spawn(p, { hex: previewTransformTier >= 2 ? '#38bdf8' : '#fef08a', count: 32, speed: 24, lifeSec: 0.36 });
+        audio.playDBZEvent(previewTransformTier >= 2 ? 'transform_tier2' : 'super_saiyan_transform', p, { intensity: 0.92 });
+        audio.playVoice('slot0', fighterId || sim.fighters[0].fighterId, previewTransformTier >= 2 ? 'transform_tier2' : 'awaken');
+      }
+    },
+    onStartSolo: async ({ fighter0, fighter1, team0, team1, alt0, zoneId, difficulty, ringOutEnabled, perks, raidBossId, coopRaid }) => {
       trainingDir.active = false;
       activeCampaignChapter = null;
+      if (coopRaid) {
+        await launchBattleSession({
+          modeName: 'coop_raid',
+          simMode: 'coop_raid',
+          zoneId: zoneId || 'cell_games',
+          fighter0,
+          fighter1: fighter0 === 'gohan' ? 'goku' : 'gohan',
+          fighter2: fighter1 || 'cell',
+          alt0,
+          raidBossId: raidBossId || 'super_perfect_cell_raid',
+          difficulty: difficulty || 'sparking_master',
+          perks0: perks,
+          calloutText: '2P CO-OP RAID!',
+        });
+        return;
+      }
       await launchBattleSession({
         modeName: 'vs',
+        simMode: team0?.length > 1 || team1?.length > 1 ? 'pvp_3v3' : 'pvp_1v1',
         zoneId,
         fighter0,
         fighter1,
         team0,
         team1,
         alt0,
+        raidBossId: raidBossId || null,
         difficulty: difficulty || 'dynamic',
         rules: { ringOutEnabled: Boolean(ringOutEnabled) },
         perks0: perks,
         calloutText: difficulty === 'free_roam' ? 'FREE ROAM — BLAST ANYTHING!' : team0?.length > 1 ? `${team0.length}V${team1.length} TEAM BATTLE!` : 'FIGHT!',
       });
+    },
+    onStartCoopRaid: async ({ fighter0, alt0, allyFighter, raidBossId, bossFighter, zoneId, difficulty, perks }) => {
+      trainingDir.active = false;
+      activeCampaignChapter = null;
+      const bossDef = getRaidBossDef(raidBossId || 'super_perfect_cell_raid');
+      await launchBattleSession({
+        modeName: 'coop_raid',
+        simMode: 'coop_raid',
+        zoneId: zoneId || bossDef?.zoneId || 'cell_games',
+        fighter0: fighter0 || 'goku',
+        fighter1: allyFighter || (fighter0 === 'gohan' ? 'goku' : 'gohan'),
+        fighter2: bossFighter || bossDef?.fighterId || 'cell',
+        alt0: alt0 ? 1 : 0,
+        raidBossId: raidBossId || 'super_perfect_cell_raid',
+        difficulty: difficulty || 'sparking_master',
+        perks0: perks,
+        calloutText: `CO-OP RAID · ${bossDef?.name || 'SUPER PERFECT CELL'}`,
+      });
+    },
+    onSummonShenron: (wishId) => {
+      ensureAudioUnlocked();
+      const prog = hud.progression;
+      const st = ensureShenronState(prog);
+      // Mirror legacy numeric dragonBalls if needed so Altar UI & shenronAltar.mjs stay 100% synced
+      while (st.collectedBalls.length < Math.min(7, Number(prog.dragonBalls || 0))) {
+        awardDragonBall(prog, 's_rank', 1);
+      }
+      const res = summonShenronWish(prog, wishId, { zSoulCatalog: Z_SOUL_CATALOG });
+      if (res.ok) {
+        prog.dragonBalls = st.collectedBalls.length;
+        prog.shenronWishesGranted = [...st.grantedWishes];
+        saveProgressionV2(prog);
+        audio.playDBZEvent('shenron_summon_thunder', sim.fighters[0]?.pos || { x: 0, y: 2, z: 0 }, { intensity: 1.18 });
+        audio.director?.triggerSidechainDuck?.({ duckDb: -4.5, durationMs: 420, preDropMs: 50 });
+        vfx.triggerDramaticFinishVfx?.(sim.fighters[0]?.pos || { x: 0, y: 2, z: 0 }, {
+          beamHex: '#22c55e',
+          accentHex: '#fde047',
+          durationSec: 2.2,
+          camera,
+          cameraRig,
+          worldZones,
+          renderPipe: pipe,
+        });
+        if (res.rewardsApplied?.unlockedArenaVariant === 'west_city_storm' && sim.zoneId === 'west_city') {
+          applyMood('west_city_storm');
+        }
+        hud.showAchievementToast({ title: `SHENRON WISH: ${res.wish.name}` });
+      }
+    },
+    onCopyInviteLink: (url, roomCode) => {
+      const canonical = net.getInviteUrl?.() || buildInviteRoomUrl(roomCode || net.roomCode, net.relayUrl, {
+        mode: net.mode,
+        raidBossId: net.raidBossId,
+        zoneId: sim.zoneId,
+      }) || url;
+      if (canonical && navigator.clipboard) navigator.clipboard.writeText(canonical).catch(() => {});
+      ensureAudioUnlocked();
+      audio.director?.playUiFoley?.('manga_confirm');
+    },
+    onRematch: () => {
+      if (activeMode === 'online' && !peerDisconnectedTakeover) {
+        net.sendRematchReady?.();
+        hud.showCallout('REMATCH READY — WAITING FOR PEER...');
+        return;
+      }
+      hud.callbacks.onRestart();
+    },
+    onControlPresetChange: (presetId) => {
+      hud.inputStore.setControlPreset(presetId);
+      hud.syncSkillGlyphs();
+      ensureAudioUnlocked();
+      audio.director?.playUiFoley?.('manga_confirm');
+      hud.showContextPrompt(presetId === 'classic_tenkaichi' ? 'CLASSIC TENKAICHI' : 'STANDARD CONTROLS', 1400);
     },
     onStartCampaign: async (chapter, perks) => {
       trainingDir.active = false;
@@ -475,6 +835,7 @@ async function boot() {
         team0: chapter.playerTeam || null,
         team1: chapter.rivalTeam || null,
         alt1: chapter.rivalAltCostume || 0,
+        raidBossId: chapRules.raidBossId,
         difficulty: chapter.difficulty,
         rules: chapRules,
         perks0: perks,
@@ -500,17 +861,18 @@ async function boot() {
         calloutText: `${match.roundLabel} · VS ${match.rivalName.toUpperCase()}`,
       });
     },
-    onStartTraining: async ({ trialIdx, fighter0, fighter1, zoneId, alt0 }, perks) => {
+    onStartTraining: async ({ trialIdx, fighter0, fighter1, zoneId, alt0, dummyBehavior }, perks) => {
       activeCampaignChapter = null;
       if (trialIdx >= 0) {
         const trial = trainingDir.startTrial(trialIdx);
         trainingConfig.dummyBehavior = trial.dummyBehavior;
       } else {
         trainingDir.startFreeDojo();
+        if (dummyBehavior) trainingConfig.dummyBehavior = dummyBehavior;
       }
       await launchBattleSession({
         modeName: 'training',
-        zoneId,
+        zoneId: zoneId || 'time_chamber',
         fighter0,
         fighter1,
         alt0,
@@ -533,6 +895,7 @@ async function boot() {
         fighter1: waveCfg.rivalFighterId,
         alt0: waveCfg.playerAltCostume,
         alt1: waveCfg.rivalAltCostume,
+        raidBossId: waveCfg.raidBossId || waveCfg.rules?.raidBossId || null,
         difficulty: waveCfg.difficulty,
         rules: { ...(waveCfg.rules || {}), raidBossId: waveCfg.raidBossId || waveCfg.rules?.raidBossId || null },
         perks0: perks,
@@ -554,6 +917,7 @@ async function boot() {
             team0: nextCh.playerTeam || null,
             team1: nextCh.rivalTeam || null,
             alt1: nextCh.rivalAltCostume || 0,
+            raidBossId: nextCh.raidBossId || nextCh.rules?.raidBossId || null,
             difficulty: nextCh.difficulty,
             rules: { ...(nextCh.rules || {}), raidBossId: nextCh.raidBossId || nextCh.rules?.raidBossId || null },
             calloutText: nextCh.isRaidBoss ? `RAID BOSS · ${nextCh.title}` : `CH.${nextCh.number} · ${nextCh.title}`,
@@ -586,6 +950,7 @@ async function boot() {
             fighter1: nextWave.rivalFighterId,
             alt0: nextWave.playerAltCostume,
             alt1: nextWave.rivalAltCostume,
+            raidBossId: nextWave.raidBossId || nextWave.rules?.raidBossId || null,
             difficulty: nextWave.difficulty,
             rules: { ...(nextWave.rules || {}), raidBossId: nextWave.raidBossId || nextWave.rules?.raidBossId || null },
             startHp0: nextWave.playerStartHp,
@@ -594,20 +959,22 @@ async function boot() {
           return;
         }
       }
+      menuStage = 'hub_showcase';
+      cameraRig.setMenuCameraStage('hub_showcase');
       hud.showLobby();
       isAttract = true;
     },
-    onQuickMatch: async ({ fighterId, zoneId, team, teamSize, relayUrl }) => {
+    onQuickMatch: async ({ fighterId, zoneId, team, teamSize, mode, raidBossId, relayUrl }) => {
       await net.connect({ relayUrl });
-      net.quickMatch(zoneId, fighterId, { team, teamSize });
+      net.quickMatch(zoneId, fighterId, { team, teamSize, mode, raidBossId });
     },
-    onCreateRoom: async ({ fighterId, zoneId, team, teamSize, relayUrl }) => {
+    onCreateRoom: async ({ fighterId, zoneId, team, teamSize, mode, raidBossId, relayUrl }) => {
       await net.connect({ relayUrl });
-      net.createRoom(zoneId, fighterId, { team, teamSize });
+      net.createRoom(zoneId, fighterId, { team, teamSize, mode, raidBossId });
     },
-    onJoinRoom: async ({ roomCode, fighterId, team, teamSize, relayUrl }) => {
+    onJoinRoom: async ({ roomCode, fighterId, team, teamSize, mode, raidBossId, relayUrl }) => {
       await net.connect({ relayUrl });
-      net.joinRoom(roomCode, fighterId, { team, teamSize });
+      net.joinRoom(roomCode, fighterId, { team, teamSize, mode, raidBossId });
     },
     onRelayUrlChange: (url) => { net.setRelayUrl(url); },
     onRefreshRooms: () => net.fetchOpenRooms(),
@@ -616,7 +983,26 @@ async function boot() {
     onQualityChange: (q) => setQualityTier(q),
     onVolumeChange: (v) => audio.setVolumes({ master: v }),
     onAudioSettingsChange: (cfg) => audio.setVolumes(cfg),
-    onUiSound: (kind, meta) => { ensureAudioUnlocked(); audio.playUiSound(kind, meta); },
+    onUiSound: (kind, meta) => {
+      ensureAudioUnlocked();
+      const foleyMap = {
+        hover: 'hover',
+        confirm: 'manga_confirm',
+        back: 'manga_back',
+        select_fighter: 'faceoff_clash',
+        zone_switch: 'manga_slash',
+        scouter_lock: 'scouter_lock',
+        free_fly: 'manga_back',
+        capsule_upgrade: 'capsule_upgrade',
+        awaken_ready: 'awaken_ready',
+        shenron_surge: 'manga_confirm',
+      };
+      const foleyPlayed = audio.director?.playUiFoley?.(foleyMap[kind] || kind);
+      if (!foleyPlayed) audio.playUiSound(kind, meta);
+      else if (kind === 'select_fighter' && meta?.fighterId) {
+        audio.playVoice('slot0', meta.fighterId, 'select', { gain: 0.98 });
+      }
+    },
     onA11yChange: (a11y) => applyComfortSettings(a11y),
     onTrainingConfigChange: (cfg) => {
       trainingConfig = { ...trainingConfig, ...cfg };
@@ -632,12 +1018,12 @@ async function boot() {
     onTagSwitch: (teamIdx) => { edgePress.tagSwitchSlot = teamIdx; },
     onRestart: () => {
       if (activeMode === 'online' && !peerDisconnectedTakeover) {
-        net.requestRematch();
-        hud.showCallout('REMATCH REQUESTED...');
+        net.sendRematchReady?.();
+        hud.showCallout('REMATCH READY...');
         return;
       }
       if (activeMode === 'online' && peerDisconnectedTakeover) {
-        activeMode = 'vs';
+        activeMode = sim.mode === 'coop_raid' ? 'coop_raid' : 'vs';
         peerDisconnectedTakeover = false;
         localSlot = 0;
       }
@@ -645,10 +1031,13 @@ async function boot() {
       ensureAudioUnlocked();
       resetCombatRuntime({
         zoneId: sim.zoneId,
+        mode: sim.mode,
         fighter0: sim.fighters[0].fighterId,
         fighter1: sim.fighters[1].fighterId,
+        fighter2: sim.fighters[2]?.fighterId || null,
         team0: sim.teamBattle.isTeamBattle() ? sim.teamBattle.teams[0].map((m) => m.fighterId) : null,
         team1: sim.teamBattle.isTeamBattle() ? sim.teamBattle.teams[1].map((m) => m.fighterId) : null,
+        raidBossId: sim.raidBoss?.active ? sim.raidBoss.bossId : null,
         seed: Date.now() & 0xffff,
         perks0: hud.getActivePerks(),
         rules: sim.matchRules.rules,
@@ -669,26 +1058,31 @@ async function boot() {
       hud.onboardingRibbon?.hide();
       hud.clearBanter?.();
       hud.showNetBanner?.('');
+      hud.setNetTelemetry?.({ active: false });
       trainingDir.active = false;
       peerDisconnectedTakeover = false;
       isAttract = true;
+      menuStage = 'hub_showcase';
+      cameraRig.setMenuCameraStage('hub_showcase');
       matchOutcomeSaved = false;
       resetCombatRuntime({
         zoneId: sim.zoneId,
+        mode: 'pvp_1v1',
         fighter0: sim.fighters[0].fighterId,
-        fighter1: sim.fighters[1].fighterId,
+        fighter1: sim.fighters[1]?.fighterId || 'cell',
         seed: 4201,
         perks0: hud.getActivePerks(),
       });
       audio.setMusicState('lobby', { zoneId: sim.zoneId });
       hud.showLobby();
+      hud.menuBlade.setStep('hub');
     },
     onToggleLockOn: () => {
       if (isAttract) return;
       lockOn = !lockOn;
       if (lockOn) exitFreeFlyPointerLock();
       else cameraRig.syncFreeAnglesFromCamera();
-      audio.playUiSound(lockOn ? 'scouter_lock' : 'free_fly');
+      audio.director?.playUiFoley?.(lockOn ? 'scouter_lock' : 'manga_back');
       hud.setFlightMode(lockOn, freeRoam);
       hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
     },
@@ -700,6 +1094,7 @@ async function boot() {
       if (key === 'special') edgePress.special = true;
       if (key === 'vanish') edgePress.vanish = true;
       if (key === 'grab') edgePress.grab = true;
+      if (key === 'revenge') edgePress.revenge = true;
       if (key === 'charge') edgePress.touchCharge = true;
       if (key === 'beam') edgePress.beam = true;
       if (key === 'transform') edgePress.transform = true;
@@ -715,6 +1110,14 @@ async function boot() {
     onUpgradePerk: (perks) => { sim.fighters[0].perks = perks; },
   });
 
+  // Sync default Hub showcase metadata to Plate 06 (`cell_games`, Goku vs Perfect Cell)
+  if (!inviteInfo) {
+    hud.menuBlade.state.zoneId = 'cell_games';
+    hud.menuBlade.state.fighter0 = 'goku';
+    hud.menuBlade.state.fighter1 = 'cell';
+    hud.menuBlade.refresh();
+  }
+
   applyComfortSettings(hud.inputStore.a11y);
   audio.setVoiceCaptionHandler((speaker, text, durMs) => hud.showSubtitle(speaker, text, durMs));
 
@@ -724,20 +1127,34 @@ async function boot() {
     lossStreak: hud.progression.lossStreak,
   });
 
-  // 7. Remappable Keyboard, Mouse & Gamepad Input Handlers
+  // 7. Remappable Keyboard, Mouse & Gamepad Input Handlers (Standard & Classic Tenkaichi + Radial Wheel + Co-Op Target Switch)
   const actionMatches = (action, code) => hud.inputStore.binds[action] === code;
   const isActionHeld = (action) => keys.has(hud.inputStore.binds[action]);
+
+  function cycleCoopTarget() {
+    if (sim.fighters.length < 3) return;
+    const bossSlot = sim.raidBoss?.active ? (sim.raidBoss.slot ?? 2) : 2;
+    const allySlot = localSlot === 0 ? 1 : 0;
+    coopTargetSlot = coopTargetSlot === allySlot ? bossSlot : (coopTargetSlot === bossSlot ? allySlot : bossSlot);
+    const tgt = sim.fighters[coopTargetSlot];
+    audio.director?.playUiFoley?.('scouter_lock');
+    hud.showContextPrompt(`LOCK: ${FIGHTERS_DATA[tgt?.fighterId]?.name || 'BOSS'}`, 1000);
+  }
 
   window.addEventListener('keydown', (e) => {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
     const code = e.code;
     if (code === 'Escape') exitFreeFlyPointerLock();
-    if (!isAttract && cameraRig.isIntroFaceOffActive?.() && (code === 'Space' || code === 'Enter' || code === 'KeyJ')) {
-      cameraRig.skipIntroFaceOff?.(sim, localSlot);
+    if (!isAttract && (code === 'Space' || code === 'Enter' || code === 'KeyJ')) {
+      if (cameraRig.isIntroFaceOffActive?.()) cameraRig.skipIntroFaceOff?.(sim, localSlot, coopTargetSlot);
+      if (cameraRig.isDramaticFinishCamActive?.()) cameraRig.skipDramaticFinishCam?.();
     }
     if (hud.inputStore.activeDevice !== 'kbm') {
       hud.inputStore.setActiveDevice('kbm');
       hud.syncSkillGlyphs();
+    }
+    if (!isAttract && (actionMatches('radialPeek', code) || code === 'AltLeft' || code === 'AltRight')) {
+      hud.setRadialPeekOpen?.(true);
     }
     if (!keys.has(code)) {
       if (code === 'KeyJ' || actionMatches('attack', code)) { edgePress.attack = true; edgePress.clashMash = true; }
@@ -745,6 +1162,7 @@ async function boot() {
       if (actionMatches('special', code)) edgePress.special = true;
       if (actionMatches('guardVanish', code)) edgePress.vanish = true;
       if (actionMatches('grab', code)) edgePress.grab = true;
+      if (actionMatches('revengeCounter', code)) edgePress.revenge = true;
       if (actionMatches('zBurst', code)) edgePress.zBurst = true;
       if (actionMatches('dash', code) || code === 'ShiftRight') {
         const nowTap = performance.now();
@@ -758,6 +1176,9 @@ async function boot() {
       if (actionMatches('kiCharge', code)) {
         edgePress.clashSurge = true;
         if (isActionHeld('dash') || keys.has('ShiftRight')) edgePress.zBurst = true;
+      }
+      if (actionMatches('targetSwitch', code) && !isAttract) {
+        cycleCoopTarget();
       }
       if (actionMatches('tagNext', code)) {
         const b = sim.teamBattle.findNextAliveIndex(localSlot);
@@ -776,32 +1197,41 @@ async function boot() {
         lockOn = !lockOn;
         if (lockOn) exitFreeFlyPointerLock();
         else cameraRig.syncFreeAnglesFromCamera();
-        audio.playUiSound(lockOn ? 'scouter_lock' : 'free_fly');
+        audio.director?.playUiFoley?.(lockOn ? 'scouter_lock' : 'manga_back');
         hud.setFlightMode(lockOn, freeRoam);
         hud.showCallout(lockOn ? 'Z-SEARCH LOCKED' : 'FREE 3D FLIGHT');
       }
       if (code === 'KeyZ' && !isAttract) {
-        const order = ['wasteland', 'namek', 'tournament', 'time_chamber'];
-        applyZoneSwitch(order[(order.indexOf(sim.zoneId) + 1) % order.length]);
+        applyZoneSwitch(ZONE_IDS[(ZONE_IDS.indexOf(sim.zoneId) + 1) % ZONE_IDS.length]);
       }
-      if (code === 'KeyT') { moodIdx = (moodIdx + 1) % MOOD_ORDER.length; applyMood(MOOD_ORDER[moodIdx]); }
+      if (code === 'KeyT' && !actionMatches('awaken', code)) {
+        moodIdx = (moodIdx + 1) % MOOD_ORDER.length;
+        applyMood(MOOD_ORDER[moodIdx]);
+      }
     }
     keys.add(code);
   });
-  window.addEventListener('keyup', (e) => keys.delete(e.code));
+  window.addEventListener('keyup', (e) => {
+    keys.delete(e.code);
+    if (actionMatches('radialPeek', e.code) || e.code === 'AltLeft' || e.code === 'AltRight') {
+      hud.setRadialPeekOpen?.(false);
+    }
+  });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
     if (isAttract) return;
     ensureAudioUnlocked();
-    if (cameraRig.isIntroFaceOffActive?.()) {
-      cameraRig.skipIntroFaceOff?.(sim, localSlot);
-    }
-    // Opt-in Free-Fly Pointer Lock (STRICTLY disabled by default and never trapping ?agent=1!)
+    if (cameraRig.isIntroFaceOffActive?.()) cameraRig.skipIntroFaceOff?.(sim, localSlot, coopTargetSlot);
+    if (cameraRig.isDramaticFinishCamActive?.()) cameraRig.skipDramaticFinishCam?.();
+
+    // Opt-in Free-Fly Pointer Lock (STRICTLY disabled by default and NEVER enabled in `?agent=1`!)
     if (
-      !lockOn &&
-      !isAgentMode &&
-      hud.inputStore.a11y.pointerLockFreeFly &&
-      hud.settings.style.display === 'none' &&
+      hud.inputStore.shouldAllowPointerLock({
+        isAgentMode,
+        lockOn,
+        isAttract,
+        settingsOpen: hud.settings.style.display !== 'none',
+      }) &&
       document.pointerLockElement !== renderer.domElement
     ) {
       try {
@@ -835,6 +1265,7 @@ async function boot() {
   window.addEventListener('blur', () => {
     exitFreeFlyPointerLock();
     keys.clear(); lmbDown = false; lmbHeavyTriggered = false; rmbShootHold = false; mmbDown = false; mmbDragged = false; pointerDrag = false;
+    hud.setRadialPeekOpen?.(false);
   });
   window.addEventListener('mousemove', (e) => {
     const sens = hud.inputStore.a11y.cameraSensitivity ?? 1.0;
@@ -858,8 +1289,16 @@ async function boot() {
     const prevDev = hud.inputStore.activeDevice;
     const gp = hud.inputStore.pollGamepadSnapshot();
     if (hud.inputStore.activeDevice !== prevDev) hud.syncSkillGlyphs();
-    if (gp && (gp.ascendPressed || gp.attackPressed) && cameraRig.isIntroFaceOffActive?.()) {
-      cameraRig.skipIntroFaceOff?.(sim, localSlot);
+    if (gp && (gp.ascendPressed || gp.attackPressed)) {
+      if (cameraRig.isIntroFaceOffActive?.()) cameraRig.skipIntroFaceOff?.(sim, localSlot, coopTargetSlot);
+      if (cameraRig.isDramaticFinishCamActive?.()) cameraRig.skipDramaticFinishCam?.();
+    }
+    if (gp) {
+      if (Boolean(gp.radialPeek) !== prevGamepadRadialPeek) {
+        prevGamepadRadialPeek = Boolean(gp.radialPeek);
+        hud.setRadialPeekOpen?.(prevGamepadRadialPeek);
+      }
+      if (gp.targetSwitchPressed) cycleCoopTarget();
     }
 
     if (!lockOn) {
@@ -903,9 +1342,13 @@ async function boot() {
     inp.perceptionHold = Boolean((inp.guardHold && (isActionHeld('grab') || keys.has('KeyB'))) || gp?.perceptionHold);
     inp.vanishPressed = edgePress.vanish || Boolean(gp?.vanishPressed);
     inp.grabPressed = Boolean(edgePress.grab || gp?.grabPressed || (inp.guardHold && inp.attackPressed));
-    inp.revengePressed = Boolean(localInHitstun && ((inp.guardHold && (edgePress.clashSurge || edgePress.touchCharge || gp?.clashSurge))));
+    inp.revengePressed = Boolean(
+      edgePress.revenge ||
+      gp?.revengePressed ||
+      (localInHitstun && inp.guardHold && (edgePress.clashSurge || edgePress.touchCharge || gp?.clashSurge))
+    );
     inp.ukemiPressed = Boolean((localFighter?.hitstunTicks || 0) > 0 && (inp.ascendPressed || inp.vanishPressed));
-    inp.chargeHold = isActionHeld('kiCharge') || Boolean(touchState.charge) || Boolean(gp?.chargeHold);
+    inp.chargeHold = isActionHeld('kiCharge') || Boolean(touchState.charge) || Boolean(gp?.chargeHold) || Boolean(gp?.sparkingChargeHold);
     inp.transformPressed = edgePress.transform || Boolean(gp?.transformPressed);
     inp.beamPressed = edgePress.beam || Boolean(gp?.beamPressed);
     inp.clashMash = edgePress.clashMash || Boolean(gp?.clashMash);
@@ -927,15 +1370,17 @@ async function boot() {
     return inp;
   }
 
-  // 8. Install v16.0 Debug, LookDev 6-Plate Parity & Internal Browser Bridge
+  // 8. Install v17.0 Debug, LookDev 6-Plate Parity & Internal Browser Bridge
   const debugApi = installDebugAndLookDevBridge({
     pipe, sim, fixedEngine, audio, worldZones, fighterViews, extraRosterViews,
-    lookDevKeyLight, vfx, cameraRig, hud, dda, aiRng, moodForZone, applyZoneSwitch,
-    resetCombatRuntime,
-    getState: () => ({ isAttract, activeMode, localSlot, lockOn, freeRoam, currentFps }),
+    ensureExtraRosterLoaded, lookDevKeyLight, vfx, cameraRig, hud, dda, aiRng,
+    moodForZone, applyZoneSwitch, resetCombatRuntime,
+    getNetTelemetry: getUnifiedNetTelemetry,
+    getState: () => ({ isAttract, activeMode, menuStage, localSlot, lockOn, freeRoam, currentFps }),
     setState: (patch) => {
       if (patch.isAttract !== undefined) isAttract = patch.isAttract;
       if (patch.activeMode !== undefined) activeMode = patch.activeMode;
+      if (patch.menuStage !== undefined) menuStage = patch.menuStage;
       if (patch.localSlot !== undefined) localSlot = patch.localSlot;
     },
   });
@@ -943,19 +1388,21 @@ async function boot() {
   debugApi.getRollbackStats = () => rollback.getStats();
   debugApi.isAiTakeoverActive = () => peerDisconnectedTakeover;
 
-  // Preserve window.inspectGame() contract while adding v16 telemetry (online, rollback, raidBoss, comfort, graphicsBackend)
+  // Enrich window.inspectGame() with v17.0 online, rollback, raidBoss, comfort, graphicsBackend & Shenron telemetry
   const baseInspectGame = window.inspectGame;
   window.inspectGame = () => {
     const base = typeof baseInspectGame === 'function' ? baseInspectGame() : {};
     return {
       ...base,
-      version: '16.0',
+      version: '17.0',
       graphicsBackend: pipe.graphicsBackend || null,
       comfort: { ...hud.inputStore.a11y },
+      controlPreset: hud.inputStore.getControlPreset(),
       raidBoss: sim.raidBoss?.active
         ? {
             active: true,
             bossId: sim.raidBoss.bossId,
+            slot: sim.raidBoss.slot ?? (sim.fighters.length >= 3 ? 2 : 1),
             name: sim.raidBoss.name,
             phase: sim.raidBoss.phase,
             maxPhases: sim.raidBoss.maxPhases,
@@ -974,14 +1421,17 @@ async function boot() {
         : null,
       online: {
         active: activeMode === 'online',
+        mode: sim.mode,
         connected: net.connected,
         transport: net.getTransportLabel(),
         roomCode: net.roomCode,
         localSlot,
         rttMs: net.rttMs,
         peerDisconnectedTakeover,
+        backfillRole: peerDisconnectedTakeover ? peerBackfillRole : null,
         rollback: rollback.getStats(),
       },
+      botBackfillActive: peerDisconnectedTakeover,
     };
   };
 
@@ -1000,10 +1450,91 @@ async function boot() {
   });
   debugApi.measure90FrameProfile = bridge.measure90FrameProfile;
 
-  // 9. Main 60 Hz Fixed-Timestep + Interpolated Render Loop
+  // Boot-Time `?room=Z-XXXX` Invite URL Auto-Join (WS handshake FIRST before any showcase GLB decode!) OR `?scene=` Bookmark Jump
+  const sceneParam = urlParams.get('scene');
+  if (inviteInfo && !isAgentMode) {
+    hud.menuBlade.state.zoneId = inviteInfo.zoneId || (inviteInfo.mode === 'coop_raid' ? 'cell_games' : 'wasteland');
+    if (inviteInfo.raidBossId) hud.menuBlade.state.raidBossId = inviteInfo.raidBossId;
+    menuStage = 'faceoff';
+    cameraRig.setMenuCameraStage('faceoff');
+    hud.menuBlade.openOnlineWithRoomCode(inviteInfo.roomCode, inviteInfo.mode || 'pvp_1v1');
+    const guestFighter = inviteInfo.mode === 'coop_raid' ? 'goku' : 'vegeta';
+    net.joinFromInviteUrl(window.location.href, guestFighter, {
+      mode: inviteInfo.mode,
+      raidBossId: inviteInfo.raidBossId,
+      zoneId: inviteInfo.zoneId,
+    }).catch(() => {}).finally(() => {
+      inviteAutoJoining = false;
+      vfx.prewarmShaders?.(renderer, camera);
+      if (isAttract && !fighterViews[0].modelRoot) {
+        Promise.all([fighterViews[0].setFighter('goku'), fighterViews[1].setFighter('vegeta')]).catch(() => {});
+      }
+    });
+  } else if (sceneParam) {
+    debugApi.loadBookmarkScene(sceneParam).catch(() => {});
+  }
+
+  // 9. Main 60 Hz Fixed-Timestep + Interpolated Render Loop (ZERO per-frame Three.js heap allocations!)
   let lastNow = performance.now();
   let fpsFrames = 0;
   let fpsTimer = lastNow;
+
+  function stageLiveMenuActors() {
+    const f0 = sim.fighters[0];
+    const f1 = sim.fighters[1];
+    if (!f0 || !f1) return;
+
+    if (menuStage === 'faceoff') {
+      const gx0 = -2.15, gz0 = 4.0;
+      const gx1 = 2.15, gz1 = 4.0;
+      const gy0 = sampleFloorOrWaterY(sim.zoneId, gx0, gz0);
+      const gy1 = sampleFloorOrWaterY(sim.zoneId, gx1, gz1);
+      titleFillLight.position.set(0, Math.max(gy0, gy1) + 2.5, gz0 + 4.2);
+      titleFillLight.intensity = 0.65;
+
+      f0.pos.x = gx0; f0.pos.y = gy0 + 0.02; f0.pos.z = gz0;
+      f0.prevPos.x = gx0; f0.prevPos.y = gy0 + 0.02; f0.prevPos.z = gz0;
+      f0.vel.x = 0; f0.vel.y = 0; f0.vel.z = 0;
+      f0.yaw = 0.52; f0.pitchTilt = 0; f0.bankRoll = 0;
+      f0.transformTier = previewTransformTier;
+      f0.isAwakened = previewTransformTier >= 1;
+      f0.state = 'idle'; f0.animClip = 'Idle';
+
+      f1.pos.x = gx1; f1.pos.y = gy1 + 0.02; f1.pos.z = gz1;
+      f1.prevPos.x = gx1; f1.prevPos.y = gy1 + 0.02; f1.prevPos.z = gz1;
+      f1.vel.x = 0; f1.vel.y = 0; f1.vel.z = 0;
+      f1.yaw = -0.52; f1.pitchTilt = 0; f1.bankRoll = 0;
+      f1.transformTier = 1;
+      f1.isAwakened = true;
+      f1.state = 'idle'; f1.animClip = 'Idle';
+      return;
+    }
+
+    // Default Hub Showcase / Title Attract / Saga / Shenron: Goku (~63% X) & Perfect Cell (~84% X) unclipped on open Cell Games marble ring!
+    const sx0 = 1.25, sz0 = 8.5;
+    const gy0 = sampleFloorOrWaterY(sim.zoneId, sx0, sz0);
+    titleFillLight.position.set(sx0 + 2.4, gy0 + 2.2, sz0 + 3.4);
+    titleFillLight.intensity = 0.58;
+
+    f0.pos.x = sx0; f0.pos.y = gy0 + 0.02; f0.pos.z = sz0;
+    f0.prevPos.x = sx0; f0.prevPos.y = gy0 + 0.02; f0.prevPos.z = sz0;
+    f0.vel.x = 0; f0.vel.y = 0; f0.vel.z = 0;
+    f0.yaw = 0.24; f0.pitchTilt = 0; f0.bankRoll = 0;
+    f0.transformTier = previewTransformTier || 1;
+    f0.isAwakened = f0.transformTier >= 1;
+    f0.state = 'idle'; f0.animClip = 'Idle';
+
+    const sx1 = 2.85, sz1 = 6.9;
+    const gy1 = sampleFloorOrWaterY(sim.zoneId, sx1, sz1);
+    f1.pos.x = sx1; f1.pos.y = gy1 + 0.04; f1.pos.z = sz1;
+    f1.prevPos.x = sx1; f1.prevPos.y = gy1 + 0.04; f1.prevPos.z = sz1;
+    f1.vel.x = 0; f1.vel.y = 0; f1.vel.z = 0;
+    f1.yaw = Math.atan2(sx0 - sx1, sz0 - sz1);
+    f1.pitchTilt = 0; f1.bankRoll = 0;
+    f1.transformTier = 0;
+    f1.isAwakened = false;
+    f1.state = 'idle'; f1.animClip = 'Idle';
+  }
 
   function frame(now) {
     requestAnimationFrame(frame);
@@ -1019,37 +1550,19 @@ async function boot() {
     const alpha = cameraRig.lookDevPreset
       ? 1.0
       : fixedEngine.step(rawDt, (dt) => {
-          if (isAttract) {
-            const sx = -16.5, sz = 14.5;
-            const gy = sampleFloorOrWaterY(sim.zoneId, sx, sz);
-            if (!window.__TITLE_FILL_LIGHT__) {
-              const fill = new THREE.PointLight(0xffcf9e, 0, 14, 1.2);
-              fill.name = 'TitlePortraitFillLight';
-              scene.add(fill);
-              window.__TITLE_FILL_LIGHT__ = fill;
-            }
-            window.__TITLE_FILL_LIGHT__.position.set(sx + 2.4, gy + 2.1, sz + 3.2);
-            window.__TITLE_FILL_LIGHT__.intensity = 0.55;
-            const f0 = sim.fighters[0];
-            f0.pos = { x: sx, y: gy + 0.02, z: sz };
-            f0.prevPos = { ...f0.pos };
-            f0.vel = { x: 0, y: 0, z: 0 };
-            f0.yaw = 0.16; f0.pitchTilt = 0; f0.bankRoll = 0;
-            f0.isAwakened = false; f0.state = 'idle'; f0.animClip = 'Idle';
-            const f1 = sim.fighters[1];
-            const gy1 = sampleFloorOrWaterY(sim.zoneId, -8.0, -22.0);
-            f1.pos = { x: -8.0, y: gy1 + 9.0, z: -22.0 };
-            f1.prevPos = { ...f1.pos };
-            f1.vel = { x: 0, y: 0, z: 0 };
-            f1.yaw = Math.atan2(f0.pos.x - f1.pos.x, f0.pos.z - f1.pos.z);
-            f1.isAwakened = true; f1.state = 'idle'; f1.animClip = 'Idle';
+          if (activeMode === 'online' && !onlineMatchReady) {
             return;
           }
-          if (window.__TITLE_FILL_LIGHT__) window.__TITLE_FILL_LIGHT__.intensity = 0;
+          if (isAttract) {
+            stageLiveMenuActors();
+            return;
+          }
+          titleFillLight.intensity = 0;
           if (debugApi.hasDemoScript()) { debugApi.stepDemoScript(dt); return; }
 
           let evs = [];
           let localInputForStep = null;
+
           if (activeMode === 'online') {
             const localIn = collectLocalInput();
             localInputForStep = localIn;
@@ -1061,12 +1574,27 @@ async function boot() {
             } else {
               const delayFrames = rollback.getInputDelayFrames();
               const sendTick = sim.tick + delayFrames;
-              rollback.recordLocalInput(sendTick, localIn);
-              net.sendInputTick(sendTick, localIn);
+              const startSend = Math.max(sim.tick, lastSentLocalTick + 1);
+              for (let t = startSend; t <= sendTick; t++) {
+                rollback.recordLocalInput(t, localIn);
+                net.sendInputTick(t, localIn);
+              }
+              lastSentLocalTick = Math.max(lastSentLocalTick, sendTick);
               const rbRes = rollback.step(sim, createEmptyInput(), remoteLatestInput, dt);
               evs = rbRes.events || [];
-              if (localSlot === 0 && sim.tick % 20 === 0) net.sendSnapshot(sim.exportSnapshot());
+              let confirmedCs;
+              while ((confirmedCs = rollback.popConfirmedChecksum())) {
+                net.sendChecksumSync(confirmedCs.tick, confirmedCs.checksum, { mode: confirmedCs.mode });
+              }
+              if (localSlot === 0 && sim.tick % 45 === 0) net.sendSnapshot(sim.exportSnapshot());
             }
+          } else if (activeMode === 'coop_raid' || sim.mode === 'coop_raid') {
+            const in0 = collectLocalInput();
+            localInputForStep = in0;
+            const in1 = computeCpuBotInput(sim, 1, 'super_warrior', aiRng);
+            const bossDiff = cpuDifficulty === 'dynamic' ? 'sparking_master' : cpuDifficulty;
+            const in2 = computeCpuBotInput(sim, 2, bossDiff, aiRng);
+            evs = sim.step([in0, in1, in2], dt);
           } else {
             const in0 = collectLocalInput();
             localInputForStep = in0;
@@ -1090,7 +1618,7 @@ async function boot() {
             const trRes = trainingDir.observeEvents(sim, evs);
             if (trRes?.completed) {
               hud.showCallout(`TRIAL CLEAR! +${trRes.trial.zeniReward} ZENI`);
-              audio.playUiSound('capsule_upgrade');
+              audio.director?.playUiFoley?.('capsule_upgrade');
               hud.progression.zeni += trRes.trial.zeniReward;
               if (!hud.progression.trialsCleared.includes(trRes.trial.id)) hud.progression.trialsCleared.push(trRes.trial.id);
               hud.recordMatchOutcome(true, 0, 0, null, null, { zeniReward: 0, bpReward: 200 });
@@ -1117,17 +1645,18 @@ async function boot() {
           }
 
           if (!isAttract && !sim.matchOver && !freeRoam && activeMode !== 'training') {
-            for (let s = 0; s < 2; s++) {
+            for (let s = 0; s < sim.fighters.length; s++) {
               const f = sim.fighters[s];
               if (!lowHpSpoken[s] && f && f.hp > 0 && f.hp < f.maxHp * 0.28) {
                 lowHpSpoken[s] = true;
-                audio.playVoice?.(s === 0 ? 'slot0' : 'slot1', f.fighterId, 'low_hp');
+                audio.playVoice?.(slotVoiceChannel(s), f.fighterId, 'low_hp');
               }
             }
           }
 
           for (const ev of evs) {
             if (ev.hitstopMs > 0 && !cameraRig.lookDevPreset) fixedEngine.triggerHitStop(ev.hitstopMs, 0.04);
+
             if (ev.type === 'tag_switch') {
               fighterViews[ev.slot]?.setFighter(ev.toFighterId, { altCostume: altCostumes[ev.slot] });
               hud.showCallout(`TAG IN: ${FIGHTERS_DATA[ev.toFighterId]?.name || ev.toFighterId}!`);
@@ -1136,8 +1665,64 @@ async function boot() {
             } else if (ev.type === 'banter_trigger') {
               hud.showBanter?.(ev.speakerId, ev.line, ev.durationMs || 2800);
               if (ev.voiceCue) {
-                audio.playVoice?.(ev.speakerSlot === 0 ? 'slot0' : 'slot1', ev.speakerId, ev.voiceCue, { caption: ev.line });
+                audio.playVoice?.(slotVoiceChannel(ev.speakerSlot ?? 1), ev.speakerId, ev.voiceCue, { caption: ev.line });
               }
+            } else if (ev.type === 'sparking_ignite' || ev.type === 'sparking_overdrive') {
+              const sf = sim.fighters[ev.slot];
+              hud.showDramaticBanner('SPARKING! OVERDRIVE!', 1600);
+              audio.director?.triggerSidechainDuck?.({ duckDb: -4.5, durationMs: 360, preDropMs: 50 });
+              if (sf) audio.playVoice?.(slotVoiceChannel(ev.slot), sf.fighterId, 'sparking_mode');
+              audio.playVoice?.('announcer', 'announcer', 'sparking_mode');
+              hud.inputStore.triggerRumble(0.92, 0.68, 220);
+            } else if (ev.type === 'transform_tier_up') {
+              const tf = sim.fighters[ev.slot];
+              const toTier = Number(ev.toTier ?? ev.tier ?? tf?.transformTier ?? 1);
+              hud.showCallout(ev.tierName || ev.awakenedName || 'ASCENSION!', { dramatic: toTier >= 2, durationMs: 1600 });
+              audio.director?.triggerSidechainDuck?.({ duckDb: -4.5, durationMs: 350, preDropMs: 50 });
+              if (tf && toTier >= 2) {
+                audio.playVoice?.(slotVoiceChannel(ev.slot), tf.fighterId, 'transform_tier2');
+              }
+              hud.inputStore.triggerRumble(0.88, 0.62, 200);
+            } else if (ev.type === 'revenge_counter') {
+              hud.showCallout('REVENGE COUNTER!');
+              audio.director?.triggerSidechainDuck?.({ duckDb: -4.5, durationMs: 280, preDropMs: 40 });
+              hud.inputStore.triggerRumble(0.82, 0.56, 160);
+            } else if (ev.type === 'dragon_homing_chase') {
+              if (ev.slot === localSlot) {
+                const chain = ev.chaseChainCount || 1;
+                hud.showContextPrompt(chain > 1 ? `DRAGON HOMING x${chain}` : 'DRAGON HOMING', 950);
+                cameraRig.triggerPursuitWhip?.(chain % 2 === 0 ? -1 : 1);
+              }
+            } else if (ev.type === 'dramatic_finish_start') {
+              const wSlot = ev.winnerSlot ?? 0;
+              const lSlot = ev.victimSlot ?? ev.loserSlot ?? (sim.fighters.length >= 3 ? 2 : 1 - wSlot);
+              const wF = sim.fighters[wSlot];
+              hud.showDramaticBanner(ev.title || 'DRAMATIC FINISH!', 3200);
+              cameraRig.startDramaticFinishCam?.({
+                winnerSlot: wSlot,
+                loserSlot: lSlot,
+                durationSec: 5.0,
+                pos: ev.pos,
+                finishId: ev.finishId,
+              });
+              pipe.triggerDramaticImpactCut?.(120);
+              audio.director?.setCombatIntensityTier?.(3, { beatSync: false, holdSec: 5.0 });
+              audio.director?.triggerSidechainDuck?.({ duckDb: -4.5, durationMs: 450, preDropMs: 50 });
+              if (wF) audio.playVoice?.(slotVoiceChannel(wSlot), wF.fighterId, 'dramatic_finish');
+              audio.playVoice?.('announcer', 'announcer', 'dramatic_finish');
+              hud.inputStore.triggerRumble(1.0, 0.85, 340);
+            } else if (ev.type === 'cell_jr_swarm') {
+              hud.showCallout('CELL JR. SWARM!', { dramatic: true, durationMs: 1600 });
+              hud.inputStore.triggerRumble(0.85, 0.60, 200);
+            } else if (ev.type === 'solar_kamehameha_clash') {
+              hud.showDramaticBanner('SOLAR KAMEHAMEHA — CLASH READY!', 2000);
+              audio.director?.triggerSidechainDuck?.({ duckDb: -4.5, durationMs: 380, preDropMs: 50 });
+              hud.inputStore.triggerRumble(0.95, 0.72, 250);
+            } else if (ev.type === 'tile_shatter') {
+              if (ev.slot === localSlot) hud.showContextPrompt('RING TILE SHATTERED', 950);
+            } else if (ev.type === 'building_collapse') {
+              hud.showCallout('BUILDING COLLAPSE!', { durationMs: 1200 });
+              hud.inputStore.triggerRumble(0.75, 0.55, 180);
             } else if (ev.type === 'super_perception_parry') {
               hud.showCallout('SUPER PERCEPTION!');
               hud.inputStore.triggerRumble(0.75, 0.5, 140);
@@ -1167,42 +1752,57 @@ async function boot() {
             } else if (ev.type === 'ring_out') {
               hud.showCallout('RING OUT!');
               hud.inputStore.triggerRumble(0.9, 0.6, 220);
-            } else if (ev.type === 'z_vanish') hud.showCallout('Z-VANISH COUNTER!');
-            else if (ev.type === 'melee_hit' && ev.guardCrush) {
+            } else if (ev.type === 'z_vanish') {
+              hud.showCallout('Z-VANISH COUNTER!');
+            } else if (ev.type === 'melee_hit' && ev.guardCrush) {
               hud.showCallout('GUARD CRUSH!');
               hud.inputStore.triggerRumble(0.85, 0.5, 180);
             } else if (ev.type === 'melee_hit' && ev.isHeavy) {
               hud.inputStore.triggerRumble(0.55, 0.35, 110);
-            } else if (ev.type === 'super_saiyan_transform') hud.showCallout(`${ev.awakenedName}!`);
-            else if (ev.type === 'special_fired' && ev.slot === localSlot) hud.showCallout(`${ev.specialName}!`);
-            else if (ev.type === 'beam_hit' && ev.guardPierced) hud.showCallout('GUARD PIERCED!');
-            else if (ev.type === 'beam_clash_started') {
+            } else if (ev.type === 'super_saiyan_transform') {
+              hud.showCallout(`${ev.awakenedName}!`);
+            } else if (ev.type === 'special_fired' && ev.slot === localSlot) {
+              hud.showCallout(`${ev.specialName}!`);
+            } else if (ev.type === 'beam_hit' && ev.guardPierced) {
+              hud.showCallout('GUARD PIERCED!');
+            } else if (ev.type === 'beam_clash_started') {
               hud.showCallout('MID-AIR BEAM CLASH!');
               hud.inputStore.triggerRumble(0.95, 0.7, 240);
-            } else if (ev.type === 'beam_clash_resolved') hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
-            else if (ev.type === 'melee_clash_started') hud.showCallout('DRAGON RUSH CLASH!');
-            else if (ev.type === 'melee_clash_resolved') hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
-            else if (ev.type === 'sonic_sway_evade' && ev.slot === localSlot) hud.showContextPrompt('SONIC SWAY', 1100);
-            else if (ev.type === 'ki_reflected' && ev.slot === localSlot) hud.showCallout('KI DEFLECTED!');
-            else if (ev.type === 'grab_teched') hud.showContextPrompt('THROW BREAK', 1000);
-            else if (ev.type === 'throw_launched' && ev.throwName) hud.showCallout(`${ev.throwName}!`);
-            else if (ev.type === 'revenge_counter') hud.showCallout('REVENGE COUNTER!');
-            else if (ev.type === 'ukemi_recovery' && ev.slot === localSlot) hud.showContextPrompt('SPACE TECH', 900);
-            else if (ev.type === 'formation_shattered') hud.showCallout('ROCK FORMATION SHATTERED!');
-            else if (ev.type === 'match_over' && !isAttract && !matchOutcomeSaved) {
+            } else if (ev.type === 'beam_clash_resolved') {
+              hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
+            } else if (ev.type === 'melee_clash_started') {
+              hud.showCallout('DRAGON RUSH CLASH!');
+            } else if (ev.type === 'melee_clash_resolved') {
+              hud.showCallout(ev.winnerSlot === localSlot ? 'CLASH VICTORY!' : 'OVERWHELMED!');
+            } else if (ev.type === 'sonic_sway_evade' && ev.slot === localSlot) {
+              hud.showContextPrompt('SONIC SWAY', 1100);
+            } else if (ev.type === 'ki_reflected' && ev.slot === localSlot) {
+              hud.showCallout('KI DEFLECTED!');
+            } else if (ev.type === 'grab_teched') {
+              hud.showContextPrompt('THROW BREAK', 1000);
+            } else if (ev.type === 'throw_launched' && ev.throwName) {
+              hud.showCallout(`${ev.throwName}!`);
+            } else if (ev.type === 'ukemi_recovery' && ev.slot === localSlot) {
+              hud.showContextPrompt('SPACE TECH', 900);
+            } else if (ev.type === 'formation_shattered') {
+              hud.showCallout('ROCK FORMATION SHATTERED!');
+            } else if (ev.type === 'match_over' && !isAttract && !matchOutcomeSaved) {
               matchOutcomeSaved = true;
               fixedEngine.hitStopRemaining = Math.min(fixedEngine.hitStopRemaining, 0.085);
-              const won = ev.winnerSlot === localSlot;
-              const loserSlot = 1 - ev.winnerSlot;
-              const p0 = sim.fighters[localSlot];
-              const p1 = sim.fighters[1 - localSlot];
+              const isCoopMatch = sim.mode === 'coop_raid' || sim.fighters.length >= 3;
+              const won = isCoopMatch
+                ? (ev.winnerTeam === 0 || ev.winnerSlot === 0 || ev.winnerSlot === 1)
+                : ev.winnerSlot === localSlot;
+              const loserSlot = isCoopMatch ? (won ? 2 : localSlot) : (1 - ev.winnerSlot);
+              const p0 = sim.fighters[localSlot] || sim.fighters[0];
+              const p1 = isCoopMatch ? (sim.fighters[2] || sim.fighters[1]) : (sim.fighters[1 - localSlot] || sim.fighters[1]);
               const gradeData = sim.matchRules.computeBattleGrade(sim, localSlot);
               const ddaSummary = activeMode === 'vs' && cpuDifficulty === 'dynamic'
                 ? dda.recordMatchResult({ won, playerHpPct: p0.hp / Math.max(1, p0.maxHp), cpuHpPct: p1.hp / Math.max(1, p1.maxHp) })
                 : null;
 
-              let zeniReward = won ? 650 : 250;
-              let bpReward = won ? 900 : 250;
+              let zeniReward = won ? (isCoopMatch ? 1200 : 650) : 250;
+              let bpReward = won ? (isCoopMatch ? 1600 : 900) : 250;
               let continueLabel = '';
               let extraNote = ev.reason === 'ring_out' ? 'RING OUT' : ev.reason === 'time_over' ? 'TIME OVER' : '';
               const extras = {};
@@ -1212,7 +1812,7 @@ async function boot() {
                 zeniReward = cRes.zeniReward;
                 bpReward = cRes.bpReward;
                 extras.campaignResult = cRes;
-                if (cRes.whatIfCleared) extraNote = `WHAT-IF CLEARED!`;
+                if (cRes.whatIfCleared) extraNote = 'WHAT-IF CLEARED!';
                 const nextIdx = CAMPAIGN_CHAPTERS.findIndex((c) => c.id === activeCampaignChapter.id) + 1;
                 if (won && CAMPAIGN_CHAPTERS[nextIdx]) continueLabel = `NEXT: CH.${CAMPAIGN_CHAPTERS[nextIdx].number}`;
               } else if (activeMode === 'tournament') {
@@ -1238,6 +1838,18 @@ async function boot() {
                 }
               }
 
+              // Award Persistent 7-Dragon-Ball Shenron Orbs on milestones!
+              if (won) {
+                if (isCoopMatch) awardDragonBall(hud.progression, 'coop_raid_clear');
+                else if (sim.dramaticFinish) awardDragonBall(hud.progression, 'dramatic_finish');
+                else if (sim.raidBoss?.active) awardDragonBall(hud.progression, 'raid_clear');
+                else if (extras.wonTournament) awardDragonBall(hud.progression, 'tournament_win');
+                else if (activeMode === 'online') awardDragonBall(hud.progression, 'online_match');
+                else if (gradeData?.grade === 'S') awardDragonBall(hud.progression, 's_rank');
+                const sh = ensureShenronState(hud.progression);
+                hud.progression.dragonBalls = sh.collectedBalls.length;
+              }
+
               extras.zeniReward = zeniReward;
               extras.bpReward = bpReward;
               extras.fighterId = p0?.fighterId || 'goku';
@@ -1246,9 +1858,12 @@ async function boot() {
               exitFreeFlyPointerLock();
               audio.triggerMatchOver({ winnerSlot: ev.winnerSlot, loserSlot, loserFighterId: sim.fighters[loserSlot]?.fighterId || 'vegeta', localWon: won });
               hud.recordMatchOutcome(won, sim.telemetry.rocksShattered, sim.telemetry.beamClashCount, ddaSummary, gradeData, extras);
-              hud.showCallout(ev.reason === 'ring_out' ? 'RING OUT!' : ev.reason === 'time_over' ? 'TIME OVER!' : won ? 'K.O. — VICTORY!' : 'K.O.!');
+              const isDramatic = Boolean(sim.dramaticFinish);
+              if (!isDramatic) {
+                hud.showCallout(ev.reason === 'ring_out' ? 'RING OUT!' : ev.reason === 'time_over' ? 'TIME OVER!' : won ? 'K.O. — VICTORY!' : 'K.O.!');
+              }
 
-              const winnerFighter = sim.fighters[ev.winnerSlot];
+              const winnerFighter = sim.fighters[ev.winnerSlot] || p0;
               const winnerDef = FIGHTERS_DATA[winnerFighter?.fighterId] || FIGHTERS_DATA.goku;
               clearTimers();
               koOverlayTimer = setTimeout(() => {
@@ -1266,57 +1881,123 @@ async function boot() {
                     ddaSummary,
                     extraNote,
                     continueLabel,
-                    modeLabel: activeMode.toUpperCase(),
+                    modeLabel: isCoopMatch ? 'CO-OP RAID' : activeMode.toUpperCase(),
+                    dramaticFinish: isDramatic,
                   });
                 }
-              }, 1050);
+              }, isDramatic ? 2200 : 1050);
             }
           }
           vfx.handleSimEvents(evs, sim.fighters, fighterViews, audio, cameraRig, worldZones, camera, pipe);
         });
 
-    // Interpolated 3D Fighter Views, Camera, World Zones, Stabilized Shadows & VFX
+    // Interpolated 3-Slot Fighter Views, Camera, World Zones, Stabilized Shadows & VFX
     const focusPos = sim.fighters[localSlot]?.pos || sim.fighters[0].pos;
-    fighterViews[0].syncFromSim(sim.fighters[0], alpha, rawDt, sim.zoneId, sim.fighters[1].pos, sim.raidBoss);
-    fighterViews[1].syncFromSim(sim.fighters[1], alpha, rawDt, sim.zoneId, sim.fighters[0].pos, sim.raidBoss);
-    cameraRig.update(rawDt, { sim, localSlot, lockOn, fighterRoots: fighterViews, zoneId: sim.zoneId, isAttract });
+    const activeCount = sim.fighters.length;
+    for (let i = 0; i < fighterViews.length; i++) {
+      const fv = fighterViews[i];
+      if (!fv) continue;
+      if (i < activeCount && sim.fighters[i]) {
+        if (!cameraRig.lookDevPreset) fv.setVisible(true);
+        const rivalPos = activeCount >= 3
+          ? (i === 2 ? sim.fighters[0].pos : sim.fighters[2].pos)
+          : (sim.fighters[1 - i]?.pos || null);
+        fv.syncFromSim(sim.fighters[i], alpha, rawDt, sim.zoneId, rivalPos, sim.raidBoss);
+      } else {
+        fv.setVisible(false);
+      }
+    }
+
+    cameraRig.update(rawDt, {
+      sim,
+      localSlot,
+      targetSlot: coopTargetSlot,
+      lockOn,
+      fighterRoots: fighterViews,
+      zoneId: sim.zoneId,
+      isAttract,
+      menuStage,
+    });
     pipe.updateStabilizedSunShadow(focusPos);
     worldZones.update(rawDt, camera, sim.destruction, focusPos, (cameraRig.lookDevPreset || isAttract) ? null : sim);
-    vfx.update(rawDt, sim, camera, fighterViews);
+    // Preserve calibrated LookDev VFX states (e.g., ZERO aura/lightning on Plate 04 `character_hero` & crisp Plate 05/06 fighters!)
+    if (!cameraRig.lookDevPreset) {
+      vfx.update(rawDt, sim, camera, fighterViews);
+    } else if (cameraRig.lookDevPreset === 'character_hero') {
+      vfx.fighterFx[0].animeAura.setActive(false);
+      vfx.fighterFx[0].lightning.group.visible = false;
+      vfx.fighterFx[0].auraLight.intensity = 0;
+    }
 
-    const combatHeat =
-      sim.beamClash.clash.active || sim.meleeClash?.clash?.active ? 1.0
-      : (sim.fighters[0].isAwakened || sim.fighters[1].isAwakened || sim.raidBoss?.active) ? 0.88
-      : isAttract ? 0.25 : freeRoam ? 0.22 : 0.66;
-    audio.setMusicIntensity(combatHeat);
+    // 4-Tier Adaptive Cinema Battle Music Mapping (0 Neutral -> 1 Exchange -> 2 Sparking/Tier2 -> 3 Clash/Dramatic/<25% HP Climax)
+    let combatTier = 0;
+    if (!isAttract && !freeRoam) {
+      let anyLowHp = false;
+      let anySparkOrT2 = false;
+      let anyExchange = false;
+      for (let i = 0; i < activeCount; i++) {
+        const f = sim.fighters[i];
+        if (!f) continue;
+        if (f.hp > 0 && f.hp / Math.max(1, f.maxHp) <= 0.25) anyLowHp = true;
+        if (f.sparkingActive || f.sparkingMode || (f.transformTier || 0) >= 2) anySparkOrT2 = true;
+        if ((f.comboStep || 0) >= 1 || f.state === 'attack_rush' || f.state === 'dragon_dash' || f.state === 'dragon_pursuit' || f.isAwakened) {
+          anyExchange = true;
+        }
+      }
+      if (
+        sim.beamClash.clash.active ||
+        sim.meleeClash?.clash?.active ||
+        Boolean(sim.dramaticFinish) ||
+        anyLowHp ||
+        (sim.raidBoss?.active && (sim.raidBoss.phase || 1) >= 3)
+      ) {
+        combatTier = 3;
+      } else if (anySparkOrT2) {
+        combatTier = 2;
+      } else if (anyExchange || (sim.matchRules?.metrics?.comboHits?.[localSlot] || 0) >= 2) {
+        combatTier = 1;
+      }
+    }
+    if (combatTier !== lastMusicTier && audio.unlocked) {
+      lastMusicTier = combatTier;
+      audio.director?.setCombatIntensityTier?.(combatTier, { beatSync: true });
+    }
     audio.updateContinuousCombatLoops(sim, rawDt, { isAttract, localSlot, freeRoam });
     camera.getWorldDirection(_listenerFwd);
     _listenerUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
     audio.updateListener(camera.position, _listenerFwd, _listenerUp);
 
-    hud.updateFromSim(sim, { fps: currentFps, localSlot });
+    hud.updateFromSim(sim, {
+      fps: currentFps,
+      localSlot,
+      netTelemetry: activeMode === 'online' ? getUnifiedNetTelemetry() : null,
+    });
 
+    // Shape-Coded Scouter Reticle (Gold Diamond / Red Triangle / Cyan Hexagon for Solar Kamehameha Clash!)
     if (!isAttract && !sim.matchOver && lockOn && !cameraRig.lookDevPreset) {
-      const meF = sim.fighters[localSlot] || sim.fighters[0];
-      const rv = sim.fighters[1 - localSlot] || sim.fighters[1];
-      _reticleProj.set(rv.pos.x, rv.pos.y + 1.15, rv.pos.z).project(camera);
-      const inView = _reticleProj.z < 1.0 && Math.abs(_reticleProj.x) < 0.96 && Math.abs(_reticleProj.y) < 0.92;
-      const distM = Math.hypot(rv.pos.x - meF.pos.x, rv.pos.y - meF.pos.y, rv.pos.z - meF.pos.z);
-      let telegraphKind = null;
-      let telegraphProgress = 0;
-      if (sim.raidBoss?.active && sim.raidBoss.slot === (1 - localSlot) && sim.raidBoss.telegraphKind && sim.raidBoss.telegraphKind !== 'none') {
-        telegraphKind = sim.raidBoss.telegraphKind;
-        telegraphProgress = sim.raidBoss.telegraphProgress || 0;
-      } else if (rv.state === 'beam_charge' || rv.state === 'heavy_charge') {
-        telegraphKind = rv.state === 'beam_charge' ? 'red' : 'gold';
-        telegraphProgress = 0.7;
+      const { player: meF, target: rv } = cameraRig.resolveTargetActor(sim, localSlot, coopTargetSlot);
+      if (meF && rv) {
+        _reticleProj.set(rv.pos.x, rv.pos.y + 1.15, rv.pos.z).project(camera);
+        const inView = _reticleProj.z < 1.0 && Math.abs(_reticleProj.x) < 0.96 && Math.abs(_reticleProj.y) < 0.92;
+        const distM = Math.hypot(rv.pos.x - meF.pos.x, rv.pos.y - meF.pos.y, rv.pos.z - meF.pos.z);
+        let telegraphKind = null;
+        let telegraphProgress = 0;
+        if (sim.raidBoss?.active && sim.raidBoss.slot === rv.slot && sim.raidBoss.telegraphKind && sim.raidBoss.telegraphKind !== 'none') {
+          telegraphKind = sim.raidBoss.telegraphKind;
+          telegraphProgress = sim.raidBoss.telegraphProgress || 0;
+        } else if (rv.state === 'beam_charge' || rv.state === 'heavy_charge') {
+          telegraphKind = rv.state === 'beam_charge' ? 'red' : 'gold';
+          telegraphProgress = 0.7;
+        }
+        hud.updateReticle(
+          (_reticleProj.x * 0.5 + 0.5) * window.innerWidth,
+          (-_reticleProj.y * 0.5 + 0.5) * window.innerHeight,
+          inView,
+          { distanceM: distM, telegraphKind, telegraphProgress }
+        );
+      } else {
+        hud.updateReticle(0, 0, false);
       }
-      hud.updateReticle(
-        (_reticleProj.x * 0.5 + 0.5) * window.innerWidth,
-        (-_reticleProj.y * 0.5 + 0.5) * window.innerHeight,
-        inView,
-        { distanceM: distM, telegraphKind, telegraphProgress }
-      );
     } else {
       hud.updateReticle(0, 0, false);
     }

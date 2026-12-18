@@ -32,6 +32,8 @@ import {
   createAnimeImpactSpeedLineOverlay,
   createBossTelegraphAuraRig,
   createShenronSurgeRig,
+  createPerfectBarrierPool,
+  createDramaticFinishRig,
 } from './dbzShadersAndSpecials.mjs';
 import { getFighterDef } from '../sim/fightersData.mjs';
 import { sampleFloorOrWaterY } from '../sim/math3d.mjs';
@@ -230,17 +232,42 @@ function createAnimeSuperBeamRig(scene, softTex, flareTex) {
   });
   const sheath = new THREE.Mesh(sheathGeo, sheathMat);
 
-  // Dedicated 3D spinning helical corkscrew mesh (enabled for Piccolo's Special Beam Cannon!)
-  const helixGeo = createSpiralHelixGeometry(7, 0.72, 0.09);
+  // Dedicated TWIN 180-deg counter-wound 3D spinning helical corkscrew meshes (Piccolo Special Beam Cannon & Cell Solar Kamehameha!)
+  const helixGeo = createSpiralHelixGeometry(7, 0.72, 0.088);
   const helixMat = new THREE.MeshBasicMaterial({
-    color: 0xc084fc,
+    color: 0xd946ef,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.94,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
   const helixMesh = new THREE.Mesh(helixGeo, helixMat);
   helixMesh.visible = false;
+
+  const helixMatB = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.90,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const helixMeshB = new THREE.Mesh(helixGeo, helixMatB);
+  helixMeshB.rotation.z = Math.PI;
+  helixMeshB.visible = false;
+
+  // Blinding inner white-hot plasma shaft for Special Beam Cannon & Solar Kamehameha core punch!
+  const innerCoreGeo = new THREE.CylinderGeometry(0.11, 0.11, 1.0, 16, 1, true);
+  innerCoreGeo.rotateX(Math.PI / 2);
+  innerCoreGeo.translate(0, 0, 0.5);
+  const innerCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  const innerCore = new THREE.Mesh(innerCoreGeo, innerCoreMat);
 
   const muzzleGeo = new THREE.SphereGeometry(0.58, 20, 16);
   const muzzleMat = new THREE.MeshBasicMaterial({
@@ -266,7 +293,7 @@ function createAnimeSuperBeamRig(scene, softTex, flareTex) {
 
   // 4 Traveling concentric shockwave rings racing down the beam shaft
   const beamRings = [];
-  const ringGeo = new THREE.TorusGeometry(0.88, 0.085, 8, 28);
+  const ringGeo = new THREE.TorusGeometry(0.88, 0.085, 10, 48);
   for (let i = 0; i < 4; i++) {
     const rm = new THREE.MeshBasicMaterial({
       color: 0xbae6fd,
@@ -294,65 +321,111 @@ function createAnimeSuperBeamRig(scene, softTex, flareTex) {
   });
   const muzzleCone = new THREE.Mesh(muzzleConeGeo, muzzleConeMat);
 
-  group.add(core, sheath, helixMesh, muzzle, muzzleCone, muzzleFlare);
+  group.add(core, innerCore, sheath, helixMesh, helixMeshB, muzzle, muzzleCone, muzzleFlare);
   tagVfxTree(group);
   group.visible = false;
   scene.add(group);
 
-  return { group, core, sheath, sheathMat, helixMesh, helixMat, muzzle, muzzleMat, muzzleCone, muzzleConeMat, muzzleFlare, muzzleFlareMat, beamRings };
+  return {
+    group,
+    core,
+    coreMat,
+    innerCore,
+    innerCoreMat,
+    sheath,
+    sheathMat,
+    helixMesh,
+    helixMat,
+    helixMeshB,
+    helixMatB,
+    muzzle,
+    muzzleMat,
+    muzzleCone,
+    muzzleConeMat,
+    muzzleFlare,
+    muzzleFlareMat,
+    beamRings,
+  };
 }
 
 /**
- * Pooled Cel-Stepped Hemispherical DBZ Explosion Domes (zero-GC 6-slot pool!).
- * Classic anime expanding blast dome: blinding white-gold inner core + cel-stepped Fresnel outer plasma hemisphere!
+ * Pooled High-Segment Hollow Fresnel Rim DBZ Explosion Domes (zero-GC 6-slot pool!).
+ * Smooth >=36x24 outer / >=28x18 inner tessellation + transparent hollow plasma centers
+ * so fighters remain cleanly readable with zero faceted polygons or full-screen white-wash!
  */
 function createDBZExplosionDomePool(scene, count = 6) {
   const domes = [];
-  const outerGeo = new THREE.SphereGeometry(1.0, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.68);
-  const innerGeo = new THREE.SphereGeometry(0.62, 16, 12);
+  const outerGeo = new THREE.SphereGeometry(1.0, 40, 26, 0, Math.PI * 2, 0, Math.PI * 0.72);
+  const innerGeo = new THREE.SphereGeometry(0.66, 32, 20);
+  const rimVert = /* glsl */ `
+    varying vec3 vN;
+    varying vec3 vV;
+    varying float vElev;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      vN = normalize(normalMatrix * normal);
+      vV = normalize(-mv.xyz);
+      vElev = clamp(position.y * 0.9 + 0.15, 0.0, 1.0);
+      gl_Position = projectionMatrix * mv;
+    }
+  `;
   for (let i = 0; i < count; i++) {
     const grp = new THREE.Group();
     const outerMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       blending: THREE.AdditiveBlending,
       uniforms: {
         uColor: { value: new THREE.Color('#ff9e00') },
         uOpacity: { value: 0.0 },
       },
-      vertexShader: /* glsl */ `
+      vertexShader: rimVert,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
         varying vec3 vN;
         varying vec3 vV;
+        varying float vElev;
         void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          vN = normalize(normalMatrix * normal);
-          vV = normalize(-mv.xyz);
-          gl_Position = projectionMatrix * mv;
+          float ndv = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
+          float rim = pow(1.0 - ndv, 2.05);
+          // Hollow translucent center + crisp 2-band anime plasma rim shell!
+          float band = smoothstep(0.28, 0.48, rim) * 0.52 + smoothstep(0.62, 0.86, rim) * 0.48;
+          float skirtFade = smoothstep(0.0, 0.16, vElev);
+          vec3 col = mix(uColor, vec3(1.0, 0.94, 0.74), smoothstep(0.55, 0.92, rim) * 0.44);
+          float a = clamp((0.02 + band * 0.96) * skirtFade * uOpacity, 0.0, 0.52);
+          if (a <= 0.006) discard;
+          gl_FragColor = vec4(col, a);
         }
       `,
+    });
+    const innerMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      blending: THREE.AdditiveBlending,
+      uniforms: {
+        uColor: { value: new THREE.Color('#fde047') },
+        uOpacity: { value: 0.0 },
+      },
+      vertexShader: rimVert,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
         uniform float uOpacity;
         varying vec3 vN;
         varying vec3 vV;
         void main() {
-          float ndv = abs(dot(normalize(vN), normalize(vV)));
-          float rim = pow(1.0 - ndv, 1.45);
-          // 2-band DBZ cel-stepped energy shell!
-          float band = smoothstep(0.22, 0.34, rim) * 0.55 + smoothstep(0.55, 0.70, rim) * 0.45;
-          vec3 col = mix(uColor, vec3(1.0, 0.96, 0.82), band * 0.52);
-          float a = clamp((0.18 + band * 0.68) * uOpacity, 0.0, 0.78);
+          float ndv = clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
+          // Strictly hollow Fresnel core rim — ZERO opaque milky-white center wash!
+          float rim = pow(1.0 - ndv, 2.35);
+          float ring = smoothstep(0.24, 0.88, rim);
+          vec3 col = mix(uColor, vec3(1.0, 0.97, 0.84), ring * 0.55);
+          float a = clamp(ring * uOpacity, 0.0, 0.42);
+          if (a <= 0.006) discard;
           gl_FragColor = vec4(col, a);
         }
       `,
-    });
-    const innerMat = new THREE.MeshBasicMaterial({
-      color: 0xfffbeb,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
     });
     const outer = new THREE.Mesh(outerGeo, outerMat);
     const inner = new THREE.Mesh(innerGeo, innerMat);
@@ -360,20 +433,23 @@ function createDBZExplosionDomePool(scene, count = 6) {
     tagVfxTree(grp);
     grp.visible = false;
     scene.add(grp);
-    domes.push({ grp, outerMat, innerMat, age: 0, maxAge: 0.55, maxRadius: 6.0, active: false });
+    domes.push({ grp, outerMat, innerMat, age: 0, maxAge: 0.55, maxRadius: 5.0, active: false });
   }
   let cursor = 0;
+  const _warmTint = new THREE.Color('#fffbeb');
   return {
-    spawn(pos, { hex = '#ff9e00', radius = 6.5, durationSec = 0.52 } = {}) {
+    spawn(pos, { hex = '#ff9e00', radius = 6.0, durationSec = 0.50 } = {}) {
       const d = domes[cursor];
       cursor = (cursor + 1) % domes.length;
       d.active = true;
       d.age = 0;
-      d.maxAge = durationSec;
-      d.maxRadius = radius;
+      d.maxAge = Math.min(0.64, Math.max(0.28, durationSec));
+      // Cap peak blast dome radius cleanly so mid-battle explosions read dramatically without filling the entire viewport!
+      d.maxRadius = Math.min(7.4, Math.max(2.2, radius * 0.66));
       d.outerMat.uniforms.uColor.value.set(hex);
-      d.grp.position.set(pos.x, pos.y - 0.35, pos.z);
-      d.grp.scale.setScalar(0.5);
+      d.innerMat.uniforms.uColor.value.set(hex).lerp(_warmTint, 0.45);
+      d.grp.position.set(pos.x, pos.y - 0.32, pos.z);
+      d.grp.scale.setScalar(0.45);
       d.grp.visible = true;
     },
     clear() {
@@ -390,11 +466,11 @@ function createDBZExplosionDomePool(scene, count = 6) {
         }
         const t = d.age / d.maxAge;
         const ease = 1.0 - Math.pow(1.0 - t, 3.0);
-        const fade = t < 0.25 ? t / 0.25 : 1.0 - (t - 0.25) / 0.75;
-        const r = Math.max(0.4, d.maxRadius * (0.25 + ease * 0.85));
-        d.grp.scale.set(r, r * (0.85 + 0.15 * ease), r);
-        d.outerMat.uniforms.uOpacity.value = Math.max(0, fade * 0.92);
-        d.innerMat.opacity = Math.max(0, (1.0 - t * 1.45) * 0.76);
+        const fade = t < 0.22 ? t / 0.22 : 1.0 - (t - 0.22) / 0.78;
+        const r = Math.max(0.4, d.maxRadius * (0.24 + ease * 0.76));
+        d.grp.scale.set(r, r * (0.82 + 0.16 * ease), r);
+        d.outerMat.uniforms.uOpacity.value = Math.max(0, fade * 0.52);
+        d.innerMat.uniforms.uOpacity.value = Math.max(0, (1.0 - t * 1.35) * 0.42);
       }
     },
   };
@@ -534,6 +610,15 @@ export class DBZCombatVFX {
   constructor(scene) {
     this.scene = scene;
     this.pool = new AAAVFXPool(scene, { maxParticles: 2000, maxRings: 40, maxTelegraphs: 8 });
+    // Keep impact starburst flares punchy & compact so clash bursts accent fists without washing out fighters or terrain!
+    if (this.pool && typeof this.pool.spawnImpactFlare === 'function') {
+      const _origSpawnImpactFlare = this.pool.spawnImpactFlare.bind(this.pool);
+      this.pool.spawnImpactFlare = (pos, camera, opts = {}) => {
+        const rawScale = Number(opts?.scale ?? 2.8);
+        const compactScale = Math.min(5.4, Math.max(0.95, rawScale * 0.68));
+        return _origSpawnImpactFlare(pos, camera, { ...opts, scale: compactScale });
+      };
+    }
     this.softTex = createSoftGlowTexture(128);
     this.flareTex = createFeatheredImpactFlareTexture(14, 256);
     this.dustPool = createDustSmokePool(scene, this.softTex, 56);
@@ -545,11 +630,13 @@ export class DBZCombatVFX {
     this.speedLines = createAnimeImpactSpeedLineOverlay();
     this.bossTelegraphRig = createBossTelegraphAuraRig(scene);
     this.shenronSurgeRig = createShenronSurgeRig(scene, 2);
+    this.perfectBarrierPool = createPerfectBarrierPool(scene, 4);
+    this.dramaticFinishRig = createDramaticFinishRig(scene, this.softTex, this.flareTex);
     this.renderPipe = null;
     this.reducedFlash = false;
     this.ribbonTrails = [];
 
-    // Pre-allocated 16-slot Signature Special GPU Shader Pool (Spirit Sphere, Big Bang, Hellzone, Death Ball, Death Beam, Ki Orb)
+    // Pre-allocated 16-slot Signature Special GPU Shader Pool (Spirit Sphere, Big Bang, Hellzone, Death Ball, Death Beam, Ki Orb, Solar Orb)
     this.signatureSpecials = createSignatureSpecialPool(scene, this.softTex, this.flareTex, 16);
     this.ribbonTrails.push(...this.signatureSpecials.ribbonTrails);
 
@@ -562,21 +649,24 @@ export class DBZCombatVFX {
     this._pursuitTipR = { x: 0, y: 0, z: 0 };
     this._beamSamplePos = { x: 0, y: 0, z: 0 };
     this._beamSampleDir = { x: 0, y: 0, z: 1 };
+    this._auraUpdateOpts = { transformTier: 0, sparking: false, groundY: 0, lightningHex: '#7dd3fc' };
     this._tmpBoneA = new THREE.Vector3();
     this._tmpBoneB = new THREE.Vector3();
     this._tmpBoneC = new THREE.Vector3();
-    this._trenchCooldown = [0, 0];
+    this._tmpRosterPos = new THREE.Vector3();
+    this._trenchCooldown = [0, 0, 0];
     this._meleeClashSparkTimer = 0;
 
-    // Per-fighter 64-segment Dragon Dash, Twin Pursuit Slipstream & Bone-Anchored Melee Slash ribbons + Volumetric 3D Ki Aura + Lightning + Charge Orb + Levitating Pebbles!
+    // Per-fighter 64-segment Dragon Dash, Twin Pursuit Slipstream & Bone-Anchored Melee Slash ribbons + 4-Layer Plasma Ki Aura + Lightning + Charge Orb + Levitating Pebbles!
+    // Supports 3 simultaneous active fighters (`[0, 1, 2]`) for 1v1, 3v3 Tag & 2P Co-Op Raid mode!
     const pebbleGeo = new THREE.DodecahedronGeometry(0.085, 0);
     const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x9a6b48, roughness: 0.9, metalness: 0.05 });
     const chargeSphereGeo = new THREE.SphereGeometry(0.18, 16, 12);
     const chargeHaloGeo = new THREE.PlaneGeometry(1.15, 1.15);
 
-    this.fighterFx = [0, 1].map((slot) => {
-      const hex = slot === 0 ? '#38bdf8' : '#c084fc';
-      const edgeHex = slot === 0 ? '#fef08a' : '#f5d0fe';
+    this.fighterFx = [0, 1, 2].map((slot) => {
+      const hex = slot === 0 ? '#38bdf8' : slot === 2 ? '#22c55e' : '#c084fc';
+      const edgeHex = slot === 0 ? '#fef08a' : slot === 2 ? '#bef264' : '#f5d0fe';
       const trail = new SlashRibbonTrail(scene, { controlPoints: 16, renderSegments: 64, hex, edgeHex });
       const meleeTrail = new SlashRibbonTrail(scene, { controlPoints: 10, renderSegments: 64, hex: '#ff9e00', edgeHex: '#fef3c7' });
       const pursuitTrailL = new SlashRibbonTrail(scene, { controlPoints: 14, renderSegments: 64, hex: '#7dd3fc', edgeHex: '#ffffff' });
@@ -689,11 +779,11 @@ export class DBZCombatVFX {
       this.kiOrbMeshes.push({ group: g, core, coreMat, darkCore, halo, haloMat, lance, lanceMat });
     }
 
-    // Character-Signature Super Beam Rigs
-    this.beamViews = [0, 1].map(() => createAnimeSuperBeamRig(scene, this.softTex, this.flareTex));
+    // Character-Signature Super Beam Rigs (3 slots for 1v1 + 2P Co-Op Raid!)
+    this.beamViews = [0, 1, 2].map(() => createAnimeSuperBeamRig(scene, this.softTex, this.flareTex));
 
     // Mid-Air Beam Clash Central Structured Plasma Sphere + Saturated Amber-Cyan Corona (ZERO overblown white blob!)
-    const clashGeo = new THREE.SphereGeometry(1.0, 24, 18);
+    const clashGeo = new THREE.SphereGeometry(1.0, 36, 24);
     this.clashCoreMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -734,12 +824,12 @@ export class DBZCombatVFX {
       color: 0xff9e00,
       map: this.flareTex,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.44,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    this.clashHalo = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 7.2), this.clashHaloMat);
+    this.clashHalo = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8), this.clashHaloMat);
     this.clashHalo.visible = false;
     this.clashHalo.userData.isVFX = true;
     scene.add(this.clashHalo);
@@ -791,13 +881,13 @@ export class DBZCombatVFX {
       new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })
     );
     this.rosterPiccoloFlare = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.36, 0.36),
-      new THREE.MeshBasicMaterial({ color: 0xfbbf24, map: this.flareTex, transparent: true, opacity: 0.68, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+      new THREE.PlaneGeometry(0.24, 0.24),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24, map: this.flareTex, transparent: true, opacity: 0.52, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
     );
     this.rosterPiccoloBeam.add(picHelix, picCore, this.rosterPiccoloFlare);
     this.rosterFxGroup.add(this.rosterPiccoloBeam);
 
-    // 3. Frieza crimson-magenta Death Beam tapered laser lance + bright rose star flare!
+    // 3. Frieza crimson-magenta Death Beam tapered laser lance + crisp rose star flare!
     this.rosterFriezaBeam = new THREE.Group();
     const frCoreGeo = new THREE.ConeGeometry(0.024, 1.38, 12, 1, true);
     frCoreGeo.rotateX(Math.PI * 0.5);
@@ -814,11 +904,29 @@ export class DBZCombatVFX {
       new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.72, depthWrite: false, blending: THREE.AdditiveBlending })
     );
     this.rosterFriezaFlare = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.68, 0.68),
-      new THREE.MeshBasicMaterial({ color: 0xfb7185, map: this.flareTex, transparent: true, opacity: 0.94, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+      new THREE.PlaneGeometry(0.36, 0.36),
+      new THREE.MeshBasicMaterial({ color: 0xfb7185, map: this.flareTex, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
     );
     this.rosterFriezaBeam.add(frCore, frSheath, this.rosterFriezaFlare);
     this.rosterFxGroup.add(this.rosterFriezaBeam);
+
+    // 4. Perfect Cell emerald-gold Solar Kamehameha charge sphere (compact & side-offset so Cell's chest carapace stays 100% crisp!)
+    this.rosterCellOrb = new THREE.Group();
+    const cellCore = new THREE.Mesh(
+      new THREE.SphereGeometry(0.08, 16, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.90, depthWrite: false, blending: THREE.AdditiveBlending })
+    );
+    this.rosterCellFlare = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.42, 0.42),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80, map: this.flareTex, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+    );
+    const cellGlow = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.32, 0.32),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, map: this.softTex, transparent: true, opacity: 0.50, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+    );
+    this.rosterCellOrb.add(cellCore, this.rosterCellFlare, cellGlow);
+    this.rosterCellOrb.visible = false;
+    this.rosterFxGroup.add(this.rosterCellOrb);
 
     tagVfxTree(this.rosterFxGroup);
     scene.add(this.rosterFxGroup);
@@ -826,39 +934,40 @@ export class DBZCombatVFX {
     this._elapsed = 0;
   }
 
-  setRosterShowcaseFx(active, { gokuView, piccoloView, friezaView, gokuPos, piccoloPos, friezaPos } = {}, camera = null) {
+  setRosterShowcaseFx(active, { gokuView, piccoloView, friezaView, cellView, gokuPos, piccoloPos, friezaPos, cellPos } = {}, camera = null) {
     this.rosterFxGroup.visible = Boolean(active);
     if (!active) return;
-    if (gokuPos || gokuView) {
-      const hl = gokuView?.getBoneWorldPos('Hand.L');
-      const hr = gokuView?.getBoneWorldPos('Hand.R');
-      const orbPos = (hl && hr)
-        ? hl.clone().lerp(hr, 0.5).add(new THREE.Vector3(0, 0.04, 0.14))
-        : new THREE.Vector3(gokuPos.x + 0.04, gokuPos.y + 1.06, gokuPos.z + 0.36);
-      this.rosterGokuOrb.position.copy(orbPos);
-      if (camera) this.rosterGokuOrb.lookAt(camera.position);
-      this.rosterGokuFlare.rotation.z = this._elapsed * 4.5 + 0.4;
-    }
+    // Keep both circular bloom charge orbs HIDDEN during roster showcase so Perfect Cell's emerald-spotted
+    // carapace (center ROI 36%-64% X) and Goku's gi (left) remain 100% crisp & unobstructed with zero white discs!
+    this.rosterGokuOrb.visible = false;
+    this.rosterCellOrb.visible = false;
     if (piccoloPos || piccoloView) {
-      // Anchor Special Beam Cannon directly to Piccolo's extended fingertips (HandL/HandR sanitized bone lookup!)
-      const ph = piccoloView?.getBoneWorldPos('Hand.L') || piccoloView?.getBoneWorldPos('Hand.R');
-      const origin = ph
-        ? ph.clone().add(new THREE.Vector3(0.02, 0.05, 0.08))
-        : new THREE.Vector3(piccoloPos.x + 0.14, piccoloPos.y + 1.38, piccoloPos.z + 0.34);
-      this.rosterPiccoloBeam.position.copy(origin);
-      // Aim cleanly upward-right so Piccolo's spiral drill clears Frieza completely!
-      this.rosterPiccoloBeam.lookAt(origin.x + 0.65, origin.y + 0.46, origin.z + 0.55);
+      this.rosterPiccoloBeam.visible = true;
+      const ph = piccoloView?.getBoneWorldPos('Hand.L', this._tmpBoneA) || piccoloView?.getBoneWorldPos('Hand.R', this._tmpBoneA);
+      if (ph) {
+        this._tmpRosterPos.set(ph.x + 0.02, ph.y + 0.05, ph.z + 0.08);
+      } else {
+        this._tmpRosterPos.set(piccoloPos.x + 0.14, piccoloPos.y + 1.38, piccoloPos.z + 0.34);
+      }
+      this.rosterPiccoloBeam.position.copy(this._tmpRosterPos);
+      this.rosterPiccoloBeam.lookAt(this._tmpRosterPos.x + 0.65, this._tmpRosterPos.y + 0.46, this._tmpRosterPos.z + 0.55);
       if (camera) this.rosterPiccoloFlare.lookAt(camera.position);
+    } else {
+      this.rosterPiccoloBeam.visible = false;
     }
     if (friezaPos || friezaView) {
-      // Anchor Death Beam directly to Frieza's outstretched LEFT fingertip bone (HandL, matching Plate 05!)
-      const fh = friezaView?.getBoneWorldPos('Hand.L') || friezaView?.getBoneWorldPos('Hand.R');
-      const origin = fh
-        ? fh.clone().add(new THREE.Vector3(0.06, 0.02, 0.04))
-        : new THREE.Vector3(friezaPos.x + 0.36, friezaPos.y + 1.12, friezaPos.z + 0.24);
-      this.rosterFriezaBeam.position.copy(origin);
-      this.rosterFriezaBeam.lookAt(origin.x + 1.30, origin.y + 0.32, origin.z + 0.36);
+      this.rosterFriezaBeam.visible = true;
+      const fh = friezaView?.getBoneWorldPos('Hand.L', this._tmpBoneA) || friezaView?.getBoneWorldPos('Hand.R', this._tmpBoneA);
+      if (fh) {
+        this._tmpRosterPos.set(fh.x + 0.06, fh.y + 0.02, fh.z + 0.04);
+      } else {
+        this._tmpRosterPos.set(friezaPos.x + 0.36, friezaPos.y + 1.12, friezaPos.z + 0.24);
+      }
+      this.rosterFriezaBeam.position.copy(this._tmpRosterPos);
+      this.rosterFriezaBeam.lookAt(this._tmpRosterPos.x + 1.30, this._tmpRosterPos.y + 0.32, this._tmpRosterPos.z + 0.36);
       if (camera) this.rosterFriezaFlare.lookAt(camera.position);
+    } else {
+      this.rosterFriezaBeam.visible = false;
     }
   }
 
@@ -881,9 +990,12 @@ export class DBZCombatVFX {
     this.speedLines.clear();
     this.bossTelegraphRig?.clear?.();
     this.shenronSurgeRig?.clear?.();
+    this.perfectBarrierPool?.clear?.();
+    this.dramaticFinishRig?.clear?.();
     this.renderPipe?.clearImpactFrame?.();
     this._trenchCooldown[0] = 0;
     this._trenchCooldown[1] = 0;
+    this._trenchCooldown[2] = 0;
     this._meleeClashSparkTimer = 0;
     for (const bv of this.beamViews) bv.group.visible = false;
     for (const m of this.kiOrbMeshes) m.group.visible = false;
@@ -921,34 +1033,63 @@ export class DBZCombatVFX {
   }
 
   /**
-   * Pre-compiles all pooled hidden VFX GLSL shaders once so the first Ultimate/Explosion
-   * never triggers a synchronous ANGLE HLSL shader-compile frame hitch!
+   * Pre-compiles ALL pooled hidden VFX/hazard GLSL shaders AND uploads every pre-allocated
+   * geometry to WebGLGeometries once at boot via a tiny 4x4 offscreen pass so:
+   *  (a) first Ultimate/Explosion/Hazard never triggers a synchronous shader-compile hitch, and
+   *  (b) `renderer.info.memory.geometries` stays strictly constant (delta === 0) across 100 restarts!
    */
   prewarmShaders(renderer, camera) {
     if (!renderer || !camera || !this.scene || this._shadersPrewarmed) return false;
     this._shadersPrewarmed = true;
     const prevVis = [];
+    const prevFrustum = [];
+    const prevInstCount = [];
     this.scene.traverse((obj) => {
-      if (!obj || obj.visible) return;
+      if (!obj) return;
       const nm = String(obj.name || '');
       if (/^(UCX|UBX|USP|UCP)_/i.test(nm) || obj.userData?.isCollider) return;
-      if (obj.userData?.isVFX || obj.isGroup || obj.isMesh || obj.isPoints) {
+      if (!obj.visible && (obj.userData?.isVFX || obj.isGroup || obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite)) {
         prevVis.push(obj);
         obj.visible = true;
       }
+      if ((obj.isMesh || obj.isPoints || obj.isLine || obj.isSprite) && obj.frustumCulled) {
+        prevFrustum.push(obj);
+        obj.frustumCulled = false;
+      }
+      if (obj.isInstancedMesh && obj.count === 0) {
+        prevInstCount.push(obj);
+        obj.count = 1;
+      }
     });
+    let warmRT = null;
+    const prevTarget = renderer.getRenderTarget();
     try {
       renderer.compile(this.scene, camera);
+      // Render 1 tiny 4x4 offscreen pass so WebGLGeometries registers every pre-allocated pooled VBO/VAO at boot!
+      warmRT = new THREE.WebGLRenderTarget(4, 4, { depthBuffer: true, stencilBuffer: false });
+      renderer.setRenderTarget(warmRT);
+      renderer.render(this.scene, camera);
+      renderer.setRenderTarget(prevTarget);
     } catch (_) {
+      try { renderer.setRenderTarget(prevTarget); } catch (__) {}
     } finally {
+      if (warmRT) {
+        try { warmRT.dispose(); } catch (_) {}
+      }
+      for (let i = 0; i < prevInstCount.length; i++) {
+        prevInstCount[i].count = 0;
+      }
       for (let i = 0; i < prevVis.length; i++) {
         prevVis[i].visible = false;
+      }
+      for (let i = 0; i < prevFrustum.length; i++) {
+        prevFrustum[i].frustumCulled = true;
       }
     }
     return true;
   }
 
-  _triggerImpact(durationMs = 85, style = 'bw_gold', pipeOverride = null) {
+  _triggerImpact(durationMs = 54, style = 'bw_gold', pipeOverride = null) {
     if (this.reducedFlash) return;
     const p = pipeOverride || this.renderPipe;
     if (p && typeof p.triggerImpactFrame === 'function') {
@@ -956,8 +1097,41 @@ export class DBZCombatVFX {
     }
   }
 
+  /**
+   * v17.0 Dramatic Finish Monumental Sky-Beam & Planetary Explosion Spectacle!
+   * Strictly honors `reducedFlash` (scales flare & suppresses full-screen manga strobe).
+   */
+  triggerDramaticFinishVfx(pos, {
+    beamHex = '#38bdf8',
+    accentHex = '#fde047',
+    durationSec = 2.4,
+    camera = null,
+    cameraRig = null,
+    worldZones = null,
+    renderPipe = null,
+  } = {}) {
+    const p = pos || { x: 0, y: 1.5, z: 0 };
+    this.dramaticFinishRig?.trigger?.(p, {
+      beamHex,
+      accentHex,
+      durationSec,
+      reducedFlash: this.reducedFlash,
+    });
+    this.explosionDomes.spawn(p, { hex: accentHex, radius: 13.5, durationSec: 0.72 });
+    this.refractionPool.spawn(p, { hex: beamHex, maxRadius: 18.0, durationSec: 0.64 });
+    this.pool.spawnShockwaveRing(p, { hex: accentHex, maxRadius: 26.0, durationSec: 0.68 });
+    this.pool.spawnImpactFlare(p, camera, { hex: '#ffffff', scale: 11.5, durationSec: 0.45 });
+    this.pool.spawnBurst(p, { hex: beamHex, count: 120, speed: 32, lifeSec: 0.90, gravity: 6.0 });
+    this.velocitySparks.spawn(p, { hex: accentHex, count: 68, speed: 38, lifeSec: 0.56, gravity: 2.0 });
+    this.dustPool.spawn(p, { count: 18, colorHex: '#d4a678', spread: 6.0, scale: 5.4, speed: 11.0, life: 1.35 });
+    this.speedLines.trigger({ hex: accentHex, durationMs: 200 });
+    if (worldZones) worldZones.spawnImpactCrater(p, 9.5);
+    this._triggerImpact(92, 'dramatic_finish', renderPipe);
+    if (cameraRig) cameraRig.addTrauma(1.0);
+  }
+
   handleSimEvents(events, fighters, fighterViews, audio, cameraRig, worldZones, camera = null, renderPipe = null) {
-    const slotCh = (slot) => (slot === 0 ? 'slot0' : 'slot1');
+    const slotCh = (slot) => (slot === 0 ? 'slot0' : slot === 2 ? 'slot2' : 'slot1');
     const fighterAt = (slot) => fighters?.[slot] || fighters?.[0];
 
     for (const ev of events) {
@@ -1055,10 +1229,19 @@ export class DBZCombatVFX {
         this.refractionPool.spawn(ev.pos, { hex: ev.colorHex || '#38bdf8', dir: f?.facingDir, maxRadius: 5.8, durationSec: 0.28, machCone: true });
         if (cameraRig) cameraRig.addTrauma(0.18);
         if (audio) audio.playDBZEvent('dragon_dash_start', ev.pos, { intensity: 0.94 });
-      } else if (ev.type === 'sparking_overdrive') {
-        this.pool.spawnShockwaveRing(ev.pos, { hex: '#fde047', maxRadius: 9.0, durationSec: 0.42 });
-        if (cameraRig) cameraRig.addTrauma(0.45);
-        if (audio) audio.playDBZEvent('sparking_overdrive', ev.pos, { intensity: 1.0 });
+      } else if (ev.type === 'sparking_overdrive' || ev.type === 'sparking_ignite') {
+        const p = ev.pos || fighterAt(ev.slot)?.pos || { x: 0, y: 1.5, z: 0 };
+        const col = ev.colorHex || '#fde047';
+        this.explosionDomes.spawn(p, { hex: col, radius: 7.4, durationSec: 0.50 });
+        this.refractionPool.spawn(p, { hex: '#ff9e00', maxRadius: 12.5, durationSec: 0.44 });
+        this.pool.spawnShockwaveRing(p, { hex: col, maxRadius: 12.0, durationSec: 0.46 });
+        this.pool.spawnImpactFlare({ x: p.x, y: p.y + 1.1, z: p.z }, camera, { hex: '#ffffff', scale: 6.8, durationSec: 0.30 });
+        this.velocitySparks.spawn(p, { hex: '#fef08a', count: 44, speed: 28, lifeSec: 0.42, gravity: 4.0 });
+        this.dustPool.spawn(p, { count: 12, scale: 3.6, speed: 9.0, life: 0.90 });
+        this.speedLines.trigger({ hex: col, durationMs: 175 });
+        this._triggerImpact(64, 'bw_gold', renderPipe);
+        if (cameraRig) cameraRig.addTrauma(0.62);
+        if (audio) audio.playDBZEvent('sparking_ignite', p, { intensity: 1.10 });
       } else if (ev.type === 'z_vanish') {
         const f = fighterAt(ev.slot);
         if (ev.departPos) {
@@ -1076,18 +1259,27 @@ export class DBZCombatVFX {
             audio.playVoice?.(slotCh(ev.slot), f.fighterId, (ev.chain || 1) <= 1 ? 'vanish' : 'kiai');
           }
         }
-      } else if (ev.type === 'super_saiyan_transform') {
+      } else if (ev.type === 'super_saiyan_transform' || ev.type === 'transform_tier_up') {
         const f = fighterAt(ev.slot);
         const fid = ev.fighterId || f?.fighterId || 'goku';
-        this.explosionDomes.spawn(ev.pos, { hex: ev.auraHex || '#fbbf24', radius: 6.2, durationSec: 0.48 });
-        this.pool.spawnShockwaveRing(ev.pos, { hex: ev.auraHex || '#fbbf24', maxRadius: 8.5, durationSec: 0.46 });
-        this.pool.spawnImpactFlare({ x: ev.pos.x, y: ev.pos.y + 1.2, z: ev.pos.z }, camera, { hex: '#fef08a', scale: 5.2, durationSec: 0.36 });
-        this.pool.spawnBurst(ev.pos, { hex: ev.auraHex || '#fbbf24', count: 90, speed: 26, lifeSec: 0.7, gravity: 5.0 });
-        this.dustPool.spawn(ev.pos, { count: 12, scale: 3.6, speed: 8.5, life: 0.95 });
-        this._triggerImpact(85, 'bw_gold', renderPipe);
-        if (cameraRig) cameraRig.addTrauma(0.8);
+        const tier = Number(ev.tier ?? f?.transformTier ?? 1);
+        const isCell = fid === 'cell';
+        const auraCol = ev.auraHex || (isCell ? '#22c55e' : tier >= 2 ? '#fde047' : '#fbbf24');
+        const sparkCol = isCell ? '#bef264' : tier >= 2 ? '#38bdf8' : '#fef08a';
+        const p = ev.pos || f?.pos || { x: 0, y: 1.0, z: 0 };
+        this.explosionDomes.spawn(p, { hex: auraCol, radius: tier >= 2 ? 8.2 : 6.2, durationSec: 0.54 });
+        this.refractionPool.spawn(p, { hex: sparkCol, maxRadius: tier >= 2 ? 14.0 : 10.0, durationSec: 0.46 });
+        this.pool.spawnShockwaveRing(p, { hex: auraCol, maxRadius: tier >= 2 ? 12.5 : 8.8, durationSec: 0.48 });
+        this.pool.spawnImpactFlare({ x: p.x, y: p.y + 1.2, z: p.z }, camera, { hex: '#fef08a', scale: tier >= 2 ? 7.2 : 5.2, durationSec: 0.36 });
+        this.pool.spawnBurst(p, { hex: auraCol, count: tier >= 2 ? 110 : 88, speed: 28, lifeSec: 0.72, gravity: 5.5 });
+        this.velocitySparks.spawn(p, { hex: sparkCol, count: tier >= 2 ? 48 : 28, speed: 30, lifeSec: 0.42, gravity: 3.0 });
+        this.dustPool.spawn(p, { count: 14, scale: 3.8, speed: 9.0, life: 1.0 });
+        this.speedLines.trigger({ hex: auraCol, durationMs: 185 });
+        this._triggerImpact(tier >= 2 ? 78 : 62, isCell ? 'bw_emerald' : 'bw_gold', renderPipe);
+        if (fighterViews?.[ev.slot]?.setTransformTier) fighterViews[ev.slot].setTransformTier(tier);
+        if (cameraRig) cameraRig.addTrauma(tier >= 2 ? 0.92 : 0.78);
         if (audio) {
-          audio.playDBZEvent('super_saiyan_transform', ev.pos, { intensity: 1.12 });
+          audio.playDBZEvent(tier >= 2 ? 'transform_tier2' : 'super_saiyan_transform', p, { intensity: 1.14 });
           audio.playVoice?.(slotCh(ev.slot), fid, 'awaken');
         }
       } else if (ev.type === 'formation_damaged') {
@@ -1217,17 +1409,22 @@ export class DBZCombatVFX {
             audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit');
           }
         }
-      } else if (ev.type === 'dragon_pursuit_start') {
+      } else if (ev.type === 'dragon_pursuit_start' || ev.type === 'dragon_homing_chase') {
         const f = fighterAt(ev.slot);
         const fid = ev.fighterId || f?.fighterId || 'goku';
         const col = ev.colorHex || '#38bdf8';
-        this.refractionPool.spawn(ev.pos, { hex: col, dir: ev.dir, maxRadius: 7.4, durationSec: 0.34, machCone: true });
-        this.velocitySparks.spawn(ev.pos, { hex: '#bae6fd', count: 24, speed: 26, dir: ev.dir, lifeSec: 0.28 });
-        this.pool.spawnShockwaveRing(ev.pos, { hex: col, maxRadius: 6.4, durationSec: 0.28 });
-        this.speedLines.trigger({ hex: col, durationMs: 145 });
-        if (cameraRig) cameraRig.addTrauma(0.30);
+        const p = ev.pos || f?.pos;
+        if (p) {
+          this.shunkanPool.spawn(p, camera);
+          this.refractionPool.spawn(p, { hex: col, dir: ev.dir || f?.facingDir, maxRadius: 7.8, durationSec: 0.34, machCone: true });
+          this.velocitySparks.spawn(p, { hex: '#fde047', count: 28, speed: 28, dir: ev.dir, lifeSec: 0.28 });
+          this.pool.spawnShockwaveRing(p, { hex: col, maxRadius: 6.8, durationSec: 0.28 });
+          this.pool.spawnShockwaveRing(p, { hex: '#fde047', maxRadius: 4.8, durationSec: 0.22 });
+          this.speedLines.trigger({ hex: col, durationMs: 145 });
+        }
+        if (cameraRig) cameraRig.addTrauma(0.32);
         if (audio) {
-          audio.playDBZEvent('dragon_pursuit_launch', ev.pos, { chain: ev.chain || 1, intensity: 1.02 });
+          audio.playDBZEvent('dragon_pursuit_launch', p, { chain: ev.chain || ev.chaseChainCount || 1, intensity: 1.04 });
           audio.playVoice?.(slotCh(ev.slot), fid, 'pursuit');
         }
       } else if (ev.type === 'melee_clash_started') {
@@ -1338,6 +1535,7 @@ export class DBZCombatVFX {
         this.pool.spawnShockwaveRing(ev.pos, { hex: col, maxRadius: 10.5, durationSec: 0.38 });
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: '#ffffff', scale: 6.8, durationSec: 0.28 });
         this.speedLines.trigger({ hex: col, durationMs: 185 });
+        this._triggerImpact(66, 'bw_crimson', renderPipe);
         if (ev.victimSlot !== undefined && fighterViews?.[ev.victimSlot]) fighterViews[ev.victimSlot].triggerHitFlash();
         if (cameraRig) cameraRig.addTrauma(0.82);
         if (audio) {
@@ -1564,6 +1762,82 @@ export class DBZCombatVFX {
           if (cameraRig) cameraRig.addTrauma(isTele ? 0.15 : 0.38);
           if (audio && !isTele) audio.playDBZEvent('hazard_gravity_pulse', p, { intensity: 0.98 });
         }
+      } else if (ev.type === 'hazard_spire_shockwave' || ev.type === 'hazard_conduit_surge') {
+        const p = ev.pos;
+        const isTele = ev.phase === 'telegraph';
+        const isConduit = ev.type === 'hazard_conduit_surge';
+        if (p) {
+          if (isTele) {
+            this.pool.spawnShockwaveRing(p, { hex: isConduit ? '#f59e0b' : '#22d3ee', maxRadius: 6.2, durationSec: 0.34 });
+          } else {
+            this.refractionPool.spawn(p, { hex: '#38bdf8', maxRadius: 10.5, durationSec: 0.42 });
+            this.pool.spawnShockwaveRing(p, { hex: isConduit ? '#38bdf8' : '#22d3ee', maxRadius: 11.0, durationSec: 0.40 });
+            this.velocitySparks.spawn(p, { hex: isConduit ? '#fde047' : '#7dd3fc', count: 30, speed: 26, lifeSec: 0.36, gravity: -4.0 });
+          }
+        }
+        if (cameraRig) cameraRig.addTrauma(isTele ? 0.14 : 0.48);
+        if (audio && !isTele) audio.playDBZEvent('hazard_lava_geyser', p, { intensity: 1.0 });
+      } else if (ev.type === 'perfect_barrier' || ev.type === 'cell_barrier') {
+        const p = ev.pos || fighterAt(ev.slot)?.pos || { x: 0, y: 1.2, z: 0 };
+        this.perfectBarrierPool.spawn(p, {
+          outerHex: ev.colorHex || '#22c55e',
+          coreHex: '#fde047',
+          radius: ev.radius || 4.0,
+          durationSec: ev.durationSec || 0.78,
+        });
+        this.pool.spawnShockwaveRing(p, { hex: '#4ade80', maxRadius: 8.6, durationSec: 0.38 });
+        this.velocitySparks.spawn(p, { hex: '#bef264', count: 32, speed: 24, lifeSec: 0.34 });
+        if (cameraRig) cameraRig.addTrauma(0.45);
+        if (audio) audio.playDBZEvent('super_perception_parry', p, { intensity: 1.08 });
+      } else if (ev.type === 'cell_jr_swarm') {
+        const p = ev.pos || fighterAt(ev.slot ?? 1)?.pos || { x: 0, y: 3.0, z: 0 };
+        this.perfectBarrierPool.spawn(p, { outerHex: '#22c55e', coreHex: '#38bdf8', radius: 4.4, durationSec: 0.62 });
+        this.pool.spawnShockwaveRing(p, { hex: '#38bdf8', maxRadius: 11.5, durationSec: 0.44 });
+        this.velocitySparks.spawn(p, { hex: '#4ade80', count: 36, speed: 26, lifeSec: 0.38 });
+        if (cameraRig) cameraRig.addTrauma(0.48);
+        if (audio) audio.playDBZEvent('boss_phase_shift', p, { intensity: 1.02 });
+      } else if (ev.type === 'solar_kamehameha_clash') {
+        const p = ev.pos || fighterAt(ev.slot ?? 1)?.pos || { x: 0, y: 4.0, z: 0 };
+        this.explosionDomes.spawn(p, { hex: '#22c55e', radius: 9.8, durationSec: 0.56 });
+        this.refractionPool.spawn(p, { hex: '#38bdf8', maxRadius: 15.0, durationSec: 0.48 });
+        this.pool.spawnShockwaveRing(p, { hex: '#fde047', maxRadius: 18.0, durationSec: 0.50 });
+        this.velocitySparks.spawn(p, { hex: '#4ade80', count: 48, speed: 32, lifeSec: 0.44 });
+        this.speedLines.trigger({ hex: '#38bdf8', durationMs: 185 });
+        this._triggerImpact(74, 'bw_cyan', renderPipe);
+        if (cameraRig) cameraRig.addTrauma(0.84);
+        if (audio) audio.playDBZEvent('cell_solar_kamehameha', p, { intensity: 1.15 });
+      } else if (ev.type === 'tile_shatter') {
+        const p = ev.pos || { x: 0, y: 2.0, z: 0 };
+        this.pool.spawnShockwaveRing(p, { hex: '#e7e5e4', maxRadius: 7.5, durationSec: 0.36 });
+        this.pool.spawnBurst(p, { hex: '#d6d3d1', count: 38, speed: 18, lifeSec: 0.56, gravity: -19.0 });
+        this.dustPool.spawn(p, { count: 9, colorHex: '#d6cfc2', spread: 2.8, scale: 3.0, speed: 6.5, life: 0.85 });
+        if (worldZones) worldZones.spawnImpactCrater(p, 3.2);
+        if (cameraRig) cameraRig.addTrauma(0.46);
+        if (audio) audio.playDBZEvent('tile_shatter_marble', p, { intensity: 1.0 });
+      } else if (ev.type === 'building_collapse') {
+        const p = ev.pos || { x: 0, y: 2.0, z: 0 };
+        this.explosionDomes.spawn(p, { hex: '#f97316', radius: 8.4, durationSec: 0.52 });
+        this.pool.spawnShockwaveRing(p, { hex: '#fb923c', maxRadius: 14.0, durationSec: 0.48 });
+        this.pool.spawnBurst(p, { hex: '#78716c', count: 64, speed: 22, lifeSec: 0.72, gravity: -20.0 });
+        this.velocitySparks.spawn(p, { hex: '#fbbf24', count: 28, speed: 24, lifeSec: 0.38 });
+        this.dustPool.spawn(p, { count: 16, colorHex: '#7c6f64', spread: 4.5, scale: 4.8, speed: 8.5, life: 1.2 });
+        if (worldZones) worldZones.spawnImpactCrater(p, 5.4);
+        if (cameraRig) cameraRig.addTrauma(0.74);
+        if (audio) audio.playDBZEvent('building_debris_crash', p, { intensity: 1.10 });
+      } else if (ev.type === 'dramatic_finish_start' || ev.type === 'dramatic_finish') {
+        const p = ev.pos || fighterAt(ev.victimSlot ?? ev.loserSlot ?? 1)?.pos || { x: 0, y: 2.0, z: 0 };
+        const winner = fighterAt(ev.winnerSlot ?? ev.slot ?? 0);
+        const wDef = winner ? getFighterDef(winner.fighterId) : null;
+        this.triggerDramaticFinishVfx(p, {
+          beamHex: ev.beamHex || wDef?.awakenedBeamHex || '#38bdf8',
+          accentHex: ev.accentHex || '#fde047',
+          durationSec: 2.6,
+          camera,
+          cameraRig,
+          worldZones,
+          renderPipe,
+        });
+        if (audio) audio.playDBZEvent('dramatic_finish_boom', p, { intensity: 1.2 });
       }
     }
   }
@@ -1579,17 +1853,39 @@ export class DBZCombatVFX {
     this.scorchedTrenchPool.update(dt);
     this.bossTelegraphRig?.update?.(sim, this._elapsed, fighterViews);
     this.shenronSurgeRig?.update?.(dt, this._elapsed);
+    this.perfectBarrierPool?.update?.(dt, this._elapsed);
+    this.dramaticFinishRig?.update?.(dt, this._elapsed, camera);
     this._trenchCooldown[0] = Math.max(0, this._trenchCooldown[0] - dt);
     this._trenchCooldown[1] = Math.max(0, this._trenchCooldown[1] - dt);
+    this._trenchCooldown[2] = Math.max(0, this._trenchCooldown[2] - dt);
 
-    // 1. Update 3D Volumetric Flame Ki Auras, Volumetric Lightning Ribbons, Twin Pursuit Slipstreams & Bone-Anchored Limb Trails
-    for (let i = 0; i < 2; i++) {
+    // 1. Update 4-Layer Volumetric Plasma Ki Auras, Volumetric Lightning Ribbons, Twin Pursuit Slipstreams & Bone-Anchored Limb Trails (2 or 3 Co-Op Raid fighters!)
+    const activeFighterCount = Math.min(this.fighterFx.length, sim?.fighters?.length || 0);
+    for (let i = activeFighterCount; i < this.fighterFx.length; i++) {
+      const unusedFx = this.fighterFx[i];
+      unusedFx.animeAura.setActive(false);
+      unusedFx.lightning.group.visible = false;
+      unusedFx.chargeOrb.visible = false;
+      unusedFx.pebblesGrp.visible = false;
+      unusedFx.auraLight.intensity = 0;
+      unusedFx.trail.mesh.visible = false;
+      unusedFx.meleeTrail.mesh.visible = false;
+      unusedFx.pursuitTrailL.mesh.visible = false;
+      unusedFx.pursuitTrailR.mesh.visible = false;
+    }
+
+    for (let i = 0; i < activeFighterCount; i++) {
       const f = sim.fighters[i];
+      if (!f) continue;
       const fx = this.fighterFx[i];
       const def = getFighterDef(f.fighterId);
       const fv = fighterViews?.[i];
 
       const isKo = f.state === 'ko' || f.hp <= 0;
+      const isSparking = Boolean(f.sparkingActive || f.sparkingMode);
+      const transformTier = Number.isFinite(f.transformTier)
+        ? f.transformTier
+        : (f.isAwakened ? (f.fighterId === 'gohan' || f.fighterId === 'cell' ? 2 : 1) : 0);
       const hasShenronSurge = Boolean(sim?.dragonBalls?.surgeTicks && (sim.dragonBalls.surgeTicks[i] || 0) > 0);
       const auraActive =
         !isKo &&
@@ -1603,7 +1899,8 @@ export class DBZCombatVFX {
           f.state === 'beam_charge' ||
           f.state === 'beam_clash' ||
           f.isAwakened ||
-          f.sparkingMode ||
+          transformTier >= 1 ||
+          isSparking ||
           hasShenronSurge);
 
       const intense =
@@ -1612,40 +1909,62 @@ export class DBZCombatVFX {
         f.state === 'beam_clash' ||
         f.state === 'melee_clash' ||
         f.state === 'revenge_counter' ||
-        f.sparkingMode ||
+        isSparking ||
+        transformTier >= 2 ||
         hasShenronSurge;
+      const isCell = f.fighterId === 'cell';
       const outerHex = hasShenronSurge
         ? '#34d399'
-        : f.isAwakened
-          ? (def.awakenedAuraHex || '#ff9e00')
-          : f.sparkingMode
-            ? '#ff9e00'
-            : (def.auraHex || '#38bdf8');
-      const innerHex = hasShenronSurge ? '#fef08a' : f.isAwakened ? '#fcd34d' : (f.fighterId === 'frieza' ? '#fce7f3' : '#e0f2fe');
+        : isCell
+          ? (transformTier >= 2 || f.isAwakened ? '#4ade80' : '#22c55e')
+          : f.isAwakened || transformTier >= 1
+            ? (def.awakenedAuraHex || '#fbbf24')
+            : isSparking
+              ? '#ff9e00'
+              : (def.auraHex || '#38bdf8');
+      const innerHex = hasShenronSurge
+        ? '#fef08a'
+        : isCell
+          ? '#fef08a'
+          : f.isAwakened || transformTier >= 1
+            ? '#fef08a'
+            : (f.fighterId === 'frieza' ? '#fce7f3' : '#e0f2fe');
+      const bioLightningHex =
+        isCell
+          ? '#bef264'
+          : f.fighterId === 'gohan' && (f.isAwakened || transformTier >= 2)
+            ? '#38bdf8'
+            : transformTier >= 2
+              ? '#7dd3fc'
+              : isSparking
+                ? '#fde047'
+                : (f.fighterId === 'vegeta' ? '#38bdf8' : '#7dd3fc');
 
       fx.animeAura.setActive(auraActive);
       if (auraActive) {
         fx.animeAura.group.position.set(f.pos.x, f.pos.y, f.pos.z);
-        fx.animeAura.setColors(innerHex, outerHex);
-        const sc = intense ? 1.12 : f.isAwakened ? 1.02 : 0.90;
-        fx.animeAura.group.scale.set(sc, sc * (1.0 + Math.sin(this._elapsed * 19) * 0.04), sc);
-        fx.animeAura.update(dt, this._elapsed, intense, camera, f.pos);
+        fx.animeAura.setColors(innerHex, outerHex, bioLightningHex);
+        const sc = isSparking ? 1.16 : intense ? 1.10 : (f.isAwakened || transformTier >= 1) ? 1.02 : 0.90;
+        fx.animeAura.group.scale.set(sc, sc * (1.0 + Math.sin(this._elapsed * 19) * 0.035), sc);
+        this._auraUpdateOpts.transformTier = transformTier;
+        this._auraUpdateOpts.sparking = isSparking;
+        this._auraUpdateOpts.groundY = sampleFloorOrWaterY(sim.zoneId || 'wasteland', f.pos.x, f.pos.z);
+        this._auraUpdateOpts.lightningHex = bioLightningHex;
+        fx.animeAura.update(dt, this._elapsed, intense, camera, f.pos, this._auraUpdateOpts);
 
-        // Place dynamic aura PointLight behind torso (0.95m offset) so 1/r^2 attenuation NEVER explodes inside faces,
-        // while strongly pulsing ground & nearby cliffs during Awakening / Sparking / Shenron Surge!
-        const hasSurge = Boolean(sim?.dragonBalls?.surgeTicks && (sim.dragonBalls.surgeTicks[i] || 0) > 0);
+        // Place dynamic aura PointLight behind torso so 1/r^2 attenuation NEVER explodes inside faces
         const auraPulse = 0.88 + 0.22 * Math.sin(this._elapsed * 18.0 + i * 1.7);
         const lx = camera ? (f.pos.x - (camera.position.x - f.pos.x) * 0.18) : f.pos.x;
         const lz = camera ? (f.pos.z - (camera.position.z - f.pos.z) * 0.18) : (f.pos.z - 0.9);
         fx.auraLight.position.set(lx, f.pos.y + 0.72, lz);
-        fx.auraLight.color.set(hasSurge ? '#34d399' : outerHex);
-        fx.auraLight.distance = (f.sparkingMode || hasSurge) ? 17 : f.isAwakened ? 14.5 : 12;
-        const baseLightInt = hasSurge ? 1.15 : f.sparkingMode ? 1.05 : intense ? 0.78 : f.isAwakened ? 0.62 : 0.30;
+        fx.auraLight.color.set(hasShenronSurge ? '#34d399' : outerHex);
+        fx.auraLight.distance = (isSparking || hasShenronSurge) ? 17 : (f.isAwakened || transformTier >= 1) ? 14.5 : 12;
+        const baseLightInt = hasShenronSurge ? 1.15 : isSparking ? 1.05 : intense ? 0.78 : (f.isAwakened || transformTier >= 1) ? 0.62 : 0.30;
         fx.auraLight.intensity = baseLightInt * auraPulse;
 
-        if ((intense || f.isAwakened) && Math.random() < (intense ? 0.65 : 0.30)) {
+        if ((intense || f.isAwakened || transformTier >= 1) && Math.random() < (intense ? 0.60 : 0.28)) {
           this.pool.spawnBurst(
-            { x: f.pos.x + (Math.random() - 0.5) * 1.6, y: f.pos.y + 0.25, z: f.pos.z + (Math.random() - 0.5) * 1.6 },
+            { x: f.pos.x + (Math.random() - 0.5) * 1.5, y: f.pos.y + 0.25, z: f.pos.z + (Math.random() - 0.5) * 1.5 },
             { hex: outerHex, count: 2, speed: 7.5, lifeSec: 0.38, gravity: 16.0 }
           );
         }
@@ -1653,19 +1972,13 @@ export class DBZCombatVFX {
         fx.auraLight.intensity = 0;
       }
 
-      // Thick Volumetric Jagged Anime Lightning Ribbons (extra electric cyan-gold bio-sparks for SSJ2 Teen Gohan!)
-      const lightningOn = !isKo && (f.isAwakened || f.state === 'ki_charge' || f.state === 'transform' || f.state === 'melee_clash' || f.sparkingMode);
-      const lightningHex =
-        f.fighterId === 'gohan' && f.isAwakened
-          ? '#38bdf8'
-          : f.isAwakened
-            ? '#fef08a'
-            : (f.fighterId === 'vegeta' ? '#38bdf8' : '#7dd3fc');
-      fx.lightning.update(dt, f.pos, lightningHex, lightningOn, camera);
-      if (!isKo && f.fighterId === 'gohan' && f.isAwakened && Math.random() < 0.24) {
+      // Supplementary Volumetric Jagged Anime Lightning Ribbons (SSJ2 / Super Perfect Cell / Ki Charge / Sparking!)
+      const lightningOn = !isKo && (transformTier >= 1 || f.isAwakened || f.state === 'ki_charge' || f.state === 'transform' || f.state === 'melee_clash' || isSparking);
+      fx.lightning.update(dt, f.pos, bioLightningHex, lightningOn, camera);
+      if (!isKo && (transformTier >= 2 || (f.fighterId === 'gohan' && f.isAwakened) || (isCell && f.isAwakened)) && Math.random() < 0.24) {
         this.velocitySparks.spawn(
           { x: f.pos.x + (Math.random() - 0.5) * 1.1, y: f.pos.y + 0.5 + Math.random() * 1.2, z: f.pos.z + (Math.random() - 0.5) * 1.1 },
-          { hex: '#7dd3fc', count: 3, speed: 12.0, lifeSec: 0.20, gravity: 2.0 }
+          { hex: bioLightningHex, count: 3, speed: 12.0, lifeSec: 0.20, gravity: 2.0 }
         );
       }
 
@@ -1923,6 +2236,7 @@ export class DBZCombatVFX {
       const fid = owner ? owner.fighterId : 'goku';
       const isPiccolo = fid === 'piccolo';
       const isFrieza = fid === 'frieza';
+      const isCell = fid === 'cell';
 
       let origX = b.origin.x;
       let origY = b.origin.y;
@@ -1951,40 +2265,58 @@ export class DBZCombatVFX {
       const len = Math.max(1.0, Math.hypot(endX - origX, endY - origY, endZ - origZ));
       const pulse = 1.0 + Math.sin(this._elapsed * 34) * 0.14;
 
-      const coreWidth = isFrieza ? b.radius * 0.36 : isPiccolo ? b.radius * 0.42 : b.radius * 0.72;
-      const sheathWidth = isFrieza ? b.radius * 0.72 : isPiccolo ? b.radius * 0.65 : b.radius * 1.28;
+      const beamHex = isCell ? (b.beamHex || '#22c55e') : b.beamHex;
+      const coreWidth = isFrieza ? b.radius * 0.36 : isPiccolo ? b.radius * 0.68 : isCell ? b.radius * 0.96 : b.radius * 0.76;
+      const innerCoreW = isPiccolo ? b.radius * 0.52 : isCell ? b.radius * 0.64 : coreWidth * 0.60;
+      const sheathWidth = isFrieza ? b.radius * 0.72 : isPiccolo ? b.radius * 0.78 : isCell ? b.radius * 1.62 : b.radius * 1.32;
 
       bv.core.scale.set(coreWidth * pulse, coreWidth * pulse, len);
+      bv.coreMat.color.set(isCell ? '#dcfce7' : isPiccolo ? '#fef08a' : '#e0f2fe');
+      bv.innerCore.scale.set(innerCoreW * pulse, innerCoreW * pulse, len);
       bv.sheath.scale.set(sheathWidth * pulse, sheathWidth * pulse, len);
       bv.sheathMat.uniforms.uTime.value = this._elapsed;
-      bv.sheathMat.uniforms.uColor.value.set(b.beamHex);
+      bv.sheathMat.uniforms.uColor.value.set(beamHex);
 
-      bv.helixMesh.visible = isPiccolo;
+      // Piccolo Special Beam Cannon: thick blinding plasma core inside TWIN counter-wound 3D helices!
+      // Perfect Cell Solar Kamehameha: colossal emerald-gold wave wrapped in surging golden energy helices!
+      const showTwinHelix = isPiccolo || isCell;
+      bv.helixMesh.visible = showTwinHelix;
+      bv.helixMeshB.visible = showTwinHelix;
       if (isPiccolo) {
-        bv.helixMesh.scale.set(b.radius * 1.15, b.radius * 1.15, len);
-        bv.helixMesh.rotation.z = this._elapsed * 18.0;
+        bv.helixMesh.scale.set(b.radius * 1.18, b.radius * 1.18, len);
+        bv.helixMesh.rotation.z = this._elapsed * 20.0;
         bv.helixMat.color.set('#d946ef');
+        bv.helixMeshB.scale.set(b.radius * 1.14, b.radius * 1.14, len);
+        bv.helixMeshB.rotation.z = this._elapsed * 20.0 + Math.PI;
+        bv.helixMatB.color.set('#fde047');
+      } else if (isCell) {
+        bv.helixMesh.scale.set(b.radius * 1.55, b.radius * 1.55, len);
+        bv.helixMesh.rotation.z = this._elapsed * 14.0;
+        bv.helixMat.color.set('#4ade80');
+        bv.helixMeshB.scale.set(b.radius * 1.48, b.radius * 1.48, len);
+        bv.helixMeshB.rotation.z = -this._elapsed * 12.0 + Math.PI;
+        bv.helixMatB.color.set('#fde047');
       }
 
-      bv.muzzle.scale.setScalar(b.radius * (isFrieza ? 0.52 : 0.68) * pulse);
+      bv.muzzle.scale.setScalar(b.radius * (isFrieza ? 0.52 : isCell ? 0.94 : isPiccolo ? 0.78 : 0.72) * pulse);
       bv.muzzleCone.visible = !isFrieza;
-      bv.muzzleConeMat.color.set(b.beamHex);
-      bv.muzzleCone.scale.set(b.radius * 0.95 * pulse, b.radius * 0.95 * pulse, Math.min(2.8, len * 0.45));
-      bv.muzzleFlareMat.color.set(b.beamHex);
+      bv.muzzleConeMat.color.set(beamHex);
+      bv.muzzleCone.scale.set(b.radius * (isCell ? 1.25 : 0.98) * pulse, b.radius * (isCell ? 1.25 : 0.98) * pulse, Math.min(3.2, len * 0.45));
+      bv.muzzleFlareMat.color.set(isPiccolo ? '#fde047' : beamHex);
       bv.muzzleFlare.rotation.z = this._elapsed * 8.5;
-      bv.muzzleFlare.scale.setScalar(b.radius * 0.88 * pulse);
+      bv.muzzleFlare.scale.setScalar(b.radius * (isCell ? 1.25 : isPiccolo ? 1.15 : 0.90) * pulse);
 
       for (const r of bv.beamRings) {
         const prog = (this._elapsed * 3.0 + r.phase) % 1.0;
         r.mesh.position.set(0, 0, prog * len);
-        const rScale = b.radius * (isFrieza ? 0.65 : 0.92 + Math.sin(prog * Math.PI) * 0.78);
+        const rScale = b.radius * (isFrieza ? 0.65 : isCell ? 1.24 + Math.sin(prog * Math.PI) * 0.92 : 0.92 + Math.sin(prog * Math.PI) * 0.78);
         r.mesh.scale.set(rScale, rScale, 1.0);
-        r.mat.color.set(b.beamHex);
-        r.mat.opacity = Math.sin(prog * Math.PI) * 0.82;
+        r.mat.color.set(isCell ? '#fde047' : beamHex);
+        r.mat.opacity = Math.sin(prog * Math.PI) * 0.84;
       }
 
       // Low-altitude grazing Super Beam scorched earth trenches (`beamPos.y <= floorY + 3.2`)!
-      const slotIdx = b.ownerSlot === 1 ? 1 : 0;
+      const slotIdx = b.ownerSlot === 2 ? 2 : b.ownerSlot === 1 ? 1 : 0;
       if (this._trenchCooldown[slotIdx] <= 0 && len > 2.5) {
         const steps = 4;
         for (let s = 1; s <= steps; s++) {

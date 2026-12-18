@@ -50,8 +50,8 @@ test('v15.0 Roster: Future Trunks spawns sword_slash wave & Teen Gohan spawns dr
   assert.ok(sim.kiProjectiles.some((p) => p.ownerSlot === 1 && p.kind === 'spirit_sphere' && p.colorHex === '#facc15'), 'Gohan must spawn golden Soaring Dragon Strike');
 });
 
-test('v15.0 Roster: All 6 warriors have alternate costume definitions, stats, and valid melee reach', () => {
-  assert.equal(FIGHTER_IDS.length, 6);
+test('v15.0 Roster: All 7 warriors have alternate costume definitions, stats, and valid melee reach', () => {
+  assert.equal(FIGHTER_IDS.length, 7);
   for (const id of FIGHTER_IDS) {
     const d = getFighterDef(id);
     assert.ok(Array.isArray(d.altCostumes) && d.altCostumes.length >= 2, `${id} missing 2 costumes`);
@@ -62,8 +62,8 @@ test('v15.0 Roster: All 6 warriors have alternate costume definitions, stats, an
   assert.equal(getFighterDef('gohan').isSSJ2, true, 'Teen Gohan must awaken to SSJ2');
 });
 
-test('v15.0 Arenas: All 4 arenas sample finite elevation and Tournament Ring boundary is accurate', () => {
-  assert.equal(ZONE_IDS.length, 4);
+test('v15.0 Arenas: All 6 arenas sample finite elevation and Tournament Ring boundary is accurate', () => {
+  assert.equal(ZONE_IDS.length, 6);
   for (const z of ZONE_IDS) {
     for (const [x, zz] of [[0, 0], [10, -10], [-25, 25], [80, -60]]) {
       const y = sampleFloorOrWaterY(z, x, zz);
@@ -84,12 +84,12 @@ test('v15.0 Audio: Tournament (162 BPM) & Time Chamber (154 BPM) dual-stem routi
   dir.setMusicState('battle', { zoneId: 'tournament' });
   assert.equal(dir.musicState.activeKey, 'tournament');
   assert.equal(dir.musicState.bpm, 162);
-  assert.equal(dir.musicState.nodes.length, 2);
+  assert.equal(dir.musicState.nodes.length, 4);
 
   dir.setMusicState('battle', { zoneId: 'time_chamber' });
   assert.equal(dir.musicState.activeKey, 'time_chamber');
   assert.equal(dir.musicState.bpm, 154);
-  assert.equal(dir.musicState.nodes.length, 2);
+  assert.equal(dir.musicState.nodes.length, 4);
 
   const captions = [];
   dir.onVoiceCaption = (spk, txt) => captions.push({ spk, txt });
@@ -284,8 +284,8 @@ test('v15.0 TeamBattle: 2v2 and 3v3 bench HP regen and full squad elimination ch
   assert.equal(tb.getAliveCount(0), 0);
 });
 
-test('v15.0 Campaign: All 8 Episode Battle chapters reference valid 6-cast fighters & 4 arenas', () => {
-  assert.equal(CAMPAIGN_CHAPTERS.length, 8);
+test('v15.0 Campaign: All 12 Episode Battle chapters reference valid 7-cast fighters & 6 arenas', () => {
+  assert.equal(CAMPAIGN_CHAPTERS.length, 12);
   for (const ch of CAMPAIGN_CHAPTERS) {
     assert.ok(FIGHTER_IDS.includes(ch.playerFighter), `Invalid playerFighter in ${ch.id}`);
     assert.ok(FIGHTER_IDS.includes(ch.rivalFighter), `Invalid rivalFighter in ${ch.id}`);

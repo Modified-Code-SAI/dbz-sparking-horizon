@@ -131,14 +131,19 @@ export function pointToSegmentDistance(p, a, b) {
 }
 
 export const TOURNAMENT_RING_HALF = 16.5;
+export const CELL_GAMES_RING_HALF = 18.0;
 
 export function isInsideTournamentRing(x = 0, z = 0) {
   return Math.abs(x) <= TOURNAMENT_RING_HALF && Math.abs(z) <= TOURNAMENT_RING_HALF;
 }
 
+export function isInsideCellGamesRing(x = 0, z = 0) {
+  return Math.abs(x) <= CELL_GAMES_RING_HALF && Math.abs(z) <= CELL_GAMES_RING_HALF;
+}
+
 export function getWaterLevel(zoneId = 'wasteland') {
   if (zoneId === 'namek') return 0.4;
-  if (zoneId === 'tournament' || zoneId === 'time_chamber') return -12.0;
+  if (zoneId === 'tournament' || zoneId === 'time_chamber' || zoneId === 'cell_games' || zoneId === 'west_city') return -12.0;
   return -1.6;
 }
 
@@ -168,6 +173,27 @@ export function sampleTerrainHeight(zoneId = 'wasteland', x = 0, z = 0) {
     const sanctDist = Math.hypot(x * 0.72, z + 52.0);
     const sanctTerrace = (1.0 - smoothstep(18.0, 26.0, sanctDist)) * 1.4;
     return sanctTerrace;
+  }
+  if (zoneId === 'cell_games') {
+    // Elevated 36m x 36m carved marble Cell Games tournament ring (y = 2.4m) over canyon basin + jagged outer cliffs
+    const cheb = Math.max(Math.abs(x), Math.abs(z));
+    const marbleRing = (1.0 - smoothstep(17.7, 19.2, cheb)) * 2.4;
+    const valleyMask = smoothstep(24.0, 42.0, r);
+    const valleyUndul =
+      (Math.sin(x * 0.042 + 0.6) * Math.cos(z * 0.038) * 1.45 + Math.sin((x - z) * 0.095) * 0.42) * valleyMask;
+    const outerCliffs = smoothstep(125.0, 214.0, r) * 26.0;
+    return marbleRing + valleyUndul + outerCliffs;
+  }
+  if (zoneId === 'west_city') {
+    // Broad ruined urban avenues & Capsule Corp plaza with shallow blast trenches and rubble perimeter ridges
+    const aveClear = Math.min(Math.abs(x), Math.abs(z));
+    const curbBlend = smoothstep(14.0, 24.0, aveClear) * smoothstep(16.0, 34.0, r);
+    const rubbleMound =
+      (Math.sin(x * 0.055) * Math.cos(z * 0.052) * 1.35 + Math.cos((x + z) * 0.12) * 0.38) * curbBlend;
+    const blastTrench =
+      (1.0 - smoothstep(12.0, 24.0, Math.hypot(x - 28.0, z + 22.0))) * -0.75;
+    const outerRuins = smoothstep(142.0, 218.0, r) * 14.0;
+    return rubbleMound + blastTrench + outerRuins;
   }
   if (zoneId === 'namek') {
     // 5 iconic Namek islands + outer ring islets rising out of emerald sea

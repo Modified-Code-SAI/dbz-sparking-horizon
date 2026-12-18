@@ -1,10 +1,20 @@
 /**
- * Resilient WebRTC DataChannel P2P Transport (v16.0).
- * Supports configurable STUN/TURN iceServers, SDP Offer/Answer + ICE candidate relay
- * (`RTC_OFFER` / `RTC_ANSWER` / `RTC_ICE`) over the active WebSocket relay,
- * and automatic graceful fallback when WebRTC is unavailable or blocked by strict NAT.
- * Pure factory-injectable design so Node unit tests verify full signaling & fallback.
+ * Resilient Dual-Channel WebRTC DataChannel P2P Transport (v17.0).
+ * Opens two DataChannels over a single RTCPeerConnection:
+ *  - `'dbz-inputs'` (`{ ordered: false, maxRetransmits: 0 }`) for zero-jitter 60 Hz rollback inputs
+ *  - `'dbz-ctrl'`   (`{ ordered: true }`) for handshake, 30-tick FNV-1a checksums, RTT ping/pong & Rematch
+ * Gracefully degrades to single-channel WebRTC if only 1 channel opens, or to WS/BC relay if WebRTC fails.
+ * Preserves configurable STUN/TURN iceServers and factory-injectable Node testability.
  */
+
+export const RTC_INPUT_CHANNEL_LABEL = 'dbz-inputs';
+export const RTC_CONTROL_CHANNEL_LABEL = 'dbz-ctrl';
+
+const CONTROL_MESSAGE_TYPES = new Set([
+  'PING', 'PONG', 'CHECKSUM_SYNC', 'REMATCH_READY', 'REMATCH_REQUEST',
+  'REMATCH_REQUESTED', 'REMATCH_START', 'STATE_SNAPSHOT', 'ROOM_SYNC',
+  'HANDSHAKE', 'PEER_LEFT', 'COOP_SYNC',
+]);
 
 export const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -47,12 +57,15 @@ export class WebRTCDataTransport {
     this.peerConnectionFactory = peerConnectionFactory;
 
     this.pc = null;
-    this.channel = null;
+    this.inputChannel = null;
+    this.controlChannel = null;
+    this.channel = null; // Backwards-compatible primary channel alias
     this.role = null; // 'offerer' | 'answerer'
     this.state = 'idle'; // idle | connecting | open | fallback | closed | unsupported
     this._pendingIce = [];
     this._remoteDescSet = false;
     this._timeoutTimer = null;
+    this._lastDualFlag = false;
   }
 
   isSupported() {
@@ -60,15 +73,49 @@ export class WebRTCDataTransport {
     return typeof RTCPeerConnection !== 'undefined';
   }
 
-  isOpen() {
-    return Boolean(this.channel && this.channel.readyState === 'open');
+  isInputChannelOpen() {
+    return Boolean(this.inputChannel && this.inputChannel.readyState === 'open');
   }
 
-  _setState(next, detail = '') {
-    if (this.state === next) return;
+  isControlChannelOpen() {
+    return Boolean(this.controlChannel && this.controlChannel.readyState === 'open');
+  }
+
+  isDualChannelOpen() {
+    return this.isInputChannelOpen() && this.isControlChannelOpen();
+  }
+
+  isOpen() {
+    return this.isInputChannelOpen() || this.isControlChannelOpen();
+  }
+
+  getChannelStatus() {
+    const inputOpen = this.isInputChannelOpen();
+    const controlOpen = this.isControlChannelOpen();
+    return {
+      open: inputOpen || controlOpen,
+      dualChannel: inputOpen && controlOpen,
+      inputOpen,
+      controlOpen,
+      inputLabel: this.inputChannel?.label || RTC_INPUT_CHANNEL_LABEL,
+      controlLabel: this.controlChannel?.label || RTC_CONTROL_CHANNEL_LABEL,
+    };
+  }
+
+  _setState(next, detail = '', { forceNotify = false } = {}) {
+    const dualNow = this.isDualChannelOpen();
+    if (!forceNotify && this.state === next && dualNow === this._lastDualFlag) return;
     this.state = next;
+    this._lastDualFlag = dualNow;
     try {
-      this.onStateChange({ state: next, detail, open: this.isOpen() });
+      this.onStateChange({
+        state: next,
+        detail,
+        open: this.isOpen(),
+        dualChannel: dualNow,
+        inputOpen: this.isInputChannelOpen(),
+        controlOpen: this.isControlChannelOpen(),
+      });
     } catch (_) {}
   }
 
@@ -87,7 +134,7 @@ export class WebRTCDataTransport {
     this.pc = pc;
     this._pendingIce = [];
     this._remoteDescSet = false;
-    this._setState('connecting', 'Negotiating WebRTC DataChannel');
+    this._setState('connecting', 'Negotiating dual-channel WebRTC DataChannels');
 
     pc.onicecandidate = (ev) => {
       if (ev?.candidate) {
@@ -135,18 +182,55 @@ export class WebRTCDataTransport {
     }
   }
 
-  _bindChannel(ch) {
-    this.channel = ch;
-    ch.onopen = () => {
+  _syncPrimaryAlias() {
+    this.channel = this.isInputChannelOpen()
+      ? this.inputChannel
+      : this.isControlChannelOpen()
+        ? this.controlChannel
+        : (this.inputChannel || this.controlChannel || null);
+  }
+
+  _bindChannel(ch, kindHint = null) {
+    const label = String(ch?.label || '');
+    const kind =
+      kindHint ||
+      (label === RTC_CONTROL_CHANNEL_LABEL
+        ? 'ctrl'
+        : label === RTC_INPUT_CHANNEL_LABEL || label === 'dbz_sparking_p2p'
+          ? 'inputs'
+          : !this.inputChannel
+            ? 'inputs'
+            : 'ctrl');
+
+    if (kind === 'ctrl') this.controlChannel = ch;
+    else this.inputChannel = ch;
+    this._syncPrimaryAlias();
+
+    const handleOpen = () => {
       this._clearTimeout();
-      this._setState('open', 'WebRTC P2P DataChannel active');
+      this._syncPrimaryAlias();
+      const dual = this.isDualChannelOpen();
+      this._setState(
+        'open',
+        dual
+          ? 'Dual-channel WebRTC P2P active (dbz-inputs + dbz-ctrl)'
+          : `WebRTC P2P active (${kind === 'ctrl' ? RTC_CONTROL_CHANNEL_LABEL : RTC_INPUT_CHANNEL_LABEL} single-channel)`,
+        { forceNotify: dual && !this._lastDualFlag }
+      );
     };
+
+    ch.onopen = handleOpen;
     ch.onclose = () => {
-      if (this.state !== 'closed') {
-        this._setState('fallback', 'DataChannel closed — using relay');
+      this._syncPrimaryAlias();
+      if (this.state === 'closed') return;
+      if (this.isOpen()) {
+        this._setState('open', 'Single-channel WebRTC fallback active', { forceNotify: true });
+      } else {
+        this._setState('fallback', 'DataChannels closed — using relay');
       }
     };
     ch.onerror = () => {
+      this._syncPrimaryAlias();
       if (this.state !== 'closed' && !this.isOpen()) {
         this._setState('fallback', 'DataChannel error — using relay');
       }
@@ -154,13 +238,10 @@ export class WebRTCDataTransport {
     ch.onmessage = (ev) => {
       try {
         const msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
-        if (msg) this.onMessage(msg);
+        if (msg) this.onMessage(msg, { channel: kind, label: ch.label || label });
       } catch (_) {}
     };
-    if (ch.readyState === 'open') {
-      this._clearTimeout();
-      this._setState('open', 'WebRTC P2P DataChannel active');
-    }
+    if (ch.readyState === 'open') handleOpen();
   }
 
   async startAsOfferer() {
@@ -168,9 +249,16 @@ export class WebRTCDataTransport {
     const pc = this._createPeerConnection();
     if (!pc) return false;
     try {
-      // Unordered zero-retransmit channel gives lowest jitter for 60 Hz rollback inputs
-      const ch = pc.createDataChannel('dbz_sparking_p2p', { ordered: false, maxRetransmits: 0 });
-      this._bindChannel(ch);
+      // 1. Unordered zero-retransmit channel created FIRST for 60 Hz rollback inputs
+      const inputCh = pc.createDataChannel(RTC_INPUT_CHANNEL_LABEL, { ordered: false, maxRetransmits: 0 });
+      this._bindChannel(inputCh, 'inputs');
+      // 2. Reliable ordered channel for handshake, 30-tick checksums, RTT ping/pong & Rematch
+      try {
+        const ctrlCh = pc.createDataChannel(RTC_CONTROL_CHANNEL_LABEL, { ordered: true });
+        if (ctrlCh) this._bindChannel(ctrlCh, 'ctrl');
+      } catch (_) {
+        // Single-channel graceful degradation if peer/mock rejects second channel
+      }
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
       this.sendSignal({ type: 'RTC_OFFER', sdp: offer.sdp || offer, offer });
@@ -241,30 +329,64 @@ export class WebRTCDataTransport {
     return false;
   }
 
-  send(obj) {
-    if (!this.isOpen()) return false;
+  _pickChannel(obj, { channel = 'auto', reliable = undefined } = {}) {
+    const wantCtrl =
+      channel === 'ctrl' ||
+      reliable === true ||
+      (channel === 'auto' && reliable !== false && CONTROL_MESSAGE_TYPES.has(obj?.type));
+
+    if (wantCtrl) {
+      if (this.isControlChannelOpen()) return this.controlChannel;
+      if (this.isInputChannelOpen()) return this.inputChannel; // Graceful 1-channel fallback
+      return null;
+    }
+    if (this.isInputChannelOpen()) return this.inputChannel;
+    if (this.isControlChannelOpen()) return this.controlChannel; // Graceful 1-channel fallback
+    return null;
+  }
+
+  send(obj, opts = {}) {
+    const ch = this._pickChannel(obj, opts);
+    if (!ch) return false;
     try {
-      this.channel.send(JSON.stringify(obj));
+      ch.send(JSON.stringify(obj));
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  /** Sends a 60 Hz input bundle on the fast unordered `'dbz-inputs'` channel (falls back to `'dbz-ctrl'`). */
+  sendInput(obj) {
+    return this.send(obj, { channel: 'inputs', reliable: false });
+  }
+
+  /** Sends handshake, checksum, RTT ping/pong or Rematch signaling on reliable `'dbz-ctrl'` (falls back to `'dbz-inputs'`). */
+  sendControl(obj) {
+    return this.send(obj, { channel: 'ctrl', reliable: true });
+  }
+
+  _disposeChannel(ch) {
+    if (!ch) return;
+    try {
+      ch.onopen = null;
+      ch.onclose = null;
+      ch.onerror = null;
+      ch.onmessage = null;
+      ch.close();
+    } catch (_) {}
+  }
+
   close({ silent = false } = {}) {
     this._clearTimeout();
     this._pendingIce = [];
     this._remoteDescSet = false;
-    if (this.channel) {
-      try {
-        this.channel.onopen = null;
-        this.channel.onclose = null;
-        this.channel.onerror = null;
-        this.channel.onmessage = null;
-        this.channel.close();
-      } catch (_) {}
-      this.channel = null;
-    }
+    this._lastDualFlag = false;
+    this._disposeChannel(this.inputChannel);
+    this._disposeChannel(this.controlChannel);
+    this.inputChannel = null;
+    this.controlChannel = null;
+    this.channel = null;
     if (this.pc) {
       try {
         this.pc.onicecandidate = null;

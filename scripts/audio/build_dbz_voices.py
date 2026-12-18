@@ -25,6 +25,8 @@ Mastering Chain:
 import argparse
 import json
 import os
+# STRICT GPU POLICY: Leave RTX 4090 GPU exclusively for forge-3d (Hunyuan3D); run Kokoro-82M strictly on CPU!
+os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 import subprocess
 import tempfile
 import time
@@ -78,6 +80,9 @@ CHARACTER_SPECS = {
             "low_hp": "I can't lose now! I'm just getting started!",
             "ko": "No, not yet!",
             "victory": "That was an awesome fight! Let's train again soon!",
+            "transform_tier2": "I'm going even further beyond! Super Saiyan Two!",
+            "sparking_mode": "Sparking overdrive! My power is overflowing!",
+            "dramatic_finish": "This ends right now! Full power Kamehameha!",
         },
     },
     "vegeta": {
@@ -116,6 +121,9 @@ CHARACTER_SPECS = {
             "low_hp": "Impossible! I am the Saiyan Prince!",
             "ko": "Impossible!",
             "victory": "Hmph! Know your place, weakling!",
+            "transform_tier2": "Witness Super Vegeta! Feel my ultimate wrath!",
+            "sparking_mode": "Maximum power! Try stopping me now!",
+            "dramatic_finish": "Turn to stardust! Final Flash, obliterate everything!",
         },
     },
     "piccolo": {
@@ -152,6 +160,9 @@ CHARACTER_SPECS = {
             "low_hp": "Focus. I still have power left.",
             "ko": "Not yet!",
             "victory": "Hmph. Your training isn't finished yet.",
+            "transform_tier2": "Limitless Namekian potential, awakened!",
+            "sparking_mode": "My energy is surging to its peak!",
+            "dramatic_finish": "Piercing right through! Maximum Special Beam Cannon!",
         },
     },
     "frieza": {
@@ -188,6 +199,9 @@ CHARACTER_SPECS = {
             "low_hp": "Unforgivable! I will obliterate this planet!",
             "ko": "No! I am Emperor Frieza!",
             "victory": "Ho ho ho! Truly a pathetic display.",
+            "transform_tier2": "Behold the radiant splendor of Golden Frieza!",
+            "sparking_mode": "Marvel at my overwhelming power!",
+            "dramatic_finish": "Disappear along with this miserable world!",
         },
     },
     "trunks": {
@@ -224,6 +238,9 @@ CHARACTER_SPECS = {
             "low_hp": "I have to protect everyone's future!",
             "ko": "No, not yet!",
             "victory": "The future is safe now. Good fight.",
+            "transform_tier2": "Ascending past every limit! Super Trunks, full power!",
+            "sparking_mode": "Burning spirit! Pushing into overdrive!",
+            "dramatic_finish": "For everyone we lost! Shining Sword Finish!",
         },
     },
     "gohan": {
@@ -260,6 +277,50 @@ CHARACTER_SPECS = {
             "low_hp": "I can't give up now! Dad, lend me strength!",
             "ko": "I'm sorry, everyone.",
             "victory": "We did it! That was an incredible match!",
+            "transform_tier2": "No more holding back! Feel the fury of Super Saiyan Two!",
+            "sparking_mode": "Everything I have! Full overdrive!",
+            "dramatic_finish": "Now, Father! Father-Son Kamehameha!",
+        },
+    },
+    "cell": {
+        "lang": "b",
+        "kokoro_voice": "bm_lewis",
+        "speed": 1.01,
+        "low_shelf": (175.0, 2.8),
+        "deess_shelf": (4000.0, -3.2),
+        "high_shelf": (5200.0, -2.5),
+        "max_centroid_hz": 1480.0,
+        "lines": {
+            "select": "Behold perfection. Let the Cell Games begin.",
+            "intro_rival": "How delightful. Show me if you can entertain a perfect being.",
+            "kiai_1": "Hah!",
+            "kiai_2": "Hmph!",
+            "kiai_3": "There!",
+            "kiai_4": "Break!",
+            "heavy_smash": "Know perfection!",
+            "vanish": "Too slow.",
+            "pursuit": "Running already?",
+            "melee_clash": "Amusing effort!",
+            "sway": "How predictable.",
+            "deflect": "Trivial.",
+            "throw": "Out of my sight.",
+            "revenge_counter": "Perfect Barrier!",
+            "ukemi": "Impressive.",
+            "special": "Perfect Barrier! Witness absolute power!",
+            "beam_charge": "Prepare to be erased! Solar Kamehameha!",
+            "beam_fire": "Solar Kamehameha! Fire!",
+            "awaken": "I have returned even stronger. Behold, Super Perfect Cell!",
+            "hit_1": "Ugh!",
+            "hit_2": "Tch!",
+            "hit_3": "Impossible!",
+            "low_hp": "Enough games! I will blow this entire solar system away!",
+            "ko": "No! How could perfection be defeated!",
+            "victory": "Magnificent. Perfection stands victorious once again.",
+            "dramatic_finish": "Perish with this planet! Solar Kamehameha, obliterate them!",
+            "banter_gohan": "Show me that hidden rage, Gohan! Push past your limits!",
+            "banter_goku": "A worthy warm-up, Goku. Now let us fight for real!",
+            "banter_vegeta": "Still clinging to Saiyan pride, Vegeta? How quaint.",
+            "banter_trunks": "Your timeline could not stop me, Trunks, and neither will you.",
         },
     },
     "announcer": {
@@ -268,7 +329,7 @@ CHARACTER_SPECS = {
         "speed": 1.03,
         "low_shelf": (185.0, 2.8),
         "deess_shelf": (4200.0, -2.8),
-        "high_shelf": (6000.0, -4.2),
+        "high_shelf": (5200.0, -2.5),
         "max_centroid_hz": 1440.0,
         "lines": {
             "fight": "Fight!",
@@ -279,6 +340,11 @@ CHARACTER_SPECS = {
             "ko": "Knock Out!",
             "victory": "Victory!",
             "defeat": "Defeated!",
+            "dramatic_finish": "Dramatic Finish!",
+            "sparking_mode": "Sparking Mode!",
+            "cell_games": "Welcome to the Cell Games!",
+            "west_city": "Battle at Ruined West City!",
+            "coop_raid": "Co-Op Raid! Unite and defeat the boss!",
         },
     },
 }
@@ -374,13 +440,15 @@ def process_natural_voice(y, speaker, cue_key, spec):
     # 2. Clean sub-rumble high-pass at 75 Hz
     y = butter_filt(y, 75.0, "high", order=2)
 
-    # 3. Gentle warm studio vocal EQ (low-shelf warmth + soft de-ess + high-shelf roll-off > 6 kHz)
+    # 3. Gentle warm studio vocal EQ (low-shelf warmth + soft de-ess + -2.5 dB @ 5.2 kHz de-harsh shelf)
     lo_f, lo_db = spec["low_shelf"]
     de_f, de_db = spec["deess_shelf"]
     hi_f, hi_db = spec["high_shelf"]
     y = biquad_shelf(y, lo_f, lo_db, slope=0.80, kind="low")
     y = biquad_shelf(y, de_f, de_db, slope=0.72, kind="high")
-    y = biquad_shelf(y, hi_f, hi_db, slope=0.85, kind="high")
+    y = biquad_shelf(y, 5200.0, -2.5, slope=0.80, kind="high")
+    if abs(hi_f - 5200.0) > 100.0:
+        y = biquad_shelf(y, hi_f, hi_db, slope=0.85, kind="high")
 
     # Adaptive de-sibilance safeguard for consonant-heavy short words ("Slash!", "Tsk!", "Perish!")
     # Applies only gentle extra high-shelf warmth if a single cue's centroid exceeds speaker's ceiling.
@@ -457,17 +525,17 @@ def save_ogg(sig, out_path, quality=3):
 
 
 class KokoroVoiceEngine:
-    """Deterministic local Kokoro-82M neural TTS engine for US & British male voice actors."""
+    """Deterministic local Kokoro-82M neural TTS engine on CPU (zero RTX 4090 VRAM conflict)."""
 
     def __init__(self):
         from kokoro import KPipeline
 
         t0 = time.time()
         self.pipelines = {
-            "a": KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M"),
-            "b": KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M"),
+            "a": KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M", device="cpu"),
+            "b": KPipeline(lang_code="b", repo_id="hexgrad/Kokoro-82M", device="cpu"),
         }
-        print(f"[Kokoro-82M] Loaded US ('a') & UK ('b') local neural pipelines in {time.time() - t0:.2f}s")
+        print(f"[Kokoro-82M] Loaded US ('a') & UK ('b') local CPU neural pipelines in {time.time() - t0:.2f}s")
 
     def synth_cue(self, text, lang, voice_name, speed=1.05):
         pipe = self.pipelines[lang]
@@ -481,10 +549,11 @@ class KokoroVoiceEngine:
         return librosa.resample(y24, orig_sr=24000, target_sr=SR)
 
 
-def generate_all_voices(only_speakers=None):
-    engine = KokoroVoiceEngine()
+def generate_all_voices(only_speakers=None, only_missing=False):
+    engine = None
     total_files = 0
     total_bytes = 0
+    skipped = 0
     summary = {}
 
     for speaker, spec in CHARACTER_SPECS.items():
@@ -496,17 +565,22 @@ def generate_all_voices(only_speakers=None):
         t_spk = time.time()
         rmss, peaks, cents = [], [], []
         for cue_key, text in spec["lines"].items():
-            raw_y = engine.synth_cue(
-                text=text,
-                lang=spec["lang"],
-                voice_name=spec["kokoro_voice"],
-                speed=spec["speed"],
-            )
-            processed = process_natural_voice(raw_y, speaker, cue_key, spec)
             out_ogg = os.path.join(spk_dir, f"{cue_key}.ogg")
-            save_ogg(processed, out_ogg, quality=3)
-            total_files += 1
-            total_bytes += os.path.getsize(out_ogg)
+            if only_missing and os.path.isfile(out_ogg) and os.path.getsize(out_ogg) > 512:
+                skipped += 1
+            else:
+                if engine is None:
+                    engine = KokoroVoiceEngine()
+                raw_y = engine.synth_cue(
+                    text=text,
+                    lang=spec["lang"],
+                    voice_name=spec["kokoro_voice"],
+                    speed=spec["speed"],
+                )
+                processed = process_natural_voice(raw_y, speaker, cue_key, spec)
+                save_ogg(processed, out_ogg, quality=3)
+                total_files += 1
+                total_bytes += os.path.getsize(out_ogg)
 
             dec, dsr = sf.read(out_ogg, dtype="float64")
             rmss.append(20.0 * np.log10(float(np.sqrt(np.mean(dec ** 2) + 1e-12))))
@@ -527,7 +601,10 @@ def generate_all_voices(only_speakers=None):
             f"avgCent={s['avg_centroid_hz']:6.1f} Hz | maxCent={s['max_centroid_hz']:6.1f} Hz"
         )
 
-    print(f"Generated {total_files} natural neural voice .ogg files ({total_bytes / 1024:.1f} KB) via Kokoro-82M")
+    print(
+        f"Generated {total_files} natural neural voice .ogg files ({total_bytes / 1024:.1f} KB, "
+        f"kept {skipped} existing) via Kokoro-82M (CPU)"
+    )
     return summary
 
 
@@ -539,44 +616,26 @@ def write_manifest():
                 key = os.path.splitext(fn)[0]
                 sfx_map[key] = f"./assets/audio/sfx/{fn}"
 
+    def four_tier_tracks(zone):
+        return {
+            "neutral": f"./assets/audio/music/{zone}_neutral.ogg",
+            "exchange": f"./assets/audio/music/{zone}_exchange.ogg",
+            "sparking": f"./assets/audio/music/{zone}_sparking.ogg",
+            "climax": f"./assets/audio/music/{zone}_climax.ogg",
+        }
+
     music_map = {
         "lobby": {
             "bpm": 122,
             "loop": True,
             "tracks": {"main": "./assets/audio/music/lobby_theme.ogg"},
         },
-        "wasteland": {
-            "bpm": 168,
-            "loop": True,
-            "tracks": {
-                "rhythm": "./assets/audio/music/wasteland_rhythm.ogg",
-                "lead": "./assets/audio/music/wasteland_lead.ogg",
-            },
-        },
-        "namek": {
-            "bpm": 174,
-            "loop": True,
-            "tracks": {
-                "rhythm": "./assets/audio/music/namek_rhythm.ogg",
-                "lead": "./assets/audio/music/namek_lead.ogg",
-            },
-        },
-        "tournament": {
-            "bpm": 162,
-            "loop": True,
-            "tracks": {
-                "rhythm": "./assets/audio/music/tournament_rhythm.ogg",
-                "lead": "./assets/audio/music/tournament_lead.ogg",
-            },
-        },
-        "time_chamber": {
-            "bpm": 154,
-            "loop": True,
-            "tracks": {
-                "rhythm": "./assets/audio/music/time_chamber_rhythm.ogg",
-                "lead": "./assets/audio/music/time_chamber_lead.ogg",
-            },
-        },
+        "wasteland": {"bpm": 168, "loop": True, "tiers": 4, "tracks": four_tier_tracks("wasteland")},
+        "namek": {"bpm": 174, "loop": True, "tiers": 4, "tracks": four_tier_tracks("namek")},
+        "tournament": {"bpm": 162, "loop": True, "tiers": 4, "tracks": four_tier_tracks("tournament")},
+        "time_chamber": {"bpm": 154, "loop": True, "tiers": 4, "tracks": four_tier_tracks("time_chamber")},
+        "cell_games": {"bpm": 164, "loop": True, "tiers": 4, "tracks": four_tier_tracks("cell_games")},
+        "west_city": {"bpm": 158, "loop": True, "tiers": 4, "tracks": four_tier_tracks("west_city")},
         "stinger_fight": {"bpm": 168, "loop": False, "tracks": {"main": "./assets/audio/music/stinger_fight.ogg"}},
         "stinger_victory": {"bpm": 136, "loop": False, "tracks": {"main": "./assets/audio/music/stinger_victory.ogg"}},
         "stinger_defeat": {"bpm": 92, "loop": False, "tracks": {"main": "./assets/audio/music/stinger_defeat.ogg"}},
@@ -614,8 +673,19 @@ if __name__ == "__main__":
         "--speakers",
         nargs="*",
         default=None,
-        help="Optional subset of speakers to regenerate (default: all 7 speakers)",
+        help="Optional subset of speakers to regenerate (default: all 8 speakers)",
+    )
+    parser.add_argument(
+        "--only-missing",
+        action="store_true",
+        help="Only synthesize missing cues (preserves existing verified .ogg voices)",
+    )
+    parser.add_argument(
+        "--manifest-only",
+        action="store_true",
+        help="Rebuild assets/audio/manifest.json without re-synthesizing voices",
     )
     args = parser.parse_args()
-    generate_all_voices(only_speakers=args.speakers)
+    if not args.manifest_only:
+        generate_all_voices(only_speakers=args.speakers, only_missing=args.only_missing)
     write_manifest()

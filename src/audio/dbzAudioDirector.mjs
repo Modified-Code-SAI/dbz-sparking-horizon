@@ -8,21 +8,31 @@
 
 const VOICE_PRIORITY = {
   ko: 100,
+  dramatic_finish: 98,
   fight: 95,
   beam_clash: 94,
+  transform_tier2: 93,
   awaken: 92,
   beam_fire: 92,
   beam_fire_ssj: 92,
+  sparking_mode: 91,
+  coop_raid: 90,
   revenge_counter: 90,
   melee_clash: 89,
   guard_crush: 88,
   counter: 88,
+  cell_games: 88,
+  west_city: 88,
   victory: 85,
   defeat: 85,
   beam_charge: 84,
   beam_charge_ssj: 84,
   special: 84,
   intro_rival: 82,
+  banter_gohan: 82,
+  banter_goku: 82,
+  banter_vegeta: 82,
+  banter_trunks: 82,
   select: 80,
   throw: 78,
   low_hp: 76,
@@ -65,7 +75,33 @@ const NEGATIVE_SPACE_KEYS = new Set([
   'melee_clash_cataclysm',
   'ko_finish_impact',
   'boss_stagger_break',
+  'dramatic_finish_boom',
+  'boss_phase_shift',
+  'cell_solar_kamehameha',
 ]);
+
+const SIDECHAIN_DUCK_KEYS = new Set([
+  'sparking_ignite',
+  'transform_tier2',
+  'super_saiyan_transform',
+  'revenge_counter_burst',
+  'shenron_summon_thunder',
+  'beam_fire_kamehameha',
+  'beam_fire_galick',
+  'beam_fire_makankosappo',
+  'beam_fire_deathwave',
+]);
+
+const BATTLE_ZONE_BPMS = {
+  wasteland: 168,
+  namek: 174,
+  tournament: 162,
+  time_chamber: 154,
+  cell_games: 164,
+  west_city: 158,
+};
+
+const BATTLE_TIERS = ['neutral', 'exchange', 'sparking', 'climax'];
 
 export const BASE_BUS_GAINS = {
   sfx: 0.92,
@@ -80,7 +116,70 @@ const ZONE_AMBIENCE_SLOTS = {
   namek: { slot: 'ambienceNamek', key: 'zone_namek_ambience' },
   tournament: { slot: 'ambienceTournament', key: 'zone_tournament_ambience' },
   time_chamber: { slot: 'ambienceTimeChamber', key: 'zone_time_chamber_ambience' },
+  cell_games: { slot: 'ambienceCellGames', key: 'zone_cell_games_ambience' },
+  west_city: { slot: 'ambienceWestCity', key: 'zone_west_city_ambience' },
 };
+
+const SIDECHAIN_WORKLET_CODE = `
+class DBZSidechainDuckerProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.gain = 1.0;
+    this.phase = 'idle';
+    this.remaining = 0;
+    this.preDropScale = 0.16;
+    this.duckScale = 0.59566;
+    this.recoverSamples = 15435;
+    this.recoverElapsed = 0;
+    this.port.onmessage = (e) => {
+      const d = e.data || {};
+      this.preDropScale = Math.max(0.05, Math.min(1.0, d.preDropScale ?? 0.16));
+      this.duckScale = Math.max(0.08, Math.min(1.0, d.duckScale ?? 0.59566));
+      const preSamp = Math.max(0, Math.round(((d.preDropMs || 0) / 1000) * sampleRate));
+      this.recoverSamples = Math.max(64, Math.round(((d.durationMs || 350) / 1000) * sampleRate));
+      this.recoverElapsed = 0;
+      if (preSamp > 0) {
+        this.phase = 'predrop';
+        this.remaining = preSamp;
+      } else {
+        this.phase = 'recover';
+        this.gain = this.duckScale;
+      }
+    };
+  }
+  process(inputs, outputs) {
+    const input = inputs[0];
+    const output = outputs[0];
+    if (!input || !output) return true;
+    const chCount = Math.min(input.length, output.length);
+    const blockLen = chCount > 0 ? output[0].length : 128;
+    for (let i = 0; i < blockLen; i++) {
+      if (this.phase === 'predrop') {
+        this.gain += (this.preDropScale - this.gain) * 0.18;
+        this.remaining--;
+        if (this.remaining <= 0) {
+          this.phase = 'recover';
+          this.recoverElapsed = 0;
+        }
+      } else if (this.phase === 'recover') {
+        const t = Math.min(1.0, this.recoverElapsed / this.recoverSamples);
+        const target = this.duckScale + (1.0 - this.duckScale) * t;
+        this.gain += (target - this.gain) * 0.08;
+        this.recoverElapsed++;
+        if (t >= 1.0 && Math.abs(1.0 - this.gain) < 0.002) {
+          this.gain = 1.0;
+          this.phase = 'idle';
+        }
+      }
+      for (let ch = 0; ch < chCount; ch++) {
+        output[ch][i] = input[ch][i] * this.gain;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('dbz-sidechain-ducker', DBZSidechainDuckerProcessor);
+`;
 
 const SFX_EVENT_TO_KEY = {
   melee_whiff_light: 'melee_whiff_light',
@@ -196,6 +295,25 @@ const SFX_EVENT_TO_KEY = {
   stage_scorched_crater: 'explosion_large',
   directional_finisher: 'melee_hit_heavy',
   tag_combo_switch: 'tag_switch_burst',
+  // v17.0 Sparking! Overdrive, Multi-Tier Transform, Dramatic Finish, Cell Games, West City & Manga UI
+  sparking_ignite: 'sparking_ignite',
+  sparking_mode: 'sparking_ignite',
+  transform_tier2: 'transform_tier2',
+  dramatic_finish: 'dramatic_finish_boom',
+  dramatic_finish_boom: 'dramatic_finish_boom',
+  beam_charge_cell: 'beam_charge_cell',
+  cell_solar_kamehameha: 'cell_solar_kamehameha',
+  shenron_summon_thunder: 'shenron_summon_thunder',
+  shenron_wish: 'shenron_summon_thunder',
+  tile_shatter_marble: 'tile_shatter_marble',
+  marble_tile_shatter: 'tile_shatter_marble',
+  ring_slab_shattered: 'tile_shatter_marble',
+  building_debris_crash: 'building_debris_crash',
+  west_city_debris: 'building_debris_crash',
+  ui_manga_slash: 'ui_manga_slash',
+  ui_manga_confirm: 'ui_manga_confirm',
+  ui_manga_back: 'ui_manga_back',
+  ui_faceoff_clash: 'ui_faceoff_clash',
 };
 
 const VOICE_CAPTIONS = {
@@ -208,6 +326,11 @@ const VOICE_CAPTIONS = {
     melee_clash: 'DRAGON RUSH CLASH!',
     guard_crush: 'GUARD CRUSH!',
     counter: 'REVENGE COUNTER!',
+    dramatic_finish: 'DRAMATIC FINISH!',
+    sparking_mode: 'SPARKING MODE!',
+    cell_games: 'WELCOME TO THE CELL GAMES!',
+    west_city: 'BATTLE AT RUINED WEST CITY!',
+    coop_raid: 'CO-OP RAID! UNITE AND DEFEAT THE BOSS!',
   },
   goku: {
     select: "Let's test our limits!",
@@ -216,6 +339,9 @@ const VOICE_CAPTIONS = {
     beam_charge: 'Kame... hame...',
     beam_fire: 'HAAA!',
     awaken: 'I am a Super Saiyan!',
+    transform_tier2: "I'm going even further beyond! Super Saiyan Two!",
+    sparking_mode: 'Sparking overdrive! My power is overflowing!',
+    dramatic_finish: 'This ends right now! Full power Kamehameha!',
     low_hp: "I'm not done yet!",
     victory: 'That was an awesome fight!',
   },
@@ -228,6 +354,9 @@ const VOICE_CAPTIONS = {
     beam_charge_ssj: 'FINAL...',
     beam_fire_ssj: 'FLASH!',
     awaken: 'Witness true Saiyan royalty!',
+    transform_tier2: 'Witness Super Vegeta! Feel my ultimate wrath!',
+    sparking_mode: 'Maximum power! Try stopping me now!',
+    dramatic_finish: 'Turn to stardust! Final Flash!',
     victory: 'Hmph. Know your place.',
   },
   piccolo: {
@@ -237,6 +366,9 @@ const VOICE_CAPTIONS = {
     beam_charge: 'Special Beam Cannon...',
     beam_fire: 'FIRE!',
     awaken: 'True Namekian power unleashed!',
+    transform_tier2: 'Limitless Namekian potential, awakened!',
+    sparking_mode: 'My energy is surging to its peak!',
+    dramatic_finish: 'Piercing right through! Maximum Special Beam Cannon!',
     victory: 'Strategy always prevails.',
   },
   frieza: {
@@ -245,7 +377,10 @@ const VOICE_CAPTIONS = {
     special: 'Death Ball!',
     beam_charge: 'Disappear forever...',
     beam_fire: 'Imperial Death Wave!',
-    awaken: 'Behold my final Golden form!',
+    awaken: 'One hundred percent full power!',
+    transform_tier2: 'Behold the radiant splendor of Golden Frieza!',
+    sparking_mode: 'Marvel at my overwhelming power!',
+    dramatic_finish: 'Disappear along with this miserable world!',
     victory: 'Utterly pathetic!',
   },
   trunks: {
@@ -255,6 +390,9 @@ const VOICE_CAPTIONS = {
     beam_charge: 'Burning Attack!',
     beam_fire: 'Heat Dome, fire!',
     awaken: 'Super Saiyan! Full power!',
+    transform_tier2: 'Ascending past every limit! Super Trunks!',
+    sparking_mode: 'Burning spirit! Pushing into overdrive!',
+    dramatic_finish: 'For everyone we lost! Shining Sword Finish!',
     low_hp: "I have to protect everyone's future!",
     victory: 'The future is safe now.',
   },
@@ -265,10 +403,51 @@ const VOICE_CAPTIONS = {
     beam_charge: 'Ma... sen... ko!',
     beam_fire: 'Kamehameha!',
     awaken: 'I have had enough! Super Saiyan Two!',
+    transform_tier2: 'No more holding back! Feel the fury of Super Saiyan Two!',
+    sparking_mode: 'Everything I have! Full overdrive!',
+    dramatic_finish: 'Now, Father! Father-Son Kamehameha!',
     low_hp: 'Dad, lend me strength!',
     victory: 'We did it! Incredible match!',
   },
+  cell: {
+    select: 'Behold perfection. Let the Cell Games begin.',
+    intro_rival: 'Show me if you can entertain a perfect being.',
+    special: 'Perfect Barrier! Witness absolute power!',
+    revenge_counter: 'Perfect Barrier!',
+    beam_charge: 'Prepare to be erased! Solar Kamehameha!',
+    beam_fire: 'Solar Kamehameha! Fire!',
+    awaken: 'Behold, Super Perfect Cell!',
+    dramatic_finish: 'Perish with this planet! Solar Kamehameha!',
+    banter_gohan: 'Show me that hidden rage, Gohan!',
+    banter_goku: 'A worthy warm-up, Goku. Now let us fight for real!',
+    banter_vegeta: 'Still clinging to Saiyan pride, Vegeta? How quaint.',
+    banter_trunks: 'Your timeline could not stop me, Trunks!',
+    low_hp: 'Enough games! I will blow this entire solar system away!',
+    ko: 'No! How could perfection be defeated!',
+    victory: 'Magnificent. Perfection stands victorious once again.',
+  },
 };
+
+/**
+ * Pure 3D radial Doppler pitch ratio helper (arcade-tuned speed of sound for expressive anime flybys).
+ */
+export function computeDopplerPitchRatio(sourcePos, sourceVel, listenerPos, listenerVel = null, speedOfSound = 140.0) {
+  if (!sourcePos || !sourceVel || !listenerPos) return 1.0;
+  const dx = (listenerPos.x || 0) - (sourcePos.x || 0);
+  const dy = (listenerPos.y || 0) - (sourcePos.y || 0);
+  const dz = (listenerPos.z || 0) - (sourcePos.z || 0);
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.25) return 1.0;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const uz = dz / dist;
+  const rvx = (sourceVel.x || 0) - (listenerVel?.x || 0);
+  const rvy = (sourceVel.y || 0) - (listenerVel?.y || 0);
+  const rvz = (sourceVel.z || 0) - (listenerVel?.z || 0);
+  const closingSpeed = Math.max(-48.0, Math.min(48.0, rvx * ux + rvy * uy + rvz * uz));
+  const c = Math.max(60.0, speedOfSound);
+  return Math.max(0.76, Math.min(1.32, c / (c - closingSpeed)));
+}
 
 function clamp01(v) {
   return Math.max(0.0, Math.min(1.0, Number.isFinite(v) ? v : 0.0));
@@ -326,26 +505,33 @@ export class DBZAudioDirector {
     this.buses = {};
     this.masterVolGain = null;
     this.masterComp = null;
+    this.sidechainMode = 'gain_fallback';
+    this._sidechainWorklets = [];
 
-    // Synchronized music state
+    // Synchronized 4-tier adaptive music state
     this.musicState = {
       mode: 'silent', // 'silent' | 'lobby' | 'battle' | 'victory' | 'defeat'
       zoneId: 'wasteland',
       bpm: 122,
+      tier: 0, // 0=neutral, 1=exchange, 2=sparking, 3=climax
       intensity: 0.25,
       freeRoam: false,
       activeKey: '',
+      startedAt: 0,
+      tierLockedUntil: 0,
       nodes: [], // active looping AudioBufferSourceNodes
+      stemGains: { neutral: null, exchange: null, sparking: null, climax: null },
       rhythmGain: null,
       leadGain: null,
       rhythmFilter: null,
       groupGain: null,
     };
 
-    // Monophonic voice channels
+    // Monophonic voice channels (supports 1v1, 3v3 & 3-actor 2P Co-Op Raid!)
     this.voiceChannels = {
       slot0: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
       slot1: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
+      slot2: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
       announcer: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
     };
 
@@ -358,6 +544,8 @@ export class DBZAudioDirector {
       ambienceNamek: null,
       ambienceTournament: null,
       ambienceTimeChamber: null,
+      ambienceCellGames: null,
+      ambienceWestCity: null,
     };
 
     // Dedicated per-fighter 3D HRTF spatial loop rigs (kept strictly separate from 16-slot transient panner pool!)
@@ -365,13 +553,15 @@ export class DBZAudioDirector {
       { auraBase: null, auraSsj: null, dragonDash: null, terrainSkid: null },
       { auraBase: null, auraSsj: null, dragonDash: null, terrainSkid: null },
     ];
+    this._lastListenerPos = null;
+    this._lastListenerVel = null;
 
     // Non-repeating round-robin variant index tracker
     this._lastVariantIdx = new Map();
 
     // Read-only sim observation edge trackers (NEVER mutates sim!)
     this._obs = {
-      prevHeavyCharge: [0, 0],
+      prevHeavyCharge: [0, 0, 0],
       prevMashA: 0,
       prevMashB: 0,
       prevMeleeMashA: 0,
@@ -391,6 +581,8 @@ export class DBZAudioDirector {
       stingersPlayed: 0,
       whizbyPlayed: 0,
       negativeSpaceDucks: 0,
+      sidechainDucks: 0,
+      dopplerEvents: 0,
       lastSfxKey: '',
       lastVoiceKey: '',
       recentSfx: [],
@@ -505,7 +697,65 @@ export class DBZAudioDirector {
     };
 
     this._initPannerPool();
+    this._initSidechainWorklet();
     this.setVolumes(this.userVolumes);
+  }
+
+  /**
+   * Optional AudioWorkletNode sidechain ducker on music & ambience buses (with automatic GainNode fallback).
+   */
+  _initSidechainWorklet() {
+    this._sidechainWorklets = [];
+    this.sidechainMode = 'gain_fallback';
+    if (
+      !this.ctx ||
+      !this.ctx.audioWorklet ||
+      typeof this.ctx.audioWorklet.addModule !== 'function' ||
+      typeof AudioWorkletNode !== 'function' ||
+      typeof Blob !== 'function' ||
+      typeof URL === 'undefined' ||
+      typeof URL.createObjectURL !== 'function'
+    ) {
+      return;
+    }
+    const ctxRef = this.ctx;
+    let blobUrl = null;
+    try {
+      blobUrl = URL.createObjectURL(new Blob([SIDECHAIN_WORKLET_CODE], { type: 'application/javascript' }));
+      ctxRef.audioWorklet
+        .addModule(blobUrl)
+        .then(() => {
+          if (this.ctx !== ctxRef) return;
+          const attachBusWorklet = (bus, scaleMult) => {
+            if (!bus?.input || !bus?.duckGain) return;
+            try {
+              const wn = new AudioWorkletNode(ctxRef, 'dbz-sidechain-ducker', {
+                numberOfInputs: 1,
+                numberOfOutputs: 1,
+                outputChannelCount: [2],
+              });
+              bus.input.disconnect(bus.duckGain);
+              bus.input.connect(wn);
+              wn.connect(bus.duckGain);
+              bus.sidechainNode = wn;
+              this._sidechainWorklets.push({ node: wn, scaleMult });
+            } catch (_) {}
+          };
+          attachBusWorklet(this.buses.music, 1.0);
+          attachBusWorklet(this.buses.ambience, 1.08);
+          if (this._sidechainWorklets.length > 0) {
+            this.sidechainMode = 'audio_worklet';
+          }
+        })
+        .catch(() => {
+          this.sidechainMode = 'gain_fallback';
+        })
+        .finally(() => {
+          try { if (blobUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(blobUrl); } catch (_) {}
+        });
+    } catch (_) {
+      this.sidechainMode = 'gain_fallback';
+    }
   }
 
   _initPannerPool() {
@@ -599,15 +849,68 @@ export class DBZAudioDirector {
   }
 
   /**
+   * Cinema-grade sidechain ducker (`-4.5 dB` for `350 ms` + optional `50 ms` negative-space pre-drop).
+   * Routes through AudioWorkletNode when active, with identical zero-latency GainNode fallback.
+   * NEVER overwrites userVolumes / userGain!
+   */
+  triggerSidechainDuck({
+    duckDb = -4.5,
+    durationMs = 350,
+    preDropMs = 0,
+    preDropScale = 0.16,
+    ambienceDuckDb = -3.8,
+  } = {}) {
+    if (!this.ctx) return false;
+    this.telemetry.sidechainDucks++;
+    if (preDropMs > 0) this.telemetry.negativeSpaceDucks++;
+
+    const musicScale = Math.max(0.08, Math.min(1.0, Math.pow(10, duckDb / 20)));
+    const ambScale = Math.max(0.10, Math.min(1.0, Math.pow(10, ambienceDuckDb / 20)));
+    const durSec = Math.max(0.05, durationMs / 1000.0);
+    const preSec = Math.max(0.0, preDropMs / 1000.0);
+
+    if (this.sidechainMode === 'audio_worklet' && this._sidechainWorklets.length > 0) {
+      for (const entry of this._sidechainWorklets) {
+        try {
+          entry.node.port.postMessage({
+            preDropMs,
+            preDropScale,
+            duckScale: Math.min(1.0, musicScale * entry.scaleMult),
+            durationMs,
+          });
+        } catch (_) {}
+      }
+      return true;
+    }
+
+    const now = this.ctx.currentTime;
+    const schedule = (bus, targetScale) => {
+      if (!bus?.duckGain) return;
+      const g = bus.duckGain.gain;
+      if (typeof g.cancelScheduledValues === 'function') g.cancelScheduledValues(now);
+      if (preSec > 0) {
+        safeParam(g, 'setValueAtTime', Math.max(0.05, preDropScale), now);
+        safeParam(g, 'setValueAtTime', targetScale, now + preSec);
+        safeParam(g, 'linearRampToValueAtTime', 1.0, now + preSec + durSec);
+      } else {
+        safeParam(g, 'setValueAtTime', targetScale, now);
+        safeParam(g, 'linearRampToValueAtTime', 1.0, now + durSec);
+      }
+    };
+    schedule(this.buses.music, musicScale);
+    schedule(this.buses.ambience, ambScale);
+    return true;
+  }
+
+  /**
    * Classic Dragon Ball FighterZ / anime "negative space" pre-explosion micro-duck!
    */
-  triggerNegativeSpaceDuck(dropMs = 55, recoverSec = 0.44) {
-    this.telemetry.negativeSpaceDucks++;
-    this.duckBackground({
-      musicScale: 0.16,
-      ambienceScale: 0.18,
-      holdSec: Math.max(0.02, dropMs / 1000.0),
-      recoverSec,
+  triggerNegativeSpaceDuck(dropMs = 50, recoverSec = 0.35) {
+    this.triggerSidechainDuck({
+      duckDb: -4.5,
+      durationMs: Math.round(Math.max(0.12, recoverSec) * 1000),
+      preDropMs: Math.max(20, dropMs),
+      preDropScale: 0.16,
     });
   }
 
@@ -914,6 +1217,7 @@ export class DBZAudioDirector {
       if (fid === 'piccolo') return 'beam_charge_makankosappo';
       if (fid === 'frieza') return 'beam_charge_deathwave';
       if (fid === 'trunks') return 'beam_charge_galick';
+      if (fid === 'cell') return 'beam_charge_cell';
       return 'beam_charge_kamehameha';
     }
     if (kind === 'beam_fire') {
@@ -922,6 +1226,7 @@ export class DBZAudioDirector {
       if (fid === 'piccolo') return 'beam_fire_makankosappo';
       if (fid === 'frieza') return 'beam_fire_deathwave';
       if (fid === 'trunks') return 'beam_fire_galick';
+      if (fid === 'cell') return 'cell_solar_kamehameha';
       return 'beam_fire_kamehameha';
     }
     if (kind === 'special_fired') {
@@ -931,6 +1236,7 @@ export class DBZAudioDirector {
       if (fid === 'frieza') return 'special_death_ball';
       if (fid === 'trunks') return 'sword_slash_wave';
       if (fid === 'gohan') return 'special_big_bang';
+      if (fid === 'cell') return 'revenge_counter_burst';
       return 'special_spirit_sphere';
     }
     if (kind === 'melee_whiff') {
@@ -944,6 +1250,30 @@ export class DBZAudioDirector {
       return 'melee_hit_jab';
     }
     return SFX_EVENT_TO_KEY[kind] || kind;
+  }
+
+  /**
+   * Isolated crisp Manga-Panel / Scouter UI foley helper (routes strictly through UI bus, zero reverb/EQ jitter).
+   */
+  playUiFoley(kind, opts = {}) {
+    const map = {
+      manga_slash: 'ui_manga_slash',
+      manga_confirm: 'ui_manga_confirm',
+      manga_back: 'ui_manga_back',
+      faceoff_clash: 'ui_faceoff_clash',
+      scouter_lock: 'ui_scouter_lock',
+      hover: 'ui_hover',
+      confirm: 'ui_confirm',
+      back: 'ui_back',
+      capsule_upgrade: 'ui_capsule_upgrade',
+      awaken_ready: 'ui_awaken_ready',
+    };
+    const key = map[kind] || (String(kind || '').startsWith('ui_') ? kind : 'ui_manga_confirm');
+    return this.playSfxBuffer(key, null, {
+      intensity: opts.intensity ?? (key === 'ui_hover' ? 0.58 : 0.88),
+      playbackRate: opts.playbackRate ?? 1.0,
+      noVariant: true,
+    });
   }
 
   /**
@@ -971,13 +1301,13 @@ export class DBZAudioDirector {
     const baseKey = this.resolveSfxKey(kind, opts);
     const intensity = Math.max(0.15, Math.min(1.4, opts.intensity ?? 1.0));
 
-    // Automatic FighterZ/anime negative-space micro-duck + vacuum layer on cataclysm impacts!
+    // Automatic FighterZ/anime negative-space 50ms pre-drop + -4.5 dB/350ms sidechain duck on Ultimates & Cataclysms!
     const triggersNegativeSpace =
       !opts._skipVacuum &&
       baseKey !== 'negative_space_vacuum' &&
       (NEGATIVE_SPACE_KEYS.has(baseKey) || (baseKey === 'explosion_large' && intensity >= 1.05));
     if (triggersNegativeSpace) {
-      this.triggerNegativeSpaceDuck(55, 0.44);
+      this.triggerSidechainDuck({ duckDb: -4.5, durationMs: 350, preDropMs: 50, preDropScale: 0.16 });
       if (this.buffers.sfx.has('negative_space_vacuum')) {
         this.playSfxBuffer('negative_space_vacuum', worldPos, {
           intensity: Math.min(0.92, intensity * 0.78),
@@ -985,6 +1315,8 @@ export class DBZAudioDirector {
           _skipVacuum: true,
         });
       }
+    } else if (!opts._skipVacuum && SIDECHAIN_DUCK_KEYS.has(baseKey)) {
+      this.triggerSidechainDuck({ duckDb: -4.5, durationMs: 350, preDropMs: 0 });
     }
 
     const key = opts.noVariant ? baseKey : this.resolveVariantKey(baseKey);
@@ -994,12 +1326,20 @@ export class DBZAudioDirector {
     const now = this.ctx.currentTime;
     const isUi = key.startsWith('ui_');
 
-    // Dynamic pitch expression (e.g., Z-Vanish counter chain +1.5 st per step!)
+    // Dynamic pitch expression (e.g., Z-Vanish counter chain +1.5 st per step + 3D HRTF Doppler pitch shift!)
     let rate = opts.playbackRate ?? (0.95 + Math.random() * 0.10);
     if (kind === 'z_vanish' && opts.chain && opts.chain > 1) {
       rate = Math.pow(2, (Math.min(4, opts.chain) - 1) * 1.5 / 12);
     } else if (kind === 'beam_clash_mash' && opts.balance01 !== undefined) {
       rate = 0.88 + clamp01(opts.balance01) * 0.34;
+    }
+    if (!isUi && worldPos && opts.dopplerVel) {
+      const lPos = opts.listenerPos || this._lastListenerPos;
+      const lVel = opts.listenerVel || this._lastListenerVel;
+      if (lPos) {
+        rate *= computeDopplerPitchRatio(worldPos, opts.dopplerVel, lPos, lVel);
+        this.telemetry.dopplerEvents++;
+      }
     }
 
     const src = this.ctx.createBufferSource();
@@ -1079,6 +1419,10 @@ export class DBZAudioDirector {
     if (spk === 'vegeta' && opts.isAwakened && (cue === 'beam_charge' || cue === 'beam_fire')) {
       resolvedCue = `${cue}_ssj`;
     }
+    // Perfect Cell Tier-2 Ascension aliases cleanly to Super Perfect Cell awaken cue
+    if (spk === 'cell' && resolvedCue === 'transform_tier2' && !this.buffers.voices.has('cell/transform_tier2')) {
+      resolvedCue = 'awaken';
+    }
 
     // Anti-repeat shuffle & cadence throttling for rapid Rush kiais (1..4) and hit grunts (1..3)
     if (resolvedCue === 'kiai') {
@@ -1142,10 +1486,10 @@ export class DBZAudioDirector {
     const g = this.ctx.createGain();
     g.gain.value = opts.gain ?? (channel === 'announcer' ? 1.05 : 0.96);
 
-    // Subtle stereo panning by fighter slot so P1 & P2 voices stay crystal clear during clashes!
+    // Subtle stereo panning by fighter slot so P1, P2 & Co-Op Raid Boss voices stay crystal clear!
     if (typeof this.ctx.createStereoPanner === 'function' && channel !== 'announcer') {
       const pan = this.ctx.createStereoPanner();
-      pan.pan.value = channel === 'slot0' ? -0.14 : 0.14;
+      pan.pan.value = channel === 'slot0' ? -0.14 : channel === 'slot1' ? 0.14 : 0.0;
       src.connect(g);
       g.connect(pan);
       pan.connect(this.buses.voices.input);
@@ -1193,9 +1537,20 @@ export class DBZAudioDirector {
   }
 
   // -------------------------------------------------------------------------
-  // Sample-Accurate Synchronized Multi-Stem Music Engine
+  // Sample-Accurate Synchronized 4-Tier Adaptive Music Engine (All 6 Arenas)
   // -------------------------------------------------------------------------
-  setMusicState(mode, { zoneId, intensity, freeRoam } = {}) {
+  setCombatIntensityTier(tier, { beatSync = true, holdSec = 0 } = {}) {
+    const clamped = Math.max(0, Math.min(3, Math.round(Number(tier) || 0)));
+    this.musicState.tier = clamped;
+    this.musicState.intensity = [0.25, 0.56, 0.86, 1.0][clamped];
+    if (holdSec > 0 && this.ctx) {
+      this.musicState.tierLockedUntil = this.ctx.currentTime + holdSec;
+    }
+    this._updateBattleStemMix({ beatSync });
+    return clamped;
+  }
+
+  setMusicState(mode, { zoneId, intensity, tier, freeRoam } = {}) {
     if (zoneId) {
       this.musicState.zoneId = zoneId;
       if (ZONE_AMBIENCE_SLOTS[zoneId]) {
@@ -1205,7 +1560,14 @@ export class DBZAudioDirector {
         }
       }
     }
-    if (intensity !== undefined) this.musicState.intensity = clamp01(intensity);
+    if (tier !== undefined) {
+      const clamped = Math.max(0, Math.min(3, Math.round(Number(tier) || 0)));
+      this.musicState.tier = clamped;
+      this.musicState.intensity = [0.25, 0.56, 0.86, 1.0][clamped];
+    } else if (intensity !== undefined) {
+      this.musicState.intensity = clamp01(intensity);
+      this.musicState.tier = this._intensityToTier(this.musicState.intensity);
+    }
     if (freeRoam !== undefined) this.musicState.freeRoam = Boolean(freeRoam);
 
     const prevMode = this.musicState.mode;
@@ -1213,12 +1575,7 @@ export class DBZAudioDirector {
     this.musicState.mode = mode;
     this.telemetry.lastMusicMode = mode;
 
-    const battleTrackKey = (z) => {
-      if (z === 'namek') return 'namek';
-      if (z === 'tournament') return 'tournament';
-      if (z === 'time_chamber') return 'time_chamber';
-      return 'wasteland';
-    };
+    const battleTrackKey = (z) => (BATTLE_ZONE_BPMS[z] ? z : 'wasteland');
 
     const targetKey =
       mode === 'lobby'
@@ -1233,15 +1590,12 @@ export class DBZAudioDirector {
 
     this.musicState.bpm =
       targetKey === 'lobby' ? 122 :
-      targetKey === 'wasteland' ? 168 :
-      targetKey === 'namek' ? 174 :
-      targetKey === 'tournament' ? 162 :
-      targetKey === 'time_chamber' ? 154 :
+      BATTLE_ZONE_BPMS[targetKey] ? BATTLE_ZONE_BPMS[targetKey] :
       targetKey === 'stinger_victory' ? 136 :
       targetKey === 'stinger_defeat' ? 92 : 0;
 
     if (targetKey === prevKey && mode === prevMode && this.musicState.nodes.length > 0) {
-      this._updateBattleStemMix();
+      this._updateBattleStemMix({ beatSync: true });
       return;
     }
 
@@ -1250,6 +1604,13 @@ export class DBZAudioDirector {
     if (targetKey) {
       this._startMusicKey(targetKey);
     }
+  }
+
+  _intensityToTier(intensity01) {
+    if (intensity01 >= 0.92) return 3;
+    if (intensity01 >= 0.74) return 2;
+    if (intensity01 >= 0.45) return 1;
+    return 0;
   }
 
   _onMusicBufferReady(key) {
@@ -1266,9 +1627,11 @@ export class DBZAudioDirector {
     const oldNodes = this.musicState.nodes;
     this.musicState.nodes = [];
     this.musicState.groupGain = null;
+    this.musicState.stemGains = { neutral: null, exchange: null, sparking: null, climax: null };
     this.musicState.rhythmGain = null;
     this.musicState.leadGain = null;
     this.musicState.rhythmFilter = null;
+    this.musicState.startedAt = 0;
 
     if (oldGroup) {
       safeParam(oldGroup.gain, 'setTargetAtTime', 0.0001, now, Math.max(0.03, fadeSec * 0.35));
@@ -1283,13 +1646,16 @@ export class DBZAudioDirector {
     const stems = this.buffers.music.get(key);
     if (!stems) return;
 
-    const isBattleStemLoop = key === 'wasteland' || key === 'namek' || key === 'tournament' || key === 'time_chamber';
+    const isBattleStemLoop = Boolean(BATTLE_ZONE_BPMS[key]);
     const isLoop = key === 'lobby' || isBattleStemLoop;
     const now = this.ctx.currentTime;
     const startAt = now + 0.025;
 
     if (isBattleStemLoop) {
-      if (!stems.rhythm || !stems.lead) return; // Wait until BOTH stems decode so they stay phase-locked!
+      const has4Tier = BATTLE_TIERS.every((t) => Boolean(stems[t]));
+      const hasLegacy2 = Boolean(stems.rhythm && stems.lead);
+      if (!has4Tier && !hasLegacy2) return; // Wait until all paired stems decode so they stay phase-locked!
+
       const groupGain = this.ctx.createGain();
       groupGain.gain.setValueAtTime(0.001, now);
       safeParam(groupGain.gain, 'linearRampToValueAtTime', 1.0, startAt + 0.38);
@@ -1299,6 +1665,40 @@ export class DBZAudioDirector {
       rhythmFilter.type = 'lowpass';
       rhythmFilter.frequency.value = 18000;
 
+      if (has4Tier) {
+        const stemGains = {};
+        const srcs = [];
+        for (const tierName of BATTLE_TIERS) {
+          const g = this.ctx.createGain();
+          g.gain.value = tierName === 'neutral' ? 0.94 : 0.0001;
+          const src = this.ctx.createBufferSource();
+          src.buffer = stems[tierName];
+          src.loop = true;
+          if (tierName === 'neutral') {
+            src.connect(rhythmFilter);
+            rhythmFilter.connect(g);
+          } else {
+            src.connect(g);
+          }
+          g.connect(groupGain);
+          stemGains[tierName] = g;
+          srcs.push(src);
+        }
+        // Start ALL 4 stems at identical AudioContext timestamp for 0-sample beat-locked phase drift!
+        for (const src of srcs) src.start(startAt);
+
+        this.musicState.groupGain = groupGain;
+        this.musicState.rhythmFilter = rhythmFilter;
+        this.musicState.stemGains = stemGains;
+        this.musicState.rhythmGain = stemGains.neutral;
+        this.musicState.leadGain = stemGains.climax;
+        this.musicState.nodes = srcs;
+        this.musicState.startedAt = startAt;
+        this._updateBattleStemMix({ beatSync: false });
+        return;
+      }
+
+      // Legacy 2-stem fallback ({ rhythm, lead })
       const rhythmGain = this.ctx.createGain();
       rhythmGain.gain.value = 0.92;
       const leadGain = this.ctx.createGain();
@@ -1318,7 +1718,6 @@ export class DBZAudioDirector {
       lSrc.connect(leadGain);
       leadGain.connect(groupGain);
 
-      // Start BOTH stems at identical AudioContext timestamp for 0-sample phase drift!
       rSrc.start(startAt);
       lSrc.start(startAt);
 
@@ -1327,7 +1726,8 @@ export class DBZAudioDirector {
       this.musicState.rhythmGain = rhythmGain;
       this.musicState.leadGain = leadGain;
       this.musicState.nodes = [rSrc, lSrc];
-      this._updateBattleStemMix();
+      this.musicState.startedAt = startAt;
+      this._updateBattleStemMix({ beatSync: false });
       return;
     }
 
@@ -1345,6 +1745,7 @@ export class DBZAudioDirector {
 
     this.musicState.groupGain = groupGain;
     this.musicState.nodes = [src];
+    this.musicState.startedAt = startAt;
     if (!isLoop) this.telemetry.stingersPlayed++;
   }
 
@@ -1368,12 +1769,45 @@ export class DBZAudioDirector {
     return true;
   }
 
-  _updateBattleStemMix() {
-    if (!this.ctx || !this.musicState.leadGain || !this.musicState.rhythmFilter) return;
+  _updateBattleStemMix({ beatSync = false } = {}) {
+    if (!this.ctx || !this.musicState.rhythmFilter) return;
     const now = this.ctx.currentTime;
-    const intensity = this.musicState.intensity;
     const freeRoam = this.musicState.freeRoam;
+    const sg = this.musicState.stemGains;
+    const beatSec = this.musicState.bpm > 0 ? 60.0 / this.musicState.bpm : 0.37;
+    const tau = beatSync ? Math.min(0.28, beatSec * 0.45) : 0.18;
 
+    if (sg?.neutral && sg?.exchange && sg?.sparking && sg?.climax) {
+      const tier = freeRoam ? -1 : this.musicState.tier;
+      let targets;
+      let cutoffTarget;
+      if (tier < 0) {
+        targets = { neutral: 0.72, exchange: 0.10, sparking: 0.0001, climax: 0.0001 };
+        cutoffTarget = 2400;
+      } else if (tier === 0) {
+        targets = { neutral: 0.96, exchange: 0.10, sparking: 0.0001, climax: 0.0001 };
+        cutoffTarget = 11500;
+      } else if (tier === 1) {
+        targets = { neutral: 0.92, exchange: 0.88, sparking: 0.18, climax: 0.0001 };
+        cutoffTarget = 16500;
+      } else if (tier === 2) {
+        targets = { neutral: 0.90, exchange: 0.92, sparking: 0.96, climax: 0.24 };
+        cutoffTarget = 19500;
+      } else {
+        targets = { neutral: 0.88, exchange: 0.92, sparking: 1.0, climax: 1.0 };
+        cutoffTarget = 20000;
+      }
+
+      for (const tierName of BATTLE_TIERS) {
+        safeParam(sg[tierName].gain, 'setTargetAtTime', targets[tierName], now, tau);
+      }
+      safeParam(this.musicState.rhythmFilter.frequency, 'setTargetAtTime', cutoffTarget, now, Math.max(0.18, tau));
+      return;
+    }
+
+    // Legacy 2-stem mix path
+    if (!this.musicState.leadGain) return;
+    const intensity = this.musicState.intensity;
     let leadTarget = 0.72;
     let cutoffTarget = 17500;
     if (freeRoam) {
@@ -1427,6 +1861,9 @@ export class DBZAudioDirector {
   }
 
   _ensureFighterLoop(slot, loopName, sfxKey, initialFilterHz = null) {
+    while (this._fighterLoops.length <= slot) {
+      this._fighterLoops.push({ auraBase: null, auraSsj: null, dragonDash: null, terrainSkid: null });
+    }
     const slotBag = this._fighterLoops[slot];
     if (!slotBag) return null;
     if (slotBag[loopName]) return slotBag[loopName];
@@ -1517,18 +1954,21 @@ export class DBZAudioDirector {
     const now = this.ctx.currentTime;
     const silentCombat = isAttract || sim.matchOver;
 
-    // 1. 4-Zone Environmental Ambience (Wasteland, Namek, World Tournament, Hyperbolic Time Chamber)
+    // 1. 6-Zone Environmental Ambience (Wasteland, Namek, Tournament, Time Chamber, Cell Games, West City)
     const ambLevel = sim.matchOver ? 0.05 : isAttract || freeRoam ? 0.78 : 0.34;
     this.setZoneAmbience(sim.zoneId || this.activeAmbienceZone, { level: ambLevel, fadeSec: 0.35 });
 
-    // 2. Per-Fighter 3D HRTF Spatialized Loop Rigs (slot 0 & slot 1 isolated in 3D space!)
+    // 2. Per-Fighter 3D HRTF Spatialized Loop Rigs (supports 2 actors in PvP & 3 actors in 2P Co-Op Raid!)
+    const activeCount = Math.min(3, Math.max(2, Array.isArray(sim.fighters) ? sim.fighters.length : 2));
     const f0 = sim.fighters[0];
     const f1 = sim.fighters[1];
     const localF = sim.fighters[localSlot] || f0;
+    this._lastListenerPos = localF?.pos || null;
+    this._lastListenerVel = localF?.vel || null;
     let sparkChance = 0.0;
     let sparkPos = localF?.pos || null;
 
-    for (let slot = 0; slot < 2; slot++) {
+    for (let slot = 0; slot < activeCount; slot++) {
       const f = sim.fighters[slot];
       const auraBase = this._ensureFighterLoop(slot, 'auraBase', 'aura_base_loop', 1400);
       const auraSsj = this._ensureFighterLoop(slot, 'auraSsj', 'aura_ssj_loop', 2400);
@@ -1551,7 +1991,7 @@ export class DBZAudioDirector {
 
       if (!silentCombat && f) {
         const isCharging = f.state === 'ki_charge' || f.state === 'transform';
-        const isAwakened = Boolean(f.isAwakened || f.sparkingMode);
+        const isAwakened = Boolean(f.isAwakened || f.sparkingMode || (f.transformTier || 0) >= 1);
         const kiRatio = (f.ki || 0) / Math.max(1, f.maxKi || 5);
         if (isCharging) {
           if (isAwakened) {
@@ -1570,17 +2010,22 @@ export class DBZAudioDirector {
           }
           auraCutoff = 1400 + kiRatio * 3400;
         } else if (isAwakened) {
-          ssjAuraTarget = 0.14;
-          auraCutoff = 1850;
-          if (0.08 > sparkChance) {
-            sparkChance = 0.08;
+          ssjAuraTarget = (f.transformTier || 0) >= 2 || f.sparkingMode ? 0.20 : 0.14;
+          auraCutoff = (f.transformTier || 0) >= 2 ? 2350 : 1850;
+          const sc = (f.transformTier || 0) >= 2 ? 0.16 : 0.08;
+          if (sc > sparkChance) {
+            sparkChance = sc;
             sparkPos = f.pos;
           }
         }
 
-        if (f.state === 'dragon_dash' || f.state === 'dragon_pursuit') {
-          dashTarget = f.state === 'dragon_pursuit' ? 0.36 : 0.30;
-          dashRate = f.state === 'dragon_pursuit' ? 1.14 : 1.0;
+        if (f.state === 'dragon_dash' || f.state === 'dragon_pursuit' || f.state === 'z_burst_dash') {
+          dashTarget = f.state === 'dragon_pursuit' || f.state === 'z_burst_dash' ? 0.36 : 0.30;
+          dashRate = f.state === 'dragon_pursuit' ? 1.14 : f.state === 'z_burst_dash' ? 1.18 : 1.0;
+          // 3D HRTF Doppler pitch shift on rival/ally high-speed Dragon Dash flybys!
+          if (slot !== localSlot && f.pos && f.vel && localF?.pos) {
+            dashRate *= computeDopplerPitchRatio(f.pos, f.vel, localF.pos, localF.vel);
+          }
         }
         if (f.state === 'ground_skid' || (f.skidTicks || 0) > 0) {
           skidTarget = 0.34;
@@ -1665,7 +2110,14 @@ export class DBZAudioDirector {
               else this._obs.whizbyObjs.add(p);
               const spd = p.vel ? Math.hypot(p.vel.x || 0, p.vel.y || 0, p.vel.z || 0) : 38.0;
               const rate = 0.92 + clamp01(spd / 72.0) * 0.28;
-              if (this.playSfxBuffer('projectile_whizby_ki', p.pos, { intensity: 0.80, playbackRate: rate, dopplerSweep: true })) {
+              if (this.playSfxBuffer('projectile_whizby_ki', p.pos, {
+                intensity: 0.80,
+                playbackRate: rate,
+                dopplerSweep: true,
+                dopplerVel: p.vel,
+                listenerPos: lp,
+                listenerVel: localF?.vel || null,
+              })) {
                 this.telemetry.whizbyPlayed++;
               }
             }
@@ -1780,18 +2232,36 @@ export class DBZAudioDirector {
       this.playSfxBuffer(zKey, sparkPos || localF?.pos || null, { intensity: 0.42 });
     }
 
-    // 8. Adaptive Music Intensity Update
+    // 8. 4-Tier Beat-Synced Adaptive Battle Music Intensity Update
     if (this.musicState.mode === 'battle') {
-      const heat = (clashOn || meleeClashOn)
-        ? 1.0
-        : (f0?.isAwakened || f1?.isAwakened || f0?.sparkingMode || f1?.sparkingMode)
-          ? 0.88
-          : freeRoam
-            ? 0.22
-            : 0.66;
-      this.musicState.intensity = heat;
       this.musicState.freeRoam = Boolean(freeRoam);
-      this._updateBattleStemMix();
+      if (now >= (this.musicState.tierLockedUntil || 0)) {
+        const fighters = Array.isArray(sim.fighters) ? sim.fighters.filter(Boolean) : [];
+        const anyLowHp = fighters.some((f) => (f.hp || 0) > 0 && (f.hp || 0) / Math.max(1, f.maxHp || 1000) <= 0.26);
+        const bossClimax = Boolean(sim.raidBoss?.active && (sim.raidBoss.phase || 1) >= 3);
+        const anySparking = fighters.some((f) => Boolean(f.sparkingMode || f.isAwakened || (f.transformTier || 0) >= 1));
+        const anyExchange = fighters.some(
+          (f) => (f.comboCount || 0) >= 2 || f.state === 'attack_rush' || f.state === 'dragon_dash' || f.state === 'dragon_pursuit'
+        );
+        const closeFight =
+          f0?.pos && f1?.pos
+            ? Math.hypot((f0.pos.x || 0) - (f1.pos.x || 0), (f0.pos.y || 0) - (f1.pos.y || 0), (f0.pos.z || 0) - (f1.pos.z || 0)) < 16.0
+            : false;
+
+        let targetTier = 0;
+        if (freeRoam) {
+          targetTier = 0;
+        } else if (clashOn || meleeClashOn || anyLowHp || bossClimax) {
+          targetTier = 3;
+        } else if (anySparking) {
+          targetTier = 2;
+        } else if (anyExchange || closeFight) {
+          targetTier = 1;
+        }
+        this.musicState.tier = targetTier;
+        this.musicState.intensity = freeRoam ? 0.22 : [0.25, 0.58, 0.88, 1.0][targetTier];
+      }
+      this._updateBattleStemMix({ beatSync: true });
     }
   }
 
@@ -1808,6 +2278,7 @@ export class DBZAudioDirector {
     return {
       manifestLoaded: this.manifestLoaded,
       activeAmbienceZone: this.activeAmbienceZone,
+      sidechainMode: this.sidechainMode,
       loadedSpeakers: [...this._loadedSpeakers].sort(),
       loadedCounts: {
         sfx: this.buffers.sfx.size,
@@ -1818,6 +2289,8 @@ export class DBZAudioDirector {
         mode: this.musicState.mode,
         zoneId: this.musicState.zoneId,
         bpm: this.musicState.bpm,
+        tier: this.musicState.tier,
+        stemMode: this.musicState.stemGains?.neutral ? '4-tier' : '2-stem',
         intensity: +this.musicState.intensity.toFixed(2),
         activeSources: this.musicState.nodes.length,
       },
@@ -1836,6 +2309,8 @@ export class DBZAudioDirector {
         stingersPlayed: this.telemetry.stingersPlayed,
         whizbyPlayed: this.telemetry.whizbyPlayed,
         negativeSpaceDucks: this.telemetry.negativeSpaceDucks,
+        sidechainDucks: this.telemetry.sidechainDucks,
+        dopplerEvents: this.telemetry.dopplerEvents,
         fetchErrors: this.telemetry.fetchErrors,
       },
       last: {

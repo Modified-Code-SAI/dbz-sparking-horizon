@@ -7,6 +7,7 @@ modeled on Hidenori Arai (Fizz Sound Creation), Budokai Tenkaichi 3 Type-B Class
 Dragon Ball: Sparking! ZERO, and Dragon Ball FighterZ impact/negative-space sound design.
 """
 
+import argparse
 import os
 import subprocess
 import tempfile
@@ -1590,7 +1591,383 @@ def synth_negative_space_vacuum(seed=166):
     return stereo_widen(tape_sat(suck * 0.95 + drop * 1.15 + shimmer, 1.7), delay_ms=5.0)
 
 
-def build_all():
+# ---------------------------------------------------------------------------
+# 7. v17.0 Cinema Impact Foley, Cell Games / West City Ambiences & Manga UI
+# ---------------------------------------------------------------------------
+def synth_sparking_ignite(seed=170):
+    """Sparking! Overdrive Ignition: seismic sub-bass punch + rising plasma harmonic swell."""
+    rng = np.random.default_rng(seed)
+    dur = 0.96
+    t = t_vec(dur)
+    n = len(t)
+    prog = t / dur
+    sub = tape_sat(pitch_sweep_osc(t, 138.0, 28.0, "sine"), 2.9) * env_ad(n, 0.004, 1.65)
+    swell_env = (0.18 + 0.82 * (prog ** 0.7)) * env_adsr(n, 0.02, 0.34, dur - 0.36, 1.8)
+    harm = np.zeros(n)
+    for hz in [293.66, 440.0, 587.33, 880.0, 1174.66, 1760.0]:
+        ph = 2.0 * np.pi * hz * (t + 0.055 * t * t)
+        harm += (0.65 * np.sin(ph) + 0.35 * signal.sawtooth(ph)) * 0.16
+    plasma = time_varying_svf(harm + pink_noise(n, rng) * 0.55, np.geomspace(420.0, 4800.0, n), q=2.2, mode="bp") * swell_env
+    crack = butter_filt(white_noise(n, rng), [2200.0, 8400.0], "band", 3) * env_ad(n, 0.0015, 4.2) * 0.85
+    gale_l = time_varying_svf(pink_noise(n, rng), np.geomspace(2600.0, 320.0, n), q=1.3, mode="lp") * env_ad(n, 0.008, 1.6)
+    gale_r = time_varying_svf(pink_noise(n, rng), np.geomspace(2450.0, 300.0, n), q=1.3, mode="lp") * env_ad(n, 0.008, 1.6)
+    st = np.stack([sub * 1.25 + plasma * 1.05 + crack + gale_l * 0.8, sub * 1.25 + np.roll(plasma, 240) * 1.05 + crack + gale_r * 0.8], axis=1)
+    return canyon_slapback(tape_sat(st, 1.75), (48, 116), (0.24, 0.12))
+
+
+def synth_transform_tier2(seed=171):
+    """Tier-2 Ascension (SSJ2 / Super Perfect Cell): super electric thunder surge + jagged arcs."""
+    rng = np.random.default_rng(seed)
+    dur = 1.55
+    t = t_vec(dur)
+    n = len(t)
+    sub = tape_sat(pitch_sweep_osc(t, 128.0, 23.0, "sine"), 3.1) * env_ad(n, 0.004, 1.45)
+    thunder_l = butter_filt(pink_noise(n, rng), [95.0, 3200.0], "band", 2) * env_ad(n, 0.004, 1.35)
+    thunder_r = butter_filt(pink_noise(n, rng), [95.0, 3200.0], "band", 2) * env_ad(n, 0.004, 1.35)
+    chord = np.zeros(n)
+    for hz in [220.0, 329.63, 440.0, 659.25, 880.0, 1318.5]:
+        ph = 2.0 * np.pi * hz * (t + 0.048 * t * t)
+        chord += (0.55 * np.sin(ph) + 0.45 * signal.sawtooth(ph)) * 0.16
+    chord = time_varying_svf(chord, np.geomspace(520.0, 5200.0, n), q=1.7, mode="lp") * env_adsr(n, 0.03, 0.48, dur - 0.51, 1.6)
+    arcs = np.zeros((n, 2))
+    for k, off_s in enumerate([0.02, 0.11, 0.24, 0.39, 0.58, 0.80, 1.04]):
+        z = synth_electric_zappu(0.125, seed + 20 + k)
+        o = int(off_s * SR)
+        e = min(n, o + len(z))
+        if e > o:
+            arcs[o:e] += z[: e - o] * (0.85 if k < 4 else 0.62)
+    st = np.stack([sub * 1.30 + thunder_l * 1.0 + chord * 0.90, sub * 1.30 + thunder_r * 1.0 + np.roll(chord, 280) * 0.90], axis=1) + arcs
+    return canyon_slapback(tape_sat(st, 1.8), (58, 138, 240), (0.30, 0.16, 0.09))
+
+
+def synth_dramatic_finish_boom(seed=172):
+    """Deep cinematic Dramatic Finish sub-bass drop + twin whip-cracks + orchestral shock gong."""
+    rng = np.random.default_rng(seed)
+    dur = 1.95
+    t = t_vec(dur)
+    n = len(t)
+    # 1. Massive waveshaped sub-drop 140 -> 21 Hz
+    sub = tape_sat(pitch_sweep_osc(t, 140.0, 21.0, "sine"), 3.2) * env_ad(n, 0.003, 1.32)
+    # 2. Twin supersonic whip-cracks 28ms apart
+    crack = butter_filt(white_noise(n, rng), [1400.0, 8200.0], "band", 2) * env_ad(n, 0.0012, 4.6)
+    crack2 = np.roll(crack, int(0.028 * SR)) * 0.82
+    # 3. Colossal dramatic metallic gong / low-brass resonance
+    gong = (
+        0.55 * np.sin(2.0 * np.pi * 73.42 * t) * np.exp(-t * 1.5)
+        + 0.44 * np.sin(2.0 * np.pi * 146.83 * t) * np.exp(-t * 2.0)
+        + 0.34 * np.sin(2.0 * np.pi * 220.0 * t) * np.exp(-t * 2.6)
+        + 0.24 * np.sin(2.0 * np.pi * 415.30 * t) * np.exp(-t * 3.8)
+    )
+    # 4. Sweeping planetary shockwave tail
+    roar_l = time_varying_svf(pink_noise(n, rng), np.geomspace(3400.0, 110.0, n), q=1.05, mode="lp") * env_ad(n, 0.006, 1.35)
+    roar_r = time_varying_svf(pink_noise(n, rng), np.geomspace(3150.0, 105.0, n), q=1.05, mode="lp") * env_ad(n, 0.006, 1.35)
+    core = sub * 1.35 + crack * 0.95 + crack2 + gong * 0.78
+    st = np.stack([core + roar_l * 1.05, core + roar_r * 1.05], axis=1)
+    # Secondary detonation swell at 165ms
+    off = int(0.165 * SR)
+    st[off:] += st[:-off] * 0.42
+    return canyon_slapback(tape_sat(st, 1.9), (72, 168, 310), (0.32, 0.18, 0.10))
+
+
+def synth_beam_charge_cell(seed=173):
+    """Perfect Cell Solar Kamehameha Charge: sinister bio-electric harmonic resonance coil."""
+    rng = np.random.default_rng(seed)
+    dur = 0.60
+    t = t_vec(dur)
+    n = len(t)
+    prog = t / dur
+    env = (0.14 + 0.86 * (prog ** 1.15)) * env_adsr(n, 0.02, dur - 0.06, 0.04, 1.5)
+    rate = 14.0 + 24.0 * prog
+    lfo = 0.55 + 0.45 * np.sin(2.0 * np.pi * np.cumsum(rate) / SR)
+    # Dark emerald tritone-fifth harmonic stack
+    c1 = pitch_sweep_osc(t, 185.0, 960.0, "saw")
+    c2 = pitch_sweep_osc(t, 277.18, 1440.0, "tri")
+    c3 = pitch_sweep_osc(t, 369.99, 1920.0, "sine")
+    coil = time_varying_svf((c1 * 0.55 + c2 * 0.45 + c3 * 0.35) * lfo, np.geomspace(420.0, 3900.0, n), q=3.6, mode="bp")
+    suction = time_varying_svf(pink_noise(n, rng), np.geomspace(280.0, 3600.0, n), q=2.0, mode="bp") * (prog ** 1.3)
+    sub = pitch_sweep_osc(t, 54.0, 92.0, "sine") * 0.72
+    arcs = np.zeros(n)
+    for k in range(5):
+        off = int((0.06 + k * 0.10) * SR)
+        zn = min(n - off, int(0.038 * SR))
+        if zn > 0:
+            arcs[off : off + zn] += butter_filt(white_noise(zn, rng), [2800.0, 8800.0], "band", 3) * env_ad(zn, 0.001, 3.4) * 0.62
+    return stereo_widen(tape_sat((coil * 1.15 + suction * 0.82 + sub + arcs) * env, 1.75), delay_ms=6.5)
+
+
+def synth_cell_solar_kamehameha(seed=174):
+    """Perfect Cell's Solar Kamehameha: resonant emerald-gold laser roar + bio-electric corona."""
+    rng = np.random.default_rng(seed)
+    dur = 1.38
+    t = t_vec(dur)
+    n = len(t)
+    boom = tape_sat(pitch_sweep_osc(t, 168.0, 26.0, "sine"), 3.0) * env_ad(n, 0.003, 2.0)
+    sust_env = env_adsr(n, 0.014, 0.96, dur - 0.974, 1.8)
+    # Dual harmonic resonant emerald-gold laser oscillators + subtle sinister ring-mod
+    rm = 0.72 + 0.28 * np.sin(2.0 * np.pi * 46.0 * t)
+    p1 = signal.sawtooth(2.0 * np.pi * (174.61 + 16.0 * np.sin(2.0 * np.pi * 8.0 * t)) * t)
+    p2 = signal.sawtooth(2.0 * np.pi * (261.63 + 22.0 * np.cos(2.0 * np.pi * 9.5 * t)) * t)
+    p3 = signal.sawtooth(2.0 * np.pi * (523.25 + 28.0 * np.sin(2.0 * np.pi * 13.0 * t)) * t)
+    beam_l = time_varying_svf((p1 * 0.62 + p2 * 0.52 + p3 * 0.34) * rm, np.full(n, 3100.0) + 650.0 * np.sin(2.0 * np.pi * 7.0 * t), q=1.7, mode="lp")
+    beam_r = np.roll(beam_l, int(0.008 * SR))
+    jet_l = butter_filt(pink_noise(n, rng), [260.0, 4600.0], "band", 2) * 0.82
+    jet_r = butter_filt(pink_noise(n, rng), [260.0, 4600.0], "band", 2) * 0.82
+    arcs = np.zeros((n, 2))
+    for k in range(6):
+        off = int((0.08 + k * 0.19) * SR)
+        z = synth_electric_zappu(0.10, seed + 30 + k)
+        e = min(n, off + len(z))
+        if e > off:
+            arcs[off:e] += z[: e - off] * 0.52
+    left = boom * 1.25 + (beam_l * 0.90 + jet_l * 0.95) * sust_env
+    right = boom * 1.25 + (beam_r * 0.90 + jet_r * 0.95) * sust_env
+    return canyon_slapback(tape_sat(np.stack([left, right], axis=1) + arcs, 1.9), (52, 126), (0.26, 0.13))
+
+
+def synth_shenron_summon_thunder(seed=175):
+    """7-Dragon-Ball Shenron Summon: sky-blackening thunderclap + majestic mystical dragon resonance."""
+    rng = np.random.default_rng(seed)
+    dur = 1.85
+    t = t_vec(dur)
+    n = len(t)
+    # 1. Sky-splitting lightning snap + rolling thunder rumble
+    snap = butter_filt(white_noise(n, rng), [1800.0, 8800.0], "band", 3) * env_ad(n, 0.0015, 5.2)
+    thunder_l = butter_filt(brown_noise(n, rng), 210.0, "low", 2) * env_adsr(n, 0.012, 0.55, dur - 0.562, 1.6)
+    thunder_r = butter_filt(brown_noise(n, rng), 210.0, "low", 2) * env_adsr(n, 0.015, 0.55, dur - 0.565, 1.6)
+    sub = tape_sat(pitch_sweep_osc(t, 118.0, 25.0, "sine"), 2.7) * env_ad(n, 0.006, 1.45)
+    # 2. Majestic emerald Shenron pentatonic brass/bell shimmer (D3-A3-D4-E4-F#4-A4-D5)
+    chord_l = np.zeros(n)
+    chord_r = np.zeros(n)
+    for idx, hz in enumerate([146.83, 220.0, 293.66, 329.63, 369.99, 440.0, 587.33]):
+        vib = 1.0 + 0.005 * np.sin(2.0 * np.pi * (4.2 + idx * 0.3) * t)
+        ph = 2.0 * np.pi * np.cumsum(hz * vib) / SR
+        v = (0.72 * np.sin(ph) + 0.28 * signal.sawtooth(ph)) * (0.24 / (1.0 + idx * 0.14))
+        chord_l += v * (1.0 if idx % 2 == 0 else 0.76)
+        chord_r += v * (0.76 if idx % 2 == 0 else 1.0)
+    c_env = env_adsr(n, 0.12, 0.65, dur - 0.77, 1.8)
+    st = np.stack([
+        snap * 0.85 + sub * 1.20 + thunder_l * 1.15 + chord_l * c_env * 0.92,
+        snap * 0.85 + sub * 1.20 + thunder_r * 1.15 + chord_r * c_env * 0.92,
+    ], axis=1)
+    return canyon_slapback(tape_sat(st, 1.75), (64, 152, 275), (0.28, 0.16, 0.08))
+
+
+def synth_tile_shatter_marble(seed=176):
+    """Cell Games Ring marble slab shatter: crisp ceramic/marble crack + cascading dense stone slabs."""
+    rng = np.random.default_rng(seed)
+    dur = 0.86
+    t = t_vec(dur)
+    n = len(t)
+    # Crisp marble fracture transient (higher Q resonant stone modes than canyon sandstone!)
+    crack = butter_filt(white_noise(n, rng), [1400.0, 7400.0], "band", 3) * env_ad(n, 0.001, 4.8)
+    slab_ring = (
+        0.52 * np.sin(2.0 * np.pi * 880.0 * t) * np.exp(-t * 28.0)
+        + 0.44 * np.sin(2.0 * np.pi * 1540.0 * t) * np.exp(-t * 36.0)
+        + 0.34 * np.sin(2.0 * np.pi * 2460.0 * t) * np.exp(-t * 48.0)
+    )
+    thud = tape_sat(pitch_sweep_osc(t, 165.0, 42.0, "sine"), 2.4) * env_ad(n, 0.002, 2.5)
+    tiles = np.zeros((n, 2))
+    for k in range(14):
+        off = int((0.025 + k * 0.048 + rng.uniform(0.0, 0.024)) * SR)
+        zn = min(n - off, int(0.085 * SR))
+        if zn > 16:
+            tk = np.arange(zn) / SR
+            f0 = rng.uniform(920.0, 3200.0)
+            clack = (
+                (np.sin(2.0 * np.pi * f0 * tk) + 0.55 * np.sin(2.0 * np.pi * f0 * 1.48 * tk)) * np.exp(-tk * rng.uniform(28.0, 52.0))
+                + butter_filt(white_noise(zn, rng), [1600.0, 6200.0], "band", 2) * env_ad(zn, 0.001, 4.5) * 0.55
+            )
+            pan = rng.uniform(0.12, 0.88)
+            amp = max(0.16, 0.55 - k * 0.028)
+            tiles[off : off + zn, 0] += clack * (1.0 - pan) * amp
+            tiles[off : off + zn, 1] += clack * pan * amp
+    core = crack * 0.95 + slab_ring * 0.72 + thud * 1.05
+    return canyon_slapback(tape_sat(np.stack([core, core], axis=1) + tiles, 1.7), (38, 92), (0.20, 0.10))
+
+
+def synth_building_debris_crash(seed=177):
+    """Ruined West City skyscraper concrete/rebar collapse: steel groan + heavy rubble cascade."""
+    rng = np.random.default_rng(seed)
+    dur = 1.32
+    t = t_vec(dur)
+    n = len(t)
+    # 1. Groaning twisted steel beam shear
+    steel = (
+        0.42 * signal.sawtooth(2.0 * np.pi * np.cumsum(np.geomspace(520.0, 195.0, n)) / SR)
+        + 0.34 * np.sin(2.0 * np.pi * np.cumsum(np.geomspace(1180.0, 410.0, n)) / SR)
+    )
+    steel = butter_filt(steel, [320.0, 2900.0], "band", 2) * env_adsr(n, 0.015, 0.22, dur - 0.235, 2.2)
+    # 2. Colossal masonry impact thud + dust rumble
+    slam = tape_sat(pitch_sweep_osc(t, 112.0, 24.0, "sine"), 2.9) * env_ad(n, 0.004, 1.65)
+    rumble_l = butter_filt(brown_noise(n, rng), 185.0, "low", 2) * env_adsr(n, 0.02, 0.45, dur - 0.47, 1.6)
+    rumble_r = butter_filt(brown_noise(n, rng), 185.0, "low", 2) * env_adsr(n, 0.02, 0.45, dur - 0.47, 1.6)
+    # 3. Cascading concrete blocks & shattered glass
+    rubble = np.zeros((n, 2))
+    for k in range(12):
+        off = int((0.03 + k * 0.082 + rng.uniform(0.0, 0.03)) * SR)
+        zn = min(n - off, int(0.14 * SR))
+        if zn > 16:
+            tk = np.arange(zn) / SR
+            chunk = (
+                butter_filt(white_noise(zn, rng), [420.0 + k * 160.0, 3400.0 + k * 140.0], "band", 2) * env_ad(zn, 0.002, 3.0)
+                + pitch_sweep_osc(tk, 175.0 - k * 5.0, 38.0, "sine") * env_ad(zn, 0.002, 2.8) * 0.65
+            )
+            pan = rng.uniform(0.10, 0.90)
+            amp = max(0.18, 0.68 - k * 0.04)
+            rubble[off : off + zn, 0] += chunk * (1.0 - pan) * amp
+            rubble[off : off + zn, 1] += chunk * pan * amp
+    st = np.stack([steel * 0.55 + slam * 1.20 + rumble_l * 0.95, np.roll(steel, 160) * 0.55 + slam * 1.20 + rumble_r * 0.95], axis=1) + rubble
+    return canyon_slapback(tape_sat(st, 1.85), (50, 122), (0.24, 0.12))
+
+
+def synth_ui_manga_slash(seed=178):
+    """Crisp Manga-Panel UI diagonal slash transition: clean ink-brush air-slice + sharp steel snap."""
+    rng = np.random.default_rng(seed)
+    dur = 0.18
+    t = t_vec(dur)
+    n = len(t)
+    whoosh = time_varying_svf(pink_noise(n, rng), np.geomspace(580.0, 4400.0, n), q=3.2, mode="bp") * env_ad(n, 0.008, 2.4)
+    snap = butter_filt(white_noise(n, rng), [2600.0, 8200.0], "band", 3) * env_ad(n, 0.001, 6.2) * 0.72
+    blade = (0.45 * np.sin(2.0 * np.pi * 2349.3 * t) + 0.30 * np.sin(2.0 * np.pi * 3520.0 * t)) * np.exp(-t * 34.0)
+    return stereo_widen(tape_sat(whoosh * 1.05 + snap + blade * 0.65, 1.4), delay_ms=3.8)
+
+
+def synth_ui_manga_confirm(seed=179):
+    """Bold FighterZ / Persona-5 Manga-UI confirm strike: tactile snap + heroic bright upward chord."""
+    rng = np.random.default_rng(seed)
+    dur = 0.21
+    t = t_vec(dur)
+    n = len(t)
+    snap = butter_filt(white_noise(n, rng), [2200.0, 7200.0], "band", 3) * env_ad(n, 0.001, 6.8) * 0.55
+    punch = pitch_sweep_osc(t, 280.0, 95.0, "sine") * env_ad(n, 0.0015, 4.5) * 0.55
+    mid = int(0.036 * SR)
+    chime = np.zeros(n)
+    chime[:mid] = (0.65 * np.sin(2.0 * np.pi * 587.33 * t[:mid]) + 0.35 * np.sin(2.0 * np.pi * 880.0 * t[:mid])) * env_ad(mid, 0.0015, 1.4)
+    t2 = np.arange(n - mid) / SR
+    chime[mid:] += (
+        0.55 * np.sin(2.0 * np.pi * 880.0 * t2)
+        + 0.45 * np.sin(2.0 * np.pi * 1174.66 * t2)
+        + 0.32 * np.sin(2.0 * np.pi * 1760.0 * t2)
+    ) * env_ad(len(t2), 0.002, 2.1)
+    return stereo_widen(tape_sat(snap + punch + chime * 0.95, 1.35), delay_ms=4.2)
+
+
+def synth_ui_manga_back(seed=180):
+    """Snappy Manga-UI downward comic-panel swipe-back + dry woodblock click."""
+    rng = np.random.default_rng(seed)
+    dur = 0.14
+    t = t_vec(dur)
+    n = len(t)
+    swipe = time_varying_svf(pink_noise(n, rng), np.geomspace(2600.0, 480.0, n), q=2.8, mode="bp") * env_ad(n, 0.004, 3.0)
+    tone = (pitch_sweep_osc(t, 740.0, 320.0, "tri") * 0.72 + pitch_sweep_osc(t, 1110.0, 480.0, "sine") * 0.32) * env_ad(n, 0.002, 2.5)
+    click = np.sin(2.0 * np.pi * 1240.0 * t) * np.exp(-t * 72.0) * 0.35
+    return stereo_widen(tape_sat(swipe * 0.65 + tone + click, 1.3), delay_ms=3.2)
+
+
+def synth_ui_faceoff_clash(seed=181):
+    """Dramatic Dual 3D Face-Off Screen Clash: metallic anime clash ring + tight sub-thump + shimmer."""
+    rng = np.random.default_rng(seed)
+    dur = 0.44
+    t = t_vec(dur)
+    n = len(t)
+    thump = tape_sat(pitch_sweep_osc(t, 190.0, 46.0, "sine"), 2.4) * env_ad(n, 0.002, 2.6)
+    crack = butter_filt(white_noise(n, rng), [2400.0, 8600.0], "band", 3) * env_ad(n, 0.001, 5.5) * 0.82
+    ring = (
+        0.52 * np.sin(2.0 * np.pi * 1174.66 * t) * np.exp(-t * 10.5)
+        + 0.44 * np.sin(2.0 * np.pi * 1760.0 * t) * np.exp(-t * 13.0)
+        + 0.34 * np.sin(2.0 * np.pi * 2637.0 * t) * np.exp(-t * 17.0)
+        + 0.24 * np.sin(2.0 * np.pi * 3520.0 * t) * np.exp(-t * 22.0)
+    )
+    sweep = time_varying_svf(pink_noise(n, rng), np.geomspace(3200.0, 480.0, n), q=2.2, mode="bp") * env_ad(n, 0.005, 2.2) * 0.68
+    return stereo_widen(tape_sat(thump * 1.15 + crack + ring * 0.85 + sweep, 1.65), delay_ms=5.5)
+
+
+def synth_zone_cell_games_ambience(seed=182):
+    """8.0s seamless Cell Games Ring ambience: high-altitude sunlit mountain canyon wind + stone ring resonance."""
+    rng = np.random.default_rng(seed)
+    dur = 8.10
+    t = t_vec(dur)
+    n = len(t)
+    # High-altitude mountain ridge breeze (crisper airy sweep than Wasteland floor)
+    f_l = 360.0 + 150.0 * np.sin(2.0 * np.pi * 0.25 * t) + 55.0 * np.sin(2.0 * np.pi * 0.625 * t + 0.5)
+    f_r = 395.0 + 155.0 * np.cos(2.0 * np.pi * 0.25 * t + 1.1) + 50.0 * np.sin(2.0 * np.pi * 0.5 * t)
+    wind_l = time_varying_svf(pink_noise(n, rng), f_l, q=2.5, mode="bp") * 0.62 + butter_filt(brown_noise(n, rng), 130.0, "low", 2) * 0.28
+    wind_r = time_varying_svf(pink_noise(n, rng), f_r, q=2.5, mode="bp") * 0.62 + butter_filt(brown_noise(n, rng), 130.0, "low", 2) * 0.28
+    # Open stone-ring / valley spire harmonic air resonance (D3 + A3 + E4 subtle hollow stone whistle)
+    mod = 0.58 + 0.42 * np.sin(2.0 * np.pi * 0.375 * t)
+    stone_l = (
+        0.14 * np.sin(2.0 * np.pi * 146.83 * t)
+        + 0.11 * np.sin(2.0 * np.pi * 220.0 * t) * mod
+        + time_varying_svf(pink_noise(n, rng), 820.0 + 120.0 * np.sin(2.0 * np.pi * 0.25 * t), q=6.0, mode="bp") * 0.18
+    )
+    stone_r = (
+        0.14 * np.sin(2.0 * np.pi * 146.83 * t + 0.6)
+        + 0.11 * np.sin(2.0 * np.pi * 220.0 * t + 1.1) * (1.16 - mod * 0.35)
+        + time_varying_svf(pink_noise(n, rng), 860.0 + 120.0 * np.cos(2.0 * np.pi * 0.25 * t), q=6.0, mode="bp") * 0.18
+    )
+    return seamless_loop_wrap(np.stack([wind_l + stone_l * 0.42, wind_r + stone_r * 0.42], axis=1), 0.10)
+
+
+def synth_zone_west_city_ambience(seed=183):
+    """8.0s seamless Ruined West City ambience: distant storm thunder rumble + howling ruins + crackling embers."""
+    rng = np.random.default_rng(seed)
+    dur = 8.10
+    t = t_vec(dur)
+    n = len(t)
+    # Distant storm rumble swells (exact periodic modulation over 8.0s)
+    storm_env_l = 0.55 + 0.45 * np.sin(2.0 * np.pi * 0.25 * t) ** 2
+    storm_env_r = 0.55 + 0.45 * np.sin(2.0 * np.pi * 0.25 * t + 1.3) ** 2
+    rumble_l = butter_filt(brown_noise(n, rng), 135.0, "low", 2) * storm_env_l * 0.72
+    rumble_r = butter_filt(brown_noise(n, rng), 135.0, "low", 2) * storm_env_r * 0.72
+    # Hollow ruined-skyscraper wind howl
+    f_l = 250.0 + 95.0 * np.sin(2.0 * np.pi * 0.375 * t)
+    f_r = 285.0 + 100.0 * np.cos(2.0 * np.pi * 0.375 * t + 0.8)
+    howl_l = time_varying_svf(pink_noise(n, rng), f_l, q=3.0, mode="bp") * 0.48
+    howl_r = time_varying_svf(pink_noise(n, rng), f_r, q=3.0, mode="bp") * 0.48
+    # Subtle warm crackling fire embers (gentle short filtered pops)
+    embers = np.zeros((n, 2))
+    for k in range(42):
+        off = int(rng.uniform(0.12, dur - 0.18) * SR)
+        zn = min(n - off, int(rng.uniform(0.008, 0.022) * SR))
+        if zn > 12:
+            pop = butter_filt(white_noise(zn, rng), [1900.0, 6400.0], "band", 2) * env_ad(zn, 0.001, 4.2) * rng.uniform(0.10, 0.28)
+            pan = rng.uniform(0.15, 0.85)
+            embers[off : off + zn, 0] += pop * (1.0 - pan)
+            embers[off : off + zn, 1] += pop * pan
+    return seamless_loop_wrap(np.stack([rumble_l + howl_l, rumble_r + howl_r], axis=1) + embers, 0.10)
+
+
+def build_v17_sfx_jobs():
+    return [
+        ("sparking_ignite", synth_sparking_ignite(170), -0.8, -9.5, 5),
+        ("transform_tier2", synth_transform_tier2(171), -0.8, -9.5, 5),
+        ("revenge_counter_burst", synth_revenge_counter_burst(159), -0.8, -9.5, 5),
+        ("dramatic_finish_boom", synth_dramatic_finish_boom(172), -0.6, -9.0, 5),
+        ("beam_charge_cell", synth_beam_charge_cell(173), -1.4, -12.0, 5),
+        ("cell_solar_kamehameha", synth_cell_solar_kamehameha(174), -0.8, -9.5, 5),
+        ("shenron_summon_thunder", synth_shenron_summon_thunder(175), -0.8, -9.5, 5),
+        ("tile_shatter_marble", synth_tile_shatter_marble(176), -1.0, -10.5, 5),
+        ("building_debris_crash", synth_building_debris_crash(177), -0.9, -10.0, 5),
+        ("ui_manga_slash", synth_ui_manga_slash(178), -2.4, -15.0, 5),
+        ("ui_manga_confirm", synth_ui_manga_confirm(179), -2.2, -14.5, 5),
+        ("ui_manga_back", synth_ui_manga_back(180), -2.8, -15.5, 5),
+        ("ui_faceoff_clash", synth_ui_faceoff_clash(181), -1.4, -12.0, 5),
+        ("zone_cell_games_ambience", synth_zone_cell_games_ambience(182), -8.0, -24.0, 4),
+        ("zone_west_city_ambience", synth_zone_west_city_ambience(183), -8.0, -23.5, 4),
+    ]
+
+
+def build_all(only_v17=False):
+    if only_v17:
+        v17_jobs = build_v17_sfx_jobs()
+        total_bytes = 0
+        for name, sig, pk_db, rms_db, qual in v17_jobs:
+            path = master_and_save_ogg(name, sig, target_peak_db=pk_db, target_rms_db=rms_db, quality=qual)
+            sz = os.path.getsize(path)
+            total_bytes += sz
+            print(f"  [SFX-v17] {name}.ogg ({sz / 1024:.1f} KB)")
+        print(f"Generated {len(v17_jobs)} v17.0 DBZ SFX/ambience .ogg assets in {OUT_DIR} ({total_bytes / 1024:.1f} KB)")
+        return
     jobs = [
         # Martial arts & guard (existing 60 preserved verbatim + new round-robin & mechanics)
         ("melee_whiff_light", synth_melee_whiff(False, 10), -2.5, -16.0),
@@ -1697,8 +2074,14 @@ def build_all():
     for name, sig, pk_db, rms_db in jobs:
         path = master_and_save_ogg(name, sig, target_peak_db=pk_db, target_rms_db=rms_db, quality=5)
         total_bytes += os.path.getsize(path)
-    print(f"Generated {len(jobs)} DBZ SFX .ogg assets in {OUT_DIR} ({total_bytes / 1024:.1f} KB)")
+    for name, sig, pk_db, rms_db, qual in build_v17_sfx_jobs():
+        path = master_and_save_ogg(name, sig, target_peak_db=pk_db, target_rms_db=rms_db, quality=qual)
+        total_bytes += os.path.getsize(path)
+    print(f"Generated {len(jobs) + len(build_v17_sfx_jobs())} DBZ SFX .ogg assets in {OUT_DIR} ({total_bytes / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":
-    build_all()
+    parser = argparse.ArgumentParser(description="Build Dragon Ball Z: Sparking Horizon mastered SFX & ambiences")
+    parser.add_argument("--only-v17", action="store_true", help="Synthesize only the v17.0 cinema SFX, Manga UI & new arena ambiences")
+    args = parser.parse_args()
+    build_all(only_v17=args.only_v17)
