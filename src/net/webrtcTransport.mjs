@@ -1,10 +1,10 @@
 /**
- * Resilient Dual-Channel WebRTC DataChannel P2P Transport (v17.0).
+ * Resilient Dual-Channel WebRTC DataChannel P2P Transport (v18.0).
  * Opens two DataChannels over a single RTCPeerConnection:
  *  - `'dbz-inputs'` (`{ ordered: false, maxRetransmits: 0 }`) for zero-jitter 60 Hz rollback inputs
  *  - `'dbz-ctrl'`   (`{ ordered: true }`) for handshake, 30-tick FNV-1a checksums, RTT ping/pong & Rematch
- * Gracefully degrades to single-channel WebRTC if only 1 channel opens, or to WS/BC relay if WebRTC fails.
- * Preserves configurable STUN/TURN iceServers and factory-injectable Node testability.
+ * Includes redundant public STUN servers, configurable TURN (`iceServers` / `?turn=` / presets),
+ * and automatic ICE-restart retry on transient `'disconnected'` state before failing over to relay.
  */
 
 export const RTC_INPUT_CHANNEL_LABEL = 'dbz-inputs';
@@ -13,47 +13,101 @@ export const RTC_CONTROL_CHANNEL_LABEL = 'dbz-ctrl';
 const CONTROL_MESSAGE_TYPES = new Set([
   'PING', 'PONG', 'CHECKSUM_SYNC', 'REMATCH_READY', 'REMATCH_REQUEST',
   'REMATCH_REQUESTED', 'REMATCH_START', 'STATE_SNAPSHOT', 'ROOM_SYNC',
-  'HANDSHAKE', 'PEER_LEFT', 'COOP_SYNC',
+  'HANDSHAKE', 'PEER_LEFT', 'COOP_SYNC', 'LOBBY_STATE', 'PLAYER_UPDATE', 'PLAYER_READY',
 ]);
 
 export const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.relay.metered.ca:80' },
 ];
 
-export function buildIceServers(customServers = null) {
-  const list = [];
-  if (Array.isArray(customServers)) {
-    for (const s of customServers) {
-      if (s && (typeof s.urls === 'string' || Array.isArray(s.urls))) {
-        list.push({ ...s });
-      }
-    }
-  } else if (typeof customServers === 'string' && customServers.trim()) {
+export function createTurnIceServerPreset({ urls, username = '', credential = '' } = {}) {
+  if (!urls || (typeof urls !== 'string' && !Array.isArray(urls))) return null;
+  const entry = { urls };
+  if (username) entry.username = String(username);
+  if (credential) entry.credential = String(credential);
+  return entry;
+}
+
+export function parseTurnServerSpec(raw, { username = '', credential = '' } = {}) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.filter((s) => s && (typeof s.urls === 'string' || Array.isArray(s.urls))).map((s) => ({ ...s }));
+  }
+  if (typeof raw === 'object' && (typeof raw.urls === 'string' || Array.isArray(raw.urls))) {
+    return [{ ...raw }];
+  }
+  const str = String(raw).trim();
+  if (!str) return [];
+  if (str.startsWith('[') || str.startsWith('{')) {
     try {
-      const parsed = JSON.parse(customServers);
-      if (Array.isArray(parsed)) return buildIceServers(parsed);
-    } catch (_) {
-      list.push({ urls: customServers.trim() });
+      return parseTurnServerSpec(JSON.parse(str));
+    } catch (_) {}
+  }
+  const out = [];
+  for (const part of str.split(',').map((s) => s.trim()).filter(Boolean)) {
+    const m = part.match(/^(turns?:)\/\/?([^:@]+):([^@]+)@(.+)$/i) || part.match(/^(turns?:)([^:@]+):([^@]+)@(.+)$/i);
+    if (m) {
+      out.push({ urls: `${m[1].toLowerCase()}${m[4]}`, username: decodeURIComponent(m[2]), credential: decodeURIComponent(m[3]) });
+    } else {
+      const entry = { urls: part };
+      if (username) entry.username = String(username);
+      if (credential) entry.credential = String(credential);
+      out.push(entry);
     }
   }
-  return list.length > 0 ? list : DEFAULT_ICE_SERVERS.map((s) => ({ ...s }));
+  return out;
+}
+
+export function buildIceServers(
+  customServers = null,
+  { loc = typeof window !== 'undefined' ? window.location : null, turn = null } = {}
+) {
+  const explicit = parseTurnServerSpec(customServers);
+  const list = explicit.length > 0 ? explicit : DEFAULT_ICE_SERVERS.map((s) => ({ ...s }));
+
+  if (turn) {
+    for (const s of parseTurnServerSpec(turn)) list.push(s);
+  }
+  if (loc?.search) {
+    try {
+      const params = new URLSearchParams(loc.search);
+      const turnParam = String(params.get('turn') || '').trim();
+      if (turnParam) {
+        const turnUser = String(params.get('turnUser') || '').trim();
+        const turnCred = String(params.get('turnCred') || params.get('turnPass') || '').trim();
+        for (const s of parseTurnServerSpec(turnParam, { username: turnUser, credential: turnCred })) {
+          list.push(s);
+        }
+      }
+    } catch (_) {}
+  }
+  return list;
 }
 
 export class WebRTCDataTransport {
   constructor({
     iceServers = null,
+    turnServer = null,
     sendSignal = () => {},
     onMessage = () => {},
     onStateChange = () => {},
     connectTimeoutMs = 5500,
+    iceRestartDelayMs = 1500,
+    iceRecoveryTimeoutMs = 4500,
+    maxIceRestarts = 1,
     peerConnectionFactory = null,
   } = {}) {
-    this.iceServers = buildIceServers(iceServers);
+    this.iceServers = buildIceServers(iceServers, { turn: turnServer });
     this.sendSignal = sendSignal;
     this.onMessage = onMessage;
     this.onStateChange = onStateChange;
     this.connectTimeoutMs = connectTimeoutMs;
+    this.iceRestartDelayMs = Math.max(50, Number(iceRestartDelayMs) || 1500);
+    this.iceRecoveryTimeoutMs = Math.max(100, Number(iceRecoveryTimeoutMs) || 4500);
+    this.maxIceRestarts = Math.max(0, Number(maxIceRestarts ?? 1));
     this.peerConnectionFactory = peerConnectionFactory;
 
     this.pc = null;
@@ -61,10 +115,14 @@ export class WebRTCDataTransport {
     this.controlChannel = null;
     this.channel = null; // Backwards-compatible primary channel alias
     this.role = null; // 'offerer' | 'answerer'
-    this.state = 'idle'; // idle | connecting | open | fallback | closed | unsupported
+    this.state = 'idle'; // idle | connecting | open | reconnecting | fallback | closed | unsupported
     this._pendingIce = [];
     this._remoteDescSet = false;
     this._timeoutTimer = null;
+    this._iceRetryTimer = null;
+    this._iceRecoveryTimer = null;
+    this._iceRestartAttempts = 0;
+    this.iceRestartCount = 0;
     this._lastDualFlag = false;
   }
 
@@ -99,6 +157,7 @@ export class WebRTCDataTransport {
       controlOpen,
       inputLabel: this.inputChannel?.label || RTC_INPUT_CHANNEL_LABEL,
       controlLabel: this.controlChannel?.label || RTC_CONTROL_CHANNEL_LABEL,
+      iceRestartCount: this.iceRestartCount,
     };
   }
 
@@ -145,20 +204,42 @@ export class WebRTCDataTransport {
 
     pc.onconnectionstatechange = () => {
       const cs = pc.connectionState;
-      if (cs === 'failed' || cs === 'disconnected' || cs === 'closed') {
-        this._clearTimeout();
-        if (this.state !== 'closed') {
-          this._setState('fallback', `PeerConnection ${cs}`);
+      if (cs === 'connected') {
+        this._clearIceTimers();
+        this._iceRestartAttempts = 0;
+        if (this.isOpen()) this._setState('open', 'WebRTC P2P connection restored', { forceNotify: true });
+      } else if (cs === 'disconnected') {
+        this._scheduleIceRestart('PeerConnection disconnected — attempting ICE recovery');
+      } else if (cs === 'failed') {
+        if (this._iceRestartAttempts < this.maxIceRestarts && this.role === 'offerer' && this.state !== 'closed') {
+          this._triggerIceRestartNow('PeerConnection failed — retrying with ICE restart');
+        } else {
+          this._clearTimeout();
+          this._clearIceTimers();
+          if (this.state !== 'closed') this._setState('fallback', `PeerConnection ${cs}`);
         }
+      } else if (cs === 'closed') {
+        this._clearTimeout();
+        this._clearIceTimers();
+        if (this.state !== 'closed') this._setState('fallback', 'PeerConnection closed');
       }
     };
 
     pc.oniceconnectionstatechange = () => {
       const ics = pc.iceConnectionState;
-      if (ics === 'failed') {
-        this._clearTimeout();
-        if (this.state !== 'closed') {
-          this._setState('fallback', 'ICE negotiation failed');
+      if (ics === 'connected' || ics === 'completed') {
+        this._clearIceTimers();
+        this._iceRestartAttempts = 0;
+        if (this.isOpen()) this._setState('open', 'WebRTC ICE connected', { forceNotify: true });
+      } else if (ics === 'disconnected') {
+        this._scheduleIceRestart('ICE transiently disconnected — waiting/restarting');
+      } else if (ics === 'failed') {
+        if (this._iceRestartAttempts < this.maxIceRestarts && this.role === 'offerer' && this.state !== 'closed') {
+          this._triggerIceRestartNow('ICE failed — retrying with ICE restart');
+        } else {
+          this._clearTimeout();
+          this._clearIceTimers();
+          if (this.state !== 'closed') this._setState('fallback', 'ICE negotiation failed');
         }
       }
     };
@@ -180,6 +261,73 @@ export class WebRTCDataTransport {
       clearTimeout(this._timeoutTimer);
       this._timeoutTimer = null;
     }
+  }
+
+  _clearIceTimers() {
+    if (this._iceRetryTimer) {
+      clearTimeout(this._iceRetryTimer);
+      this._iceRetryTimer = null;
+    }
+    if (this._iceRecoveryTimer) {
+      clearTimeout(this._iceRecoveryTimer);
+      this._iceRecoveryTimer = null;
+    }
+  }
+
+  _scheduleIceRestart(reason) {
+    if (this.state === 'closed' || this.state === 'fallback' || this._iceRetryTimer || this._iceRecoveryTimer) return;
+    this._setState('reconnecting', reason);
+    this._iceRetryTimer = setTimeout(() => {
+      this._iceRetryTimer = null;
+      if (!this.pc || this.state === 'closed') return;
+      const cs = this.pc.connectionState;
+      const ics = this.pc.iceConnectionState;
+      const stillDegraded = cs === 'disconnected' || cs === 'failed' || ics === 'disconnected' || ics === 'failed';
+      if (!stillDegraded && (cs === 'connected' || ics === 'connected' || ics === 'completed')) {
+        this._iceRestartAttempts = 0;
+        if (this.isOpen()) this._setState('open', 'WebRTC connection self-recovered');
+        return;
+      }
+      if (this._iceRestartAttempts < this.maxIceRestarts && this.role === 'offerer') {
+        this._triggerIceRestartNow(reason);
+      } else {
+        this._startIceRecoveryDeadline('Waiting for remote ICE restart');
+      }
+    }, this.iceRestartDelayMs);
+  }
+
+  async _triggerIceRestartNow(reason) {
+    if (!this.pc || this.state === 'closed') return false;
+    this._clearIceTimers();
+    this._iceRestartAttempts++;
+    this.iceRestartCount++;
+    this._setState('reconnecting', reason);
+    this._startIceRecoveryDeadline('ICE restart timed out — falling back to relay');
+    try {
+      if (typeof this.pc.restartIce === 'function') this.pc.restartIce();
+      const offer = await this.pc.createOffer({ iceRestart: true });
+      await this.pc.setLocalDescription(offer);
+      this.sendSignal({ type: 'RTC_OFFER', sdp: offer.sdp || offer, offer, iceRestart: true });
+      return true;
+    } catch (err) {
+      this._clearIceTimers();
+      this._setState('fallback', `ICE restart failed: ${err?.message || err}`);
+      return false;
+    }
+  }
+
+  _startIceRecoveryDeadline(failMsg) {
+    if (this._iceRecoveryTimer) clearTimeout(this._iceRecoveryTimer);
+    this._iceRecoveryTimer = setTimeout(() => {
+      this._iceRecoveryTimer = null;
+      if (!this.pc || this.state === 'closed') return;
+      const cs = this.pc.connectionState;
+      const ics = this.pc.iceConnectionState;
+      const stillDegraded = cs === 'disconnected' || cs === 'failed' || ics === 'disconnected' || ics === 'failed';
+      if (stillDegraded || (cs !== 'connected' && ics !== 'connected' && ics !== 'completed')) {
+        this._setState('fallback', failMsg);
+      }
+    }, this.iceRecoveryTimeoutMs);
   }
 
   _syncPrimaryAlias() {
@@ -379,8 +527,10 @@ export class WebRTCDataTransport {
 
   close({ silent = false } = {}) {
     this._clearTimeout();
+    this._clearIceTimers();
     this._pendingIce = [];
     this._remoteDescSet = false;
+    this._iceRestartAttempts = 0;
     this._lastDualFlag = false;
     this._disposeChannel(this.inputChannel);
     this._disposeChannel(this.controlChannel);
