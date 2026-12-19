@@ -1,13 +1,20 @@
 /**
  * Bold Manga-Panel Pause, Dual Control Presets (Standard vs. Classic Tenkaichi),
- * Interactive Keybind Remapping, Independent 4-Bus Audio Mixer, Graphics Quality,
- * Full Comfort Suite (FOV 54-82, Flash/Motion Relief, Fog Relief, Colorblind, Captions,
- * Opt-In Free-Fly Pointer Lock) & Training Dojo Controls (v17.0).
+ * Interactive Keybind Remapping, Independent 4-Bus Audio Mixer + Voice Chatter Pacing
+ * (REDUCED / CLASSIC / MINIMAL), Graphics Quality, Full Comfort Suite (FOV 54-82,
+ * Flash/Motion Relief, Fog Relief, Colorblind, Captions, Free-Fly Mouse Lock) & Training Dojo (v18.0).
+ * Zero Unicode emojis anywhere.
  */
 
 import { DEFAULT_KEYBINDS, KEYBIND_LABELS, formatKeyCodeLabel } from '../input/inputManager.mjs';
 
 export const CONTROL_PRESET_SAVE_KEY = 'dbz_sparking_horizon_ctrl_preset_v1';
+
+export const VOICE_CHATTER_OPTIONS = Object.freeze([
+  { id: 'reduced', label: 'REDUCED', hint: 'Crisp anime pacing (default — athletic efforts + key moments)' },
+  { id: 'classic', label: 'CLASSIC', hint: 'Frequent combat callouts and banter exchanges' },
+  { id: 'minimal', label: 'MINIMAL', hint: 'Major dramatic moments, Ultimates & Announcer only' },
+]);
 
 export const CONTROL_PRESETS = Object.freeze({
   standard: {
@@ -32,10 +39,13 @@ export const CONTROL_PRESETS = Object.freeze({
       kiCharge: 'ShiftLeft',
       guardVanish: 'KeyC',
       grab: 'KeyV',
+      revengeCounter: 'KeyB',
       special: 'KeyE',
       superBeam: 'KeyQ',
       awaken: 'KeyT',
+      radialPeek: 'AltLeft',
       lockOn: 'Tab',
+      targetSwitch: 'KeyN',
       tagNext: 'Digit1',
       tagPrev: 'Digit2',
       resetTraining: 'Backspace',
@@ -83,8 +93,16 @@ export function buildSettingsBlade({
   let activeTab = 'controls';
   let activeQuality = 'auto';
   let activePreset = loadSavedControlPreset();
+  let activeChatter =
+    audioSettings?.voiceChatterLevel ||
+    inputStore?.a11y?.voiceChatterLevel ||
+    'reduced';
+  if (!VOICE_CHATTER_OPTIONS.some((x) => x.id === activeChatter)) activeChatter = 'reduced';
   let listeningAction = null;
   let trainingState = { active: false, dummyBehavior: 'stand', autoRefillHp: true, autoRefillKi: true };
+  const initialPtrLock = inputStore.a11y?.pointerLockFreeFly !== undefined
+    ? Boolean(inputStore.a11y.pointerLockFreeFly)
+    : true;
 
   wrap.innerHTML = `
     <div class="dbz-blade">
@@ -133,6 +151,18 @@ export function buildSettingsBlade({
         `
           )
           .join('')}
+        <div class="dbz-sec-label" style="margin-top:4px;">
+          <span>VOICE CHATTER</span>
+          <span style="color:var(--dbz-gold-hi);">COMBAT PACING</span>
+        </div>
+        <div class="dbz-pill-row" id="dbz-chatter-pills">
+          ${VOICE_CHATTER_OPTIONS.map(
+            (opt) => `<button class="dbz-pill gold ${activeChatter === opt.id ? 'active' : ''}" data-chatter="${opt.id}" type="button">${opt.label}</button>`
+          ).join('')}
+        </div>
+        <div id="dbz-chatter-hint" style="font-size:9.5px;font-weight:700;color:#cbd5e1;padding:5px 8px;background:#10172b;border-left:3px solid var(--dbz-cyan);">
+          ${(VOICE_CHATTER_OPTIONS.find((x) => x.id === activeChatter) || VOICE_CHATTER_OPTIONS[0]).hint}
+        </div>
       </div>
 
       <div id="stab-display" style="display:none;flex-direction:column;gap:8px;">
@@ -173,7 +203,7 @@ export function buildSettingsBlade({
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:3px;font-size:10px;font-weight:800;color:#cbd5e1;">
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-reduced-flash" ${inputStore.a11y.reducedFlash ? 'checked' : ''} style="accent-color:#f97316;" />FLASH / MOTION RELIEF</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-fog-relief" ${inputStore.a11y.fogRelief ? 'checked' : ''} style="accent-color:#38bdf8;" />FOG RELIEF</label>
-          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-ptr-lock" ${inputStore.a11y.pointerLockFreeFly ? 'checked' : ''} style="accent-color:#f97316;" />FREE-FLY LOCK</label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-ptr-lock" ${initialPtrLock ? 'checked' : ''} style="accent-color:#f97316;" />FREE-FLY MOUSE LOCK</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-subtitles" ${inputStore.a11y.subtitles ? 'checked' : ''} style="accent-color:#f97316;" />VOICE CAPTIONS</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-invert-y" ${inputStore.a11y.invertY ? 'checked' : ''} style="accent-color:#38bdf8;" />INVERT Y-AXIS</label>
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="checkbox" id="a11y-rumble" ${inputStore.a11y.rumbleEnabled ? 'checked' : ''} style="accent-color:#f97316;" />PAD RUMBLE</label>
@@ -289,6 +319,22 @@ export function buildSettingsBlade({
     });
   });
 
+  wrap.querySelectorAll('[data-chatter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      synth.hover();
+      const lvl = btn.dataset.chatter;
+      activeChatter = lvl;
+      audioSettings.voiceChatterLevel = lvl;
+      wrap.querySelectorAll('[data-chatter]').forEach((b) => b.classList.toggle('active', b.dataset.chatter === lvl));
+      const hint = VOICE_CHATTER_OPTIONS.find((x) => x.id === lvl)?.hint || '';
+      const hintEl = wrap.querySelector('#dbz-chatter-hint');
+      if (hintEl) hintEl.textContent = hint;
+      onAudioChange({ ...audioSettings });
+      inputStore.updateA11y({ voiceChatterLevel: lvl });
+      onA11yChange({ ...inputStore.a11y, voiceChatterLevel: lvl });
+    });
+  });
+
   wrap.querySelectorAll('[data-qual]').forEach((btn) => {
     btn.addEventListener('click', () => {
       synth.hover();
@@ -370,6 +416,7 @@ export function buildSettingsBlade({
   return {
     el: wrap,
     getControlPreset: () => activePreset,
+    getVoiceChatterLevel: () => activeChatter,
     setControlPreset: applyControlPreset,
     setTrainingVisible(visible, dummyBeh = 'stand') {
       trainingState.active = Boolean(visible);

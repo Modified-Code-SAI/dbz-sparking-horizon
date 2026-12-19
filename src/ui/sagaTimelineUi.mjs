@@ -1,7 +1,8 @@
 /**
- * Step 3: 12-Chapter Branching Manga Saga Timeline DAG & 7-Dragon-Ball Shenron Wish Altar (v17.0).
+ * Step 3: 12-Chapter Branching Manga Saga Timeline DAG & 7-Dragon-Ball Shenron Wish Altar (v18.0).
  * Displays Saiyan -> Namek -> Ruined West City -> Cell Games chapters with glowing gold What-If
- * branch connectors, plus interactive 7-Star Shenron Orb Shrine, Z-Souls & Achievements Profile.
+ * branch connectors, flicker-free chapter briefing updates, interactive 7-Star Shenron Orb Shrine,
+ * Z-Souls, Achievements Profile & full Arrows/WASD/Gamepad navigation. Zero emojis.
  */
 
 import { CAMPAIGN_CHAPTERS, getAllCampaignChapters, getUnlockedWhatIfChapters } from '../modes/campaignData.mjs';
@@ -11,7 +12,7 @@ import {
   buyOrToggleSoul,
   getMasteryRank,
 } from '../modes/progressionSystem.mjs';
-import { getDragonBallCount } from './mangaHubMenu.mjs';
+import { getDragonBallCount, bindMangaSpatialNav } from './mangaHubMenu.mjs';
 
 export const SHENRON_WISH_CATALOG = Object.freeze([
   { id: 'wish_cell_carapace', title: 'CRIMSON BIO-CARAPACE', desc: 'Unlock Super Perfect Cell alt bio-carapace skin.', rewardTag: 'CELL ALT SKIN' },
@@ -99,13 +100,9 @@ function buildStarOrbSvg(starCount, lit) {
 }
 
 export function renderSagaTimelineStage(container, ctx) {
-  const { state, progression, synth, callbacks, onBack, onRerender } = ctx;
+  const { state, progression, synth, callbacks, onBack } = ctx;
   const chapters = resolveSagaChapters(progression);
   const unlockedWhatIfs = getUnlockedWhatIfChapters(progression);
-  const activeCh = chapters.find((c) => c.id === state.chapterId) || chapters[0];
-  const activeBoss = Boolean(activeCh.isRaidBoss || activeCh.raidBossId || activeCh.rules?.raidBossId);
-  const activeWhatIf = Boolean(progression.campaignWhatIf?.[activeCh.id]);
-  const activeLocked = Boolean(activeCh.isWhatIfChapter && !activeCh.unlocked);
 
   const cellW = 190;
   const cellH = 106;
@@ -117,19 +114,19 @@ export function renderSagaTimelineStage(container, ctx) {
     const y1 = (p.sagaNode.row || 0) * cellH + 46;
     const x2 = (ch.sagaNode.col || 0) * cellW + 86;
     const y2 = (ch.sagaNode.row || 0) * cellH + 46;
-    const isGold = ch.sagaNode.branchType === 'whatif' || ch.isWhatIfChapter;
+    const isGold = ch.sagaNode.branchType === 'whatif' || ch.sagaNode.branchType === 'what_if' || ch.isWhatIfChapter;
     return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${isGold ? '#fde047' : '#38bdf8'}" stroke-width="${isGold ? 3.5 : 2.5}" stroke-dasharray="${isGold ? '8 4' : 'none'}" />`;
   }).join('');
 
   const nodesHtml = chapters.map((ch) => {
     const best = progression.campaignCleared?.[ch.id];
     const isBoss = Boolean(ch.isRaidBoss || ch.raidBossId || ch.rules?.raidBossId);
-    const isWi = Boolean(ch.isWhatIfChapter || ch.sagaNode?.branchType === 'whatif');
+    const isWi = Boolean(ch.isWhatIfChapter || ch.sagaNode?.branchType === 'whatif' || ch.sagaNode?.branchType === 'what_if');
     const locked = Boolean(ch.isWhatIfChapter && !ch.unlocked);
     const col = (ch.sagaNode?.col || 0) + 1;
     const row = (ch.sagaNode?.row || 0) + 1;
     return `
-      <button class="manga-node ${isWi ? 'whatif' : ''} ${isBoss ? 'boss' : ''} ${ch.id === activeCh.id ? 'active' : ''} ${locked ? 'locked' : ''}"
+      <button class="manga-node ${isWi ? 'whatif' : ''} ${isBoss ? 'boss' : ''} ${locked ? 'locked' : ''}"
         type="button" data-chid="${ch.id}" style="grid-column:${col};grid-row:${row};">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:8.5px;font-weight:800;color:var(--manga-cyan);">
           <span>CH.${ch.number} · ${ch.saga}</span>
@@ -146,7 +143,7 @@ export function renderSagaTimelineStage(container, ctx) {
 
   container.className = 'manga-overlay stage-saga aaa-blade-screen';
   container.innerHTML = `
-    <header class="manga-stage-bar">
+    <header class="manga-stage-bar manga-stage-enter">
       <div>
         <div class="manga-cutin-sub">BRANCHING SPARKING! TIMELINE · SAIYAN TO CELL GAMES</div>
         <div class="manga-cutin-name">EPISODE SAGA (${Math.max(12, CAMPAIGN_CHAPTERS.length)} CHAPTERS · WHAT-IF ${unlockedWhatIfs.length})</div>
@@ -154,7 +151,7 @@ export function renderSagaTimelineStage(container, ctx) {
       <button class="manga-cta sec" id="btn-saga-back" type="button"><span>BACK TO HUB</span></button>
     </header>
 
-    <section class="manga-stage-panel">
+    <section class="manga-stage-panel manga-stage-enter">
       <div class="manga-dag-scroll">
         <div class="manga-dag-grid">
           <svg class="manga-dag-svg" width="1560" height="330">${linesSvg}</svg>
@@ -162,39 +159,72 @@ export function renderSagaTimelineStage(container, ctx) {
         </div>
       </div>
 
-      <div class="manga-dock-row" style="padding:10px 12px;background:#0d1326;border:3px solid var(--manga-ink);border-left:6px solid ${activeBoss ? 'var(--manga-crimson)' : 'var(--manga-gold)'};">
+      <div class="manga-dock-row" id="saga-briefing-box" style="padding:10px 12px;background:#0d1326;border:3px solid var(--manga-ink);border-left:6px solid var(--manga-gold);">
         <div style="flex:1;min-width:240px;">
-          <div style="font-family:var(--dbz-display);font-size:15px;color:var(--manga-gold);">
-            CH.${activeCh.number}: ${activeCh.title} ${activeBoss ? '· 3-PHASE RAID BOSS' : ''}
-          </div>
-          <div style="font-size:11px;color:#e2e8f0;margin-top:3px;">${activeCh.briefing || activeCh.subtitle}</div>
-          <div style="font-size:10px;font-weight:800;color:${activeWhatIf ? '#4ade80' : '#7dd3fc'};margin-top:4px;">
-            ${activeLocked ? 'CLEAR PRIOR WHAT-IF CONDITION TO UNLOCK' : `${activeWhatIf ? 'WHAT-IF CLEARED: ' : 'WHAT-IF SPLIT: '}${activeCh.whatIfGoal || 'Win with S-Rank'}`}
-          </div>
+          <div id="saga-brief-title" style="font-family:var(--dbz-display);font-size:15px;color:var(--manga-gold);"></div>
+          <div id="saga-brief-desc" style="font-size:11px;color:#e2e8f0;margin-top:3px;"></div>
+          <div id="saga-brief-goal" style="font-size:10px;font-weight:800;margin-top:4px;"></div>
         </div>
-        <button class="manga-cta sm" id="btn-launch-episode" type="button" ${activeLocked ? 'disabled' : ''}>
-          <span>${activeLocked ? 'LOCKED' : `PLAY CH.${activeCh.number}!`}</span>
+        <button class="manga-cta sm" id="btn-launch-episode" type="button">
+          <span id="saga-launch-lbl">PLAY!</span>
         </button>
       </div>
     </section>
   `;
 
-  container.querySelector('#btn-saga-back')?.addEventListener('click', () => { synth?.back?.(); onBack?.(); });
-  container.querySelectorAll('[data-chid]').forEach((el) => el.addEventListener('click', () => {
-    synth?.hover?.();
-    state.chapterId = el.dataset.chid;
-    const ch = chapters.find((c) => c.id === state.chapterId);
-    if (ch) {
-      callbacks.onPreviewFighter?.(ch.playerFighter, 0, { slot: 0, rivalId: ch.rivalFighter });
-      callbacks.onSwitchZone?.(ch.zoneId);
+  let activeCh = chapters.find((c) => c.id === state.chapterId) || chapters[0];
+  let activeLocked = false;
+
+  const patchSagaBriefing = () => {
+    activeCh = chapters.find((c) => c.id === state.chapterId) || chapters[0];
+    const activeBoss = Boolean(activeCh.isRaidBoss || activeCh.raidBossId || activeCh.rules?.raidBossId);
+    const activeWhatIf = Boolean(progression.campaignWhatIf?.[activeCh.id]);
+    activeLocked = Boolean(activeCh.isWhatIfChapter && !activeCh.unlocked);
+
+    container.querySelectorAll('[data-chid]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.chid === activeCh.id);
+    });
+    const box = container.querySelector('#saga-briefing-box');
+    if (box) box.style.borderLeftColor = activeBoss ? 'var(--manga-crimson)' : 'var(--manga-gold)';
+    const titleEl = container.querySelector('#saga-brief-title');
+    if (titleEl) titleEl.textContent = `CH.${activeCh.number}: ${activeCh.title}${activeBoss ? ' · 3-PHASE RAID BOSS' : ''}`;
+    const descEl = container.querySelector('#saga-brief-desc');
+    if (descEl) descEl.textContent = activeCh.briefing || activeCh.subtitle || '';
+    const goalEl = container.querySelector('#saga-brief-goal');
+    if (goalEl) {
+      goalEl.style.color = activeWhatIf ? '#4ade80' : '#7dd3fc';
+      goalEl.textContent = activeLocked
+        ? 'CLEAR PRIOR WHAT-IF CONDITION TO UNLOCK'
+        : `${activeWhatIf ? 'WHAT-IF CLEARED: ' : 'WHAT-IF SPLIT: '}${activeCh.whatIfGoal || 'Win with S-Rank'}`;
     }
-    onRerender();
-  }));
+    const launchBtn = container.querySelector('#btn-launch-episode');
+    const launchLbl = container.querySelector('#saga-launch-lbl');
+    if (launchBtn) launchBtn.disabled = activeLocked;
+    if (launchLbl) launchLbl.textContent = activeLocked ? 'LOCKED' : `PLAY CH.${activeCh.number}!`;
+  };
+
+  container.querySelector('#btn-saga-back')?.addEventListener('click', () => { synth?.back?.(); onBack?.(); });
+  container.querySelectorAll('[data-chid]').forEach((el) => {
+    el.addEventListener('mouseenter', () => synth?.hover?.());
+    el.addEventListener('click', () => {
+      synth?.hover?.();
+      state.chapterId = el.dataset.chid;
+      const ch = chapters.find((c) => c.id === state.chapterId);
+      if (ch) {
+        callbacks.onPreviewFighter?.(ch.playerFighter, 0, { slot: 0, rivalId: ch.rivalFighter });
+        callbacks.onSwitchZone?.(ch.zoneId);
+      }
+      patchSagaBriefing();
+    });
+  });
   container.querySelector('#btn-launch-episode')?.addEventListener('click', () => {
     if (activeLocked) return;
     synth?.confirm?.();
     callbacks.onStartCampaign?.(activeCh);
   });
+
+  patchSagaBriefing();
+  return bindMangaSpatialNav(container, { onBack, synth });
 }
 
 export function renderShenronShrineStage(container, ctx) {
@@ -283,7 +313,7 @@ export function renderShenronShrineStage(container, ctx) {
 
   container.className = 'manga-overlay stage-shenron aaa-blade-screen';
   container.innerHTML = `
-    <header class="manga-stage-bar">
+    <header class="manga-stage-bar manga-stage-enter">
       <div>
         <div class="manga-cutin-sub">ETERNAL DRAGON SHRINE · ZENI ${(progression.zeni || 0).toLocaleString()}</div>
         <div class="manga-cutin-name">SHENRON ALTAR &amp; Z-SOULS</div>
@@ -295,7 +325,7 @@ export function renderShenronShrineStage(container, ctx) {
         <button class="manga-cta sec" id="btn-shrine-back" type="button"><span>BACK TO HUB</span></button>
       </div>
     </header>
-    <section class="manga-stage-panel">${bodyHtml()}</section>
+    <section class="manga-stage-panel manga-stage-enter">${bodyHtml()}</section>
   `;
 
   container.querySelector('#btn-shrine-back')?.addEventListener('click', () => { synth?.back?.(); onBack?.(); });
@@ -327,4 +357,6 @@ export function renderShenronShrineStage(container, ctx) {
       onRerender();
     }
   }));
+
+  return bindMangaSpatialNav(container, { onBack, synth });
 }

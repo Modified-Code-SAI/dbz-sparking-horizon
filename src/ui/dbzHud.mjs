@@ -1,12 +1,12 @@
 /**
- * Sparking! ZERO Corner HUD & Bold Manga-Panel Full-Game Orchestrator (v17.0 — Plate 06 Parity).
+ * Sparking! ZERO Corner HUD & Bold Manga-Panel Full-Game Orchestrator (v18.0).
  * Strictly enforces:
  *  - hudScreenCoverageRatio <= 0.15, hudWordCount <= 28, maxSingleHudElementWords <= 6, 0 emojis, 0 overlaps
- *  - Tenkaichi 5-Layer Color-Stacked HP Bars (Blue -> Green -> Yellow -> Orange -> Red + lag trail + pips)
- *  - Curved Sparking! Overdrive Ki Arc SVG + glowing 0-5 Skill Count diamonds + Tier badge
- *  - Hold-to-Peek Technique & Transform Radial Wheel (Alt / peek button)
- *  - Shape-Coded Colorblind Scouter Ring (Gold Diamond / Red Triangle / Cyan Hexagon)
- *  - 2P Co-Op Ally Mini HP Card + Live Online RTT/Rollback Pill + Dramatic Finish Callouts
+ *  - Illustrated bottom-right Action Dock (7 bespoke anime SVG action tiles + ALT radial peek + cost dots + cooldowns)
+ *  - Fixed RMB shoot readiness, Tier-2 Ascend readiness, radialPeek data-glyph & [B] Revenge Counter sync
+ *  - K.O. overlay cleanly hides skill dock & onboarding ribbon; click-through Clash banner
+ *  - Pre-Match Cinema widescreen overlay (`setIntroCinemaOverlay`)
+ *  - Tenkaichi 5-Layer HP Bars, Curved Sparking! Ki Arc SVG, 0-5 Skill Stocks & Shape-Coded Scouter
  */
 
 import { FIGHTERS_DATA } from '../sim/fightersData.mjs';
@@ -17,6 +17,7 @@ import { buildMenuBlade } from './menuBlade.mjs';
 import { buildSettingsBlade } from './settingsBlade.mjs';
 import { OnboardingRibbonUI } from './onboardingRibbon.mjs';
 import { FALLBACK_CELL_DEF, getPortraitObjectPosition } from './mangaHubMenu.mjs';
+import { createLoadingScreen } from './loadingScreen.mjs';
 import {
   loadProgressionV2,
   saveProgressionV2,
@@ -32,13 +33,66 @@ const ZONE_CYCLE_ORDER = ['wasteland', 'namek', 'tournament', 'time_chamber', 'c
 const HP_LAYER_VARS = ['var(--dbz-hp-l0)', 'var(--dbz-hp-l1)', 'var(--dbz-hp-l2)', 'var(--dbz-hp-l3)', 'var(--dbz-hp-l4)'];
 const KI_ARC_CIRC = 113.1; // 2 * PI * 18
 
-const ICON_KBM_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M10 10h2M14 10h2M7 14h10"/></svg>';
-const ICON_PAD_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12a4 4 0 0 1 3.8 5.2l-1 3.2A2.5 2.5 0 0 1 18.4 18a2.5 2.5 0 0 1-2-.9L14.8 15H9.2l-1.6 2.1a2.5 2.5 0 0 1-4.4-.7l-1-3.2A4 4 0 0 1 6 8Z"/><circle cx="15.5" cy="11.5" r="0.9" fill="currentColor"/><circle cx="17.5" cy="13" r="0.9" fill="currentColor"/></svg>';
+const ICON_KBM_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M10 10h2M14 10h2M7 14h10"/></svg>';
+const ICON_PAD_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12a4 4 0 0 1 3.8 5.2l-1 3.2A2.5 2.5 0 0 1 18.4 18a2.5 2.5 0 0 1-2-.9L14.8 15H9.2l-1.6 2.1a2.5 2.5 0 0 1-4.4-.7l-1-3.2A4 4 0 0 1 6 8Z"/><circle cx="15.5" cy="11.5" r="0.9" fill="currentColor"/><circle cx="17.5" cy="13" r="0.9" fill="currentColor"/></svg>';
 const SCOUTER_RING_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2"><circle cx="23" cy="23" r="18" stroke-dasharray="14 6" stroke-opacity="0.9"/><path d="M23 2v6M23 38v6M2 23h6M38 23h6"/><circle cx="23" cy="23" r="2.2" fill="currentColor"/></svg>';
 const TELE_GOLD_DIAMOND_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.6"><polygon points="23,4 42,23 23,42 4,23"/><polygon points="23,11 35,23 23,35 11,23" stroke-opacity="0.7"/></svg>';
 const TELE_RED_TRIANGLE_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.6"><polygon points="23,4 43,39 3,39"/><path d="M23 15v12M23 32v2" stroke-width="3" stroke-linecap="round"/></svg>';
 const TELE_CYAN_HEXAGON_SVG = '<svg viewBox="0 0 46 46" width="46" height="46" fill="none" stroke="currentColor" stroke-width="2.6"><polygon points="23,4 40,13.5 40,32.5 23,42 6,32.5 6,13.5"/><circle cx="23" cy="23" r="5" stroke-opacity="0.8"/></svg>';
-const RADIAL_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3"/></svg>';
+const RADIAL_ICON_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>';
+
+/** Bespoke custom inline anime SVG icons for all 7 Action Dock combat tiles (ZERO emojis!) */
+export const ACTION_DOCK_SVGS = Object.freeze({
+  strike: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12V7.5a1.5 1.5 0 0 1 3 0V11m0-3a1.5 1.5 0 0 1 3 0V11m0-2a1.4 1.4 0 0 1 2.8 0v4.5a5.5 5.5 0 0 1-5.5 5.5H10a4.5 4.5 0 0 1-4.2-3l-1.3-3.4a1.4 1.4 0 0 1 2.4-1.3L9 13"/><path d="M3 5l2.5 1.5M19 3l-1.5 2.5M21 9l-2.5.8" stroke-width="1.8"/></svg>',
+  shoot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="16.5" cy="9" r="3.4" fill="currentColor" fill-opacity="0.28"/><circle cx="17.5" cy="16.5" r="2.3" fill="currentColor" fill-opacity="0.28"/><path d="M2.5 9h9.5M4.5 6l5.5 1.2M4.5 12l5.5-1.2M3.5 16.5h10"/></svg>',
+  special: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4.4" fill="currentColor" fill-opacity="0.35"/><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(-28 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="4.2" transform="rotate(28 12 12)"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke-linecap="round"/></svg>',
+  beam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="12" r="3.2" fill="currentColor" fill-opacity="0.4"/><path d="M8.5 9.6L21.5 6.5v11L8.5 14.4Z" fill="currentColor" fill-opacity="0.22"/><path d="M9 12h12.5M13 8.8l8.5-2.1M13 15.2l8.5 2.1"/></svg>',
+  vanish: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12,2.5 20,6.8 20,16.2 12,21.5 4,16.2 4,6.8" fill="currentColor" fill-opacity="0.18"/><polygon points="12,6.2 16.5,8.8 16.5,14.5 12,17.5 7.5,14.5 7.5,8.8"/><path d="M12 2.5v3.7M20 6.8l-3.5 2M4 6.8l3.5 2"/></svg>',
+  awaken: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.2l2.6 5.4 5.2-2.2-2.2 5.8 3.6 3.2-4.8 1.4 1 5.5-5.4-2.8-5.4 2.8 1-5.5-4.8-1.4 3.6-3.2-2.2-5.8 5.2 2.2L12 2.2Z" fill="currentColor" fill-opacity="0.24"/><path d="M12 8.5l1.6 3.5-1.6 4.5-1.6-4.5L12 8.5Z" fill="currentColor"/></svg>',
+  charge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3.5a8.5 8.5 0 0 1 8 5.7M20 4.5v4.7h-4.7"/><path d="M12 20.5a8.5 8.5 0 0 1-8-5.7M4 19.5v-4.7h4.7"/><circle cx="12" cy="12" r="3" fill="currentColor" fill-opacity="0.45"/><path d="M12 7v2M12 15v2M7 12h2M15 12h2"/></svg>',
+});
+
+/** Canonical v18.0 Illustrated Action Dock specification (exported for unit tests & DOM builder) */
+export const ACTION_DOCK_DEFS = Object.freeze([
+  { id: 'dbz-sk-strike', key: 'strike', label: 'MELEE', glyphAction: 'attack', defaultGlyph: 'LMB', tone: 'gold', wide: false, costType: null, costCount: 0, icon: ACTION_DOCK_SVGS.strike },
+  { id: 'dbz-sk-shoot', key: 'shoot', label: 'KI BLAST', glyphAction: 'ki', defaultGlyph: 'RMB', tone: 'cyan', wide: true, costType: 'ki', costCount: 1, icon: ACTION_DOCK_SVGS.shoot },
+  { id: 'dbz-sk-special', key: 'special', label: 'SPECIAL', glyphAction: 'special', defaultGlyph: 'G', tone: 'cyan', wide: false, costType: 'ki', costCount: 1, icon: ACTION_DOCK_SVGS.special },
+  { id: 'dbz-sk-beam', key: 'beam', label: 'BEAM', glyphAction: 'superBeam', defaultGlyph: 'Q', tone: 'cyan', wide: false, costType: 'ki', costCount: 2, icon: ACTION_DOCK_SVGS.beam },
+  { id: 'dbz-sk-vanish', key: 'vanish', label: 'GUARD', glyphAction: 'guardVanish', defaultGlyph: 'F', tone: 'gold', wide: false, costType: 'ki', costCount: 1, icon: ACTION_DOCK_SVGS.vanish },
+  { id: 'dbz-sk-awaken', key: 'awaken', label: 'ASCEND', glyphAction: 'awaken', defaultGlyph: 'R', tone: 'gold', wide: false, costType: 'stock', costCount: 1, icon: ACTION_DOCK_SVGS.awaken },
+  { id: 'dbz-sk-charge', key: 'charge', label: 'CHARGE', glyphAction: 'kiCharge', defaultGlyph: 'E', tone: 'gold', wide: false, costType: null, costCount: 0, icon: ACTION_DOCK_SVGS.charge },
+]);
+
+/**
+ * Pure deterministic evaluator for all 7 Action Dock readiness states, Tier-1/Tier-2 Ascension rules,
+ * RMB Ki-Blast affordability, and normalized cooldown curtain percentages (0..100).
+ */
+export function evaluateSkillDockReadiness(me = {}) {
+  const state = me.state || 'idle';
+  const alive = state !== 'ko';
+  const actionable = alive && state !== 'hitstun';
+  const ki = Number(me.ki || 0);
+  const stocks = Number(me.skillStocks || 0);
+  const isSpark = Boolean(me.sparkingMode || (me.sparkingTicks || 0) > 0);
+  const specCd = Math.max(0, Number(me.specialCooldownTicks || 0));
+  const beamCd = Math.max(0, Number(me.beamCooldownTicks || 0));
+  const tier = Number(me.transformTier !== undefined ? me.transformTier : (me.isAwakened ? 1 : 0));
+
+  const awakenMaxed = tier >= 2;
+  const canTier1 = stocks >= 1 || ki >= 2.0;
+  const canTier2 = stocks >= 2 || (stocks >= 1 && ki >= 3.0);
+  const awakenReady = alive && !awakenMaxed && (tier <= 0 ? canTier1 : canTier2);
+
+  return {
+    strike: { ready: actionable, cooldownPct: 0, activeFlare: state === 'attack_rush' || state === 'attack_heavy', maxed: false },
+    shoot: { ready: actionable && (ki >= 0.18 || isSpark), cooldownPct: 0, activeFlare: false, maxed: false },
+    special: { ready: actionable && (ki >= 1.0 || isSpark) && specCd === 0, cooldownPct: Math.min(100, Math.round((specCd / 90) * 100)), activeFlare: false, maxed: false },
+    beam: { ready: actionable && (ki >= 1.5 || isSpark) && beamCd === 0, cooldownPct: Math.min(100, Math.round((beamCd / 150) * 100)), activeFlare: isSpark && beamCd === 0, maxed: false },
+    vanish: { ready: alive && (ki >= 0.5 || stocks >= 1 || state === 'guard'), cooldownPct: 0, activeFlare: state === 'guard' || state === 'sonic_sway', maxed: false },
+    awaken: { ready: awakenReady, cooldownPct: 0, activeFlare: awakenReady && stocks >= (tier === 0 ? 1 : 2), maxed: awakenMaxed, stockDots: tier >= 1 ? 2 : 1 },
+    charge: { ready: actionable, cooldownPct: 0, activeFlare: state === 'ki_charge' || isSpark, maxed: false },
+  };
+}
 
 const stripHudEmojis = (s) => String(s || '').replace(/\p{Extended_Pictographic}/gu, '').trim();
 
@@ -59,6 +113,36 @@ function buildKiArcHtml(prefix) {
   `;
 }
 
+function buildActionDockHtml() {
+  const slots = ACTION_DOCK_DEFS.map((def) => {
+    const dots = def.costType
+      ? `<span class="dbz-skill-costs" data-cost-for="${def.key}">${Array.from({ length: def.costCount }, () => `<i class="dbz-cost-dot ${def.costType}"></i>`).join('')}</span>`
+      : '';
+    return `
+      <div class="dbz-skill-slot ${def.tone === 'cyan' ? 'cyan' : ''} ${def.wide ? 'wide' : ''}" id="${def.id}" data-skill-key="${def.key}">
+        <span class="dbz-skill-key" data-glyph="${def.glyphAction}">${def.defaultGlyph}</span>
+        ${dots}
+        <span class="dbz-skill-icon" aria-hidden="true">${def.icon}</span>
+        <span class="dbz-skill-lbl">${def.label}</span>
+        <div class="dbz-skill-cd" id="${def.id}-cd"></div>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="dbz-skill-dock" id="dbz-skill-dock">
+      <div class="dbz-device-pill" id="dbz-device-pill" title="Active Input Device">
+        <span id="dbz-device-icon">${ICON_KBM_SVG}</span>
+      </div>
+      ${slots}
+      <button class="dbz-skill-slot peek-btn" id="dbz-sk-radial" type="button" title="Hold Technique Wheel">
+        <span class="dbz-skill-key" data-glyph="radialPeek">ALT</span>
+        <span class="dbz-skill-icon" aria-hidden="true">${RADIAL_ICON_SVG}</span>
+      </button>
+    </div>
+  `;
+}
+
 function resolveTierLabel(f, def) {
   const tier = Number(f.transformTier || (f.isAwakened ? 1 : 0));
   if (tier <= 0 && !f.isAwakened) return '';
@@ -70,7 +154,7 @@ function resolveTierLabel(f, def) {
 }
 
 export function loadAudioSettings() {
-  const defaults = { master: 0.85, music: 0.82, sfx: 0.90, voice: 0.78 };
+  const defaults = { master: 0.85, music: 0.82, sfx: 0.90, voice: 0.78, voiceChatterLevel: 'reduced' };
   try {
     const raw = localStorage.getItem(AUDIO_SAVE_KEY);
     if (raw) {
@@ -80,6 +164,7 @@ export function loadAudioSettings() {
         music: Number.isFinite(p.music) ? p.music : defaults.music,
         sfx: Number.isFinite(p.sfx) ? p.sfx : defaults.sfx,
         voice: Number.isFinite(p.voice) ? p.voice : defaults.voice,
+        voiceChatterLevel: ['reduced', 'classic', 'minimal'].includes(p.voiceChatterLevel) ? p.voiceChatterLevel : defaults.voiceChatterLevel,
       };
     }
     const legacy = localStorage.getItem(LEGACY_AUDIO_SAVE_KEY);
@@ -90,6 +175,7 @@ export function loadAudioSettings() {
         music: Number.isFinite(p.music) ? p.music : defaults.music,
         sfx: Number.isFinite(p.sfx) ? p.sfx : defaults.sfx,
         voice: defaults.voice,
+        voiceChatterLevel: defaults.voiceChatterLevel,
       };
     }
   } catch (_) {}
@@ -116,6 +202,11 @@ export class DBZBattleHud {
       onPreviewTransform: () => {},
       onCopyInviteLink: () => {},
       onRematch: null,
+      onCancelRoom: () => {},
+      onLobbyUpdate: () => {},
+      onLobbyReady: () => {},
+      onOnlineEnter: () => {},
+      onSkipIntro: null,
       onControlPresetChange: () => {},
       onPreviewFighter: () => {},
       onQuickMatch: () => {},
@@ -161,6 +252,8 @@ export class DBZBattleHud {
     this._banterTimer = null;
     this._netBannerTimer = null;
     this._clashActive = false;
+    this._koVisible = false;
+    this._introCinemaActive = false;
     this._lastComboHits = 0;
     this._lastLockOnState = { isLockOn: true, isFreeRoam: false };
     this._radialOpen = false;
@@ -169,6 +262,18 @@ export class DBZBattleHud {
     injectDBZStudioStyles();
     this._applyA11yClasses(this.inputStore.a11y);
     this._buildDom();
+
+    // Cooperate seamlessly with the 0ms inline manga boot loader in index.html
+    this.loadingScreen = createLoadingScreen();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        const st = this.loadingScreen.getState();
+        if (!st.hidden && !st.wiping) {
+          this.loadingScreen.setProgress(100, 'ARENA READY');
+          this.loadingScreen.hideWithWipe();
+        }
+      });
+    }
   }
 
   _applyA11yClasses(a11y) {
@@ -223,7 +328,7 @@ export class DBZBattleHud {
 
         <div class="dbz-center-top">
           <div class="dbz-timer-box" id="dbz-timer">180</div>
-          <button class="dbz-fly-pill" id="dbz-fly-pill" type="button" title="Toggle Lock-On / Free-Fly">[TAB] LOCK-ON</button>
+          <button class="dbz-fly-pill" id="dbz-fly-pill" type="button" title="Toggle Lock-On / Free-Fly">[TAB]·LOCK</button>
           <div class="dbz-net-pill" id="dbz-net-pill">0MS · RB 0F</div>
           <div class="dbz-boss-bar" id="dbz-boss-bar">
             <div class="dbz-boss-head">
@@ -267,6 +372,22 @@ export class DBZBattleHud {
             <span class="dbz-dball-surge">SURGE</span>
           </div>
         </div>
+      </div>
+
+      <div class="dbz-cinema-overlay" id="dbz-cinema-overlay" aria-hidden="true">
+        <div class="dbz-cinema-bar top"></div>
+        <div class="dbz-cinema-bar bottom"></div>
+        <div class="dbz-cinema-slash" id="dbz-cinema-slash">
+          <div class="dbz-cinema-slash-inner">
+            <div class="dbz-cinema-zone" id="dbz-cinema-zone">CELL GAMES RING</div>
+            <div class="dbz-cinema-matchup" id="dbz-cinema-matchup">
+              <span id="dbz-cinema-p1">GOKU</span>
+              <span class="dbz-cinema-vs" id="dbz-cinema-vs">VS</span>
+              <span id="dbz-cinema-p2">PERFECT CELL</span>
+            </div>
+          </div>
+        </div>
+        <button class="dbz-cinema-skip" id="dbz-cinema-skip-btn" type="button">SKIP [SPACE / CLICK]</button>
       </div>
 
       <div class="dbz-combo-box" id="dbz-combo-box">
@@ -316,23 +437,11 @@ export class DBZBattleHud {
         <div class="dbz-radial-core">TECH</div>
         <div class="dbz-radial-node n-top" id="dbz-rad-transform">[R] ASCEND</div>
         <div class="dbz-radial-node n-right" id="dbz-rad-beam">[Q] ULTIMATE</div>
-        <div class="dbz-radial-node n-bottom" id="dbz-rad-revenge">[F+E] REVENGE</div>
+        <div class="dbz-radial-node n-bottom" id="dbz-rad-revenge">[B] REVENGE</div>
         <div class="dbz-radial-node n-left" id="dbz-rad-special">[G] SPECIAL</div>
       </div>
 
-      <div class="dbz-skill-dock" id="dbz-skill-dock">
-        <div class="dbz-device-pill" id="dbz-device-pill" title="Active Input Device">
-          <span id="dbz-device-icon">${ICON_KBM_SVG}</span>
-          <span id="dbz-device-label">KBM</span>
-        </div>
-        <div class="dbz-skill-slot" id="dbz-sk-strike"><span class="dbz-skill-key" data-glyph="attack">LMB</span>${AAA_SVG_ICONS.strike}</div>
-        <div class="dbz-skill-slot cyan" id="dbz-sk-shoot"><span class="dbz-skill-key" data-glyph="ki">RMB</span><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="15" cy="12" r="4.5"/><path d="M3 12H10.5M5 8L10.5 10M5 16L10.5 14"/></svg></div>
-        <div class="dbz-skill-slot cyan" id="dbz-sk-special"><span class="dbz-skill-key" data-glyph="special">G</span>${AAA_SVG_ICONS.reticle}</div>
-        <div class="dbz-skill-slot cyan" id="dbz-sk-beam"><span class="dbz-skill-key" data-glyph="superBeam">Q</span>${AAA_SVG_ICONS.beam}</div>
-        <div class="dbz-skill-slot" id="dbz-sk-vanish"><span class="dbz-skill-key" data-glyph="guardVanish">F</span>${AAA_SVG_ICONS.guard}</div>
-        <div class="dbz-skill-slot" id="dbz-sk-awaken"><span class="dbz-skill-key" data-glyph="awaken">R</span>${AAA_SVG_ICONS.aura}</div>
-        <button class="dbz-skill-slot peek-btn" id="dbz-sk-radial" type="button" title="Hold [ALT] Technique Wheel"><span class="dbz-skill-key">ALT</span>${RADIAL_ICON_SVG}</button>
-      </div>
+      ${buildActionDockHtml()}
 
       ${buildMobileTouchPadMarkup()}
 
@@ -396,6 +505,10 @@ export class DBZBattleHud {
       onJoinRoom: (cfg) => this.callbacks.onJoinRoom(cfg),
       onRefreshRooms: () => this.callbacks.onRefreshRooms(),
       onRelayUrlChange: (url) => this.callbacks.onRelayUrlChange(url),
+      onCancelRoom: () => this.callbacks.onCancelRoom(),
+      onLobbyUpdate: (cfg) => this.callbacks.onLobbyUpdate(cfg),
+      onLobbyReady: (ready) => this.callbacks.onLobbyReady(ready),
+      onOnlineEnter: (cfg) => this.callbacks.onOnlineEnter(cfg),
       onCopyInviteLink: (url, code) => this.callbacks.onCopyInviteLink(url, code),
       onSummonShenron: this.callbacks.onSummonShenron,
       onRematch: this.callbacks.onRematch,
@@ -464,6 +577,15 @@ export class DBZBattleHud {
       this.synth.hover();
       this.setRadialPeekOpen(!this._radialOpen);
     });
+    this.root.querySelector('#dbz-cinema-skip-btn')?.addEventListener('click', () => {
+      this.synth.confirm();
+      if (typeof this.callbacks.onSkipIntro === 'function') {
+        this.callbacks.onSkipIntro();
+      } else {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+      }
+      this.setIntroCinemaOverlay({ active: false });
+    });
 
     this.root.querySelector('#btn-ko-continue')?.addEventListener('click', () => {
       this.synth.confirm();
@@ -497,7 +619,7 @@ export class DBZBattleHud {
     );
 
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Alt' && this.lobby.style.display === 'none' && this.settings.style.display === 'none') {
+      if (e.key === 'Alt' && this.lobby.style.display === 'none' && this.settings.style.display === 'none' && !this._koVisible && !this._introCinemaActive) {
         this.setRadialPeekOpen(true);
       }
       const koOverlay = this.root.querySelector('#dbz-ko-overlay');
@@ -522,8 +644,52 @@ export class DBZBattleHud {
     });
   }
 
+  /**
+   * Renders the v18.0 widescreen Pre-Match Anime Cinema letterbox + dramatic VS nameplate slash
+   * while cleanly hiding combat HUD bars until `FIGHT!`.
+   */
+  setIntroCinemaOverlay({ active = false, p1Name = '', p2Name = '', zoneName = '', beatIndex = 0 } = {}) {
+    const nextActive = Boolean(active && this.lobby.style.display === 'none');
+    const changed = nextActive !== this._introCinemaActive;
+    this._introCinemaActive = nextActive;
+
+    const overlay = this.root.querySelector('#dbz-cinema-overlay');
+    if (overlay) {
+      overlay.classList.toggle('active', nextActive);
+      overlay.setAttribute('aria-hidden', nextActive ? 'false' : 'true');
+      if (nextActive) {
+        const zEl = overlay.querySelector('#dbz-cinema-zone');
+        const p1El = overlay.querySelector('#dbz-cinema-p1');
+        const p2El = overlay.querySelector('#dbz-cinema-p2');
+        const vsEl = overlay.querySelector('#dbz-cinema-vs');
+        const cleanP1 = stripHudEmojis(p1Name || 'GOKU').toUpperCase();
+        const cleanP2 = stripHudEmojis(p2Name || 'RIVAL').toUpperCase();
+        const cleanZone = stripHudEmojis(zoneName || 'ARENA').toUpperCase();
+        if (zEl) zEl.textContent = cleanZone;
+        if (beatIndex === 0) {
+          if (p1El) { p1El.textContent = cleanP1; p1El.style.display = 'inline'; }
+          if (vsEl) vsEl.style.display = 'none';
+          if (p2El) p2El.style.display = 'none';
+        } else if (beatIndex === 1) {
+          if (p1El) p1El.style.display = 'none';
+          if (vsEl) vsEl.style.display = 'none';
+          if (p2El) { p2El.textContent = cleanP2; p2El.style.display = 'inline'; }
+        } else {
+          if (p1El) { p1El.textContent = cleanP1; p1El.style.display = 'inline'; }
+          if (vsEl) vsEl.style.display = 'inline-block';
+          if (p2El) { p2El.textContent = cleanP2; p2El.style.display = 'inline'; }
+        }
+      }
+    }
+
+    if (changed) {
+      if (nextActive) this.clearCallout();
+      this._syncHudVisibility(this.lobby.style.display === 'none' && !nextActive);
+    }
+  }
+
   setRadialPeekOpen(open) {
-    this._radialOpen = Boolean(open && this.lobby.style.display === 'none');
+    this._radialOpen = Boolean(open && this.lobby.style.display === 'none' && !this._koVisible && !this._introCinemaActive);
     const wheel = this.root.querySelector('#dbz-radial-wheel');
     if (wheel) wheel.classList.toggle('show', this._radialOpen);
   }
@@ -531,7 +697,7 @@ export class DBZBattleHud {
   setNetTelemetry({ active = false, rttMs = 0, rollbackFrames = 0, transport = '' } = {}) {
     const pill = this.root.querySelector('#dbz-net-pill');
     if (!pill) return;
-    if (!active || this.lobby.style.display !== 'none') {
+    if (!active || this.lobby.style.display !== 'none' || this._introCinemaActive) {
       pill.style.display = 'none';
       return;
     }
@@ -551,15 +717,13 @@ export class DBZBattleHud {
     setRad('#dbz-rad-transform', `[${g('awaken')}] ASCEND`);
     setRad('#dbz-rad-beam', `[${g('superBeam')}] ULTIMATE`);
     setRad('#dbz-rad-special', `[${g('special')}] SPECIAL`);
-    setRad('#dbz-rad-revenge', `[${g('guardVanish')}+${g('kiCharge')}] REVENGE`);
+    setRad('#dbz-rad-revenge', `[${g('revengeCounter')}] REVENGE`);
 
     const isPad = this.inputStore.activeDevice === 'gamepad';
     const devPill = this.root.querySelector('#dbz-device-pill');
     const devIcon = this.root.querySelector('#dbz-device-icon');
-    const devLbl = this.root.querySelector('#dbz-device-label');
     if (devPill) devPill.classList.toggle('pad', isPad);
     if (devIcon) devIcon.innerHTML = isPad ? ICON_PAD_SVG : ICON_KBM_SVG;
-    if (devLbl) devLbl.textContent = isPad ? 'PAD' : 'KBM';
     this.setFlightMode(this._lastLockOnState.isLockOn, this._lastLockOnState.isFreeRoam);
     this.settingsBlade.setGamepadBadge(this.inputStore.activeDevice);
     this.onboardingRibbon?.render();
@@ -570,12 +734,13 @@ export class DBZBattleHud {
   }
 
   _syncHudVisibility(gameplayVisible) {
-    const disp = gameplayVisible ? '' : 'none';
+    const showCombat = Boolean(gameplayVisible && !this._introCinemaActive);
+    const disp = showCombat ? '' : 'none';
     const topHud = this.root.querySelector('#dbz-top-hud');
     const dock = this.root.querySelector('#dbz-skill-dock');
     if (topHud) topHud.style.display = disp;
-    if (dock) dock.style.display = disp;
-    if (!gameplayVisible) {
+    if (dock) dock.style.display = showCombat && !this._koVisible ? '' : 'none';
+    if (!showCombat) {
       this.setRadialPeekOpen(false);
       this.root.querySelector('#dbz-combo-box').style.display = 'none';
       this.root.querySelector('#dbz-trial-bar').style.display = 'none';
@@ -586,7 +751,7 @@ export class DBZBattleHud {
       this.clearBanter();
       this.onboardingRibbon?.setVisible(false);
     } else {
-      this.onboardingRibbon?.setVisible(true);
+      this.onboardingRibbon?.setVisible(!this._koVisible);
     }
   }
 
@@ -596,11 +761,11 @@ export class DBZBattleHud {
     const crosshair = this.root.querySelector('#dbz-free-crosshair');
     const lockGlyph = this.inputStore?.getGlyph?.('lockOn') || 'TAB';
     if (pill) {
-      pill.textContent = isFreeRoam ? `[${lockGlyph}] FREE ROAM` : isLockOn ? `[${lockGlyph}] LOCK-ON` : `[${lockGlyph}] FREE FLY`;
+      pill.textContent = isFreeRoam ? `[${lockGlyph}]·ROAM` : isLockOn ? `[${lockGlyph}]·LOCK` : `[${lockGlyph}]·FLY`;
       pill.classList.toggle('free', !isLockOn || isFreeRoam);
     }
     if (crosshair) {
-      crosshair.style.display = (!isLockOn && this.lobby.style.display === 'none' && this.root.style.display !== 'none') ? 'block' : 'none';
+      crosshair.style.display = (!isLockOn && !this._introCinemaActive && this.lobby.style.display === 'none' && this.root.style.display !== 'none') ? 'block' : 'none';
     }
   }
 
@@ -704,7 +869,7 @@ export class DBZBattleHud {
 
   showContextPrompt(text, durationMs = 1900) {
     const clean = stripHudEmojis(text);
-    if (!clean || clean === this._lastPromptText || this._clashActive) return;
+    if (!clean || clean === this._lastPromptText || this._clashActive || this._koVisible || this._introCinemaActive) return;
     this._lastPromptText = clean;
     const el = this.root.querySelector('#dbz-context-prompt');
     el.textContent = clean;
@@ -717,6 +882,17 @@ export class DBZBattleHud {
       el.textContent = '';
       this._lastPromptText = '';
     }, durationMs);
+  }
+
+  clearCallout() {
+    clearTimeout(this._calloutTimer);
+    const el = this.root.querySelector('#dbz-callout');
+    if (el) {
+      el.style.opacity = '0';
+      el.style.display = 'none';
+      el.textContent = '';
+      el.classList.remove('dramatic');
+    }
   }
 
   showCallout(text, { dramatic = false, durationMs = 1200 } = {}) {
@@ -757,6 +933,12 @@ export class DBZBattleHud {
     dramaticFinish = false,
   } = {}) {
     if (this.lobby.style.display !== 'none' || this.root.style.display === 'none') return;
+    this._koVisible = true;
+    this.setRadialPeekOpen(false);
+    const dock = this.root.querySelector('#dbz-skill-dock');
+    if (dock) dock.style.display = 'none';
+    this.onboardingRibbon?.setVisible(false);
+
     const overlay = this.root.querySelector('#dbz-ko-overlay');
     const card = this.root.querySelector('#dbz-ko-card');
     card.classList.toggle('defeat', !won);
@@ -782,8 +964,14 @@ export class DBZBattleHud {
   }
 
   hideMatchResult() {
+    this._koVisible = false;
     const o = this.root.querySelector('#dbz-ko-overlay');
     if (o) o.style.display = 'none';
+    if (this.lobby.style.display === 'none' && !this._introCinemaActive) {
+      const dock = this.root.querySelector('#dbz-skill-dock');
+      if (dock) dock.style.display = '';
+      this.onboardingRibbon?.setVisible(true);
+    }
   }
 
   hideLobby() {
@@ -793,6 +981,7 @@ export class DBZBattleHud {
   }
 
   showLobby() {
+    this.setIntroCinemaOverlay({ active: false });
     this.hideMatchResult();
     this.menuBlade.refresh();
     this.lobby.style.display = 'flex';
@@ -808,6 +997,7 @@ export class DBZBattleHud {
     this.root.style.display = hidden ? 'none' : 'block';
     if (hidden) {
       this.lobby.style.display = 'none';
+      this.setIntroCinemaOverlay({ active: false });
       this.hideMatchResult();
     }
   }
@@ -817,6 +1007,14 @@ export class DBZBattleHud {
     if (st && (st.rttMs || st.transport) && this.lobby.style.display === 'none') {
       this.setNetTelemetry({ active: true, rttMs: st.rttMs || 1, rollbackFrames: st.rollbackFrames || 0, transport: st.transport || '' });
     }
+  }
+
+  setOpenRooms(rooms) {
+    this.menuBlade.setOpenRooms?.(rooms);
+  }
+
+  setLobbyState(lobby) {
+    this.menuBlade.setLobbyState?.(lobby);
   }
 
   recordMatchOutcome(won, rocksShattered = 0, beamClashes = 0, ddaSummary = null, gradeData = null, extras = {}) {
@@ -869,7 +1067,7 @@ export class DBZBattleHud {
   updateReticle(screenX, screenY, visible, { distanceM = null, telegraphKind = null, telegraphProgress = 0 } = {}) {
     const el = this.root.querySelector('#dbz-reticle');
     if (!el) return;
-    if (!visible || this.lobby.style.display !== 'none' || this.root.style.display === 'none') {
+    if (!visible || this._introCinemaActive || this.lobby.style.display !== 'none' || this.root.style.display === 'none') {
       el.style.display = 'none';
       return;
     }
@@ -957,8 +1155,8 @@ export class DBZBattleHud {
         card.classList.toggle('awakened', Boolean(f.isAwakened || (f.transformTier || 0) > 0));
         card.classList.toggle('sparking', isSpark);
       }
-      if (isSpark && !this._lastSparkState[idx] && this.lobby.style.display === 'none') {
-        this.showCallout('SPARKING! OVERDRIVE', { dramatic: true, durationMs: 1400 });
+      if (isSpark && !this._lastSparkState[idx] && this.lobby.style.display === 'none' && !this._introCinemaActive) {
+        this.showCallout('SPARKING!', { dramatic: true, durationMs: 1300 });
       }
       this._lastSparkState[idx] = isSpark;
 
@@ -967,21 +1165,19 @@ export class DBZBattleHud {
         if (!img.src.endsWith(def.portraitPath.replace('./', ''))) img.src = def.portraitPath;
         img.style.objectPosition = getPortraitObjectPosition(f.fighterId);
       }
-      const isCompactViewport = typeof window !== 'undefined' && window.innerWidth <= 760;
-      const baseHudName = def.name.replace('FUTURE ', '').replace('TEEN ', '');
-      this.root.querySelector(`#dbz-${prefix}-name`).textContent = isCompactViewport ? baseHudName.replace('PERFECT ', '') : baseHudName;
+      const hudName = def.name.replace('FUTURE ', '').replace('TEEN ', '').replace('PERFECT ', '');
+      this.root.querySelector(`#dbz-${prefix}-name`).textContent = hudName;
       const ssjTag = this.root.querySelector(`#dbz-${prefix}-ssj`);
       if (ssjTag) {
         const tLbl = resolveTierLabel(f, def);
         ssjTag.textContent = tLbl || 'SSJ';
-        ssjTag.style.display = tLbl ? 'inline-block' : 'none';
+        ssjTag.style.display = tLbl && !isSpark ? 'inline-block' : 'none';
       }
       const spkTag = this.root.querySelector(`#dbz-${prefix}-spark`);
       if (spkTag) spkTag.style.display = isSpark ? 'inline-block' : 'none';
 
       this._updateTenkaichiHpBar(prefix, f.hp, f.maxHp);
 
-      // Curved Sparking! Overdrive Ki Arc (270-degree sweep = 0.75 * KI_ARC_CIRC)
       const kiRatio = isSpark
         ? Math.max(0.08, Math.min(1, (f.sparkingTicks || 600) / Math.max(1, f.sparkingMaxTicks || 840)))
         : Math.max(0, Math.min(1, f.ki / Math.max(1, f.maxKi || 5)));
@@ -995,7 +1191,6 @@ export class DBZBattleHud {
       }
       if (arcNum) arcNum.textContent = isSpark ? 'MAX' : String(Math.floor(f.ki || 0));
 
-      // Glowing 0-5 Skill Count Stocks
       const stEl = this.root.querySelector(`#dbz-${prefix}-stocks`);
       if (stEl.children.length !== 5) {
         stEl.innerHTML = '<span class="dbz-stock-pip"></span><span class="dbz-stock-pip"></span><span class="dbz-stock-pip"></span><span class="dbz-stock-pip"></span><span class="dbz-stock-pip"></span>';
@@ -1010,10 +1205,9 @@ export class DBZBattleHud {
     updateCard('p0', 0, f0, d0);
     updateCard('p1', 1, f1, d1);
 
-    // 2P Co-Op Ally Mini HP Card
     const allyCard = this.root.querySelector('#dbz-ally-card');
     if (allyCard) {
-      if (ally && this.lobby.style.display === 'none') {
+      if (ally && this.lobby.style.display === 'none' && !this._introCinemaActive) {
         const ad = resolveFighterDef(ally.fighterId);
         allyCard.style.display = 'flex';
         const aImg = allyCard.querySelector('#dbz-ally-img');
@@ -1050,7 +1244,7 @@ export class DBZBattleHud {
     const bossBar = this.root.querySelector('#dbz-boss-bar');
     if (bossBar) {
       const rb = sim.raidBoss;
-      if (rb?.active && this.lobby.style.display === 'none') {
+      if (rb?.active && this.lobby.style.display === 'none' && !this._introCinemaActive) {
         bossBar.style.display = 'flex';
         const isBroken = (rb.staggeredTicks || 0) > 0;
         bossBar.classList.toggle('broken', isBroken);
@@ -1076,7 +1270,7 @@ export class DBZBattleHud {
       const count = dbState?.collectedBySlot?.[s] || 0;
       const surge = (dbState?.surgeTicks?.[s] || 0) > 0;
       const hasOrbs = Boolean(dbState && ((dbState.orbs?.length || 0) > 0 || count > 0 || surge));
-      if (hasOrbs && this.lobby.style.display === 'none') {
+      if (hasOrbs && this.lobby.style.display === 'none' && !this._introCinemaActive) {
         row.style.display = 'flex';
         row.classList.toggle('surge', surge);
         row.querySelectorAll('.dbz-dball-pip').forEach((p, idx) => p.classList.toggle('on', surge || idx < count));
@@ -1089,7 +1283,7 @@ export class DBZBattleHud {
     const hits = sim.matchRules?.metrics?.comboHits?.[localSlot] || 0;
     const dmg = sim.matchRules?.metrics?.comboDamage?.[localSlot] || 0;
     if (comboBox) {
-      if (hits >= 2 && this.lobby.style.display === 'none' && !this._clashActive) {
+      if (hits >= 2 && this.lobby.style.display === 'none' && !this._clashActive && !this._introCinemaActive) {
         comboBox.style.display = 'flex';
         this.root.querySelector('#dbz-combo-hits').textContent = `${hits} HITS`;
         this.root.querySelector('#dbz-combo-dmg').textContent = `${dmg} DMG`;
@@ -1103,20 +1297,34 @@ export class DBZBattleHud {
       this._lastComboHits = hits;
     }
 
+    // Update all 7 illustrated Action Dock slots (ready glow, cooldown curtain & Tier-2 cost dots!)
     const me = f0;
     const rival = f1;
-    this.root.querySelector('#dbz-sk-strike')?.classList.toggle('ready', me.state !== 'hitstun');
-    this.root.querySelector('#dbz-sk-special')?.classList.toggle('ready', me.ki >= 1.0 && me.specialCooldownTicks === 0);
-    this.root.querySelector('#dbz-sk-beam')?.classList.toggle('ready', (me.ki >= 1.5 || me.sparkingMode) && me.beamCooldownTicks === 0);
-    this.root.querySelector('#dbz-sk-vanish')?.classList.toggle('ready', me.ki >= 0.5 || me.skillStocks >= 1);
-    this.root.querySelector('#dbz-sk-awaken')?.classList.toggle('ready', (me.transformTier || 0) < 2 && (me.ki >= 2.0 || me.skillStocks >= 1));
+    const dockState = evaluateSkillDockReadiness(me);
+    for (const def of ACTION_DOCK_DEFS) {
+      const st = dockState[def.key];
+      const slotEl = this.root.querySelector(`#${def.id}`);
+      if (!slotEl || !st) continue;
+      slotEl.classList.toggle('ready', Boolean(st.ready));
+      slotEl.classList.toggle('active-flare', Boolean(st.activeFlare));
+      slotEl.classList.toggle('maxed', Boolean(st.maxed));
+      const cdEl = slotEl.querySelector(`#${def.id}-cd`);
+      if (cdEl) cdEl.style.height = `${st.cooldownPct || 0}%`;
+    }
+    const awakenCosts = this.root.querySelector('[data-cost-for="awaken"]');
+    if (awakenCosts) {
+      const needed = dockState.awaken.stockDots || 1;
+      if (awakenCosts.children.length !== needed) {
+        awakenCosts.innerHTML = Array.from({ length: needed }, () => '<i class="dbz-cost-dot stock"></i>').join('');
+      }
+    }
 
     const beamClash = sim.beamClash?.clash;
     const meleeClash = sim.meleeClash?.clash;
     const activeClash = beamClash?.active ? beamClash : meleeClash?.active ? meleeClash : null;
     this._clashActive = Boolean(activeClash);
     const clashEl = this.root.querySelector('#dbz-clash-banner');
-    if (activeClash && this.lobby.style.display === 'none') {
+    if (activeClash && this.lobby.style.display === 'none' && !this._introCinemaActive) {
       clashEl.style.display = 'flex';
       this.root.querySelector('#dbz-clash-title').textContent = beamClash?.active ? 'BEAM CLASH' : 'RUSH CLASH';
       const pct = Math.max(4, Math.min(96, Math.round((activeClash.balance01 ?? 0.5) * 100)));
@@ -1126,7 +1334,7 @@ export class DBZBattleHud {
       clashEl.style.display = 'none';
     }
 
-    if (this.lobby.style.display === 'none' && !sim.matchOver && !activeClash) {
+    if (this.lobby.style.display === 'none' && !sim.matchOver && !activeClash && !this._introCinemaActive && !this._koVisible) {
       const canPursuit = (me.pursuitWindowTicks || 0) > 0 && (rival.hitstunTicks || 0) >= 10 && me.ki >= 0.35;
       if ((me.grabTechWindowTicks || 0) > 0) this.showContextPrompt('THROW BREAK', 900);
       else if (me.state === 'sonic_sway') this.showContextPrompt('SONIC SWAY', 900);
@@ -1141,7 +1349,7 @@ export class DBZBattleHud {
 
     const fpsEl = this.root.querySelector('#dbz-fps-badge');
     if (fpsEl) {
-      fpsEl.style.display = this.showFpsOverlay && this.lobby.style.display === 'none' ? 'block' : 'none';
+      fpsEl.style.display = this.showFpsOverlay && this.lobby.style.display === 'none' && !this._introCinemaActive ? 'block' : 'none';
       if (this.showFpsOverlay) fpsEl.textContent = `${Math.round(fps)} FPS`;
     }
   }

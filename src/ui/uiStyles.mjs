@@ -1,16 +1,18 @@
 /**
- * Sparking! ZERO Corner HUD & Bold Manga-Panel Stylesheet (v17.0 — Plate 06 Parity).
+ * Sparking! ZERO Corner HUD & Bold Manga-Panel Stylesheet (v18.0).
  * Enforces:
  *  - <= 15% HUD screen coverage, <= 28 HUD words, 0 emojis, 0 overlaps
- *  - Tenkaichi 5-layer color-stacked HP bars (Blue -> Green -> Yellow -> Orange -> Red + trail + pips)
- *  - Curved Sparking! Overdrive Ki Arc SVG + glowing 0-5 Skill Stock diamonds
- *  - Hold-to-Peek Technique & Transform Radial Wheel + Colorblind Shape-Coded Scouter (Gold/Red/Cyan)
- *  - 2P Co-Op Ally Mini HP Card, Compact Online RTT/Rollback Pill & 390x844 Mobile Touch Ergonomics
+ *  - Illustrated bottom-right Action Dock with bespoke anime SVGs, non-overlapping top keycaps,
+ *    underneath labels, Ki/Stock cost dots, cooldown curtain & crisp dimmed-vs-ready contrast
+ *  - Click-through `#dbz-clash-banner` (pointer-events: none; buttons pointer-events: auto)
+ *  - Pre-Match Cinema widescreen letterbox + angled VS nameplate slash + SKIP pill
+ *  - Tenkaichi 5-layer HP bars, Curved Sparking! Ki Arc, Radial Wheel & 390x844 Mobile Layout
  */
 
 import { injectMangaMenuStyles } from './mangaStyles.mjs';
 
 export function injectDBZStudioStyles() {
+  if (typeof document === 'undefined') return;
   if (!document.getElementById('dbz-aaa-fonts')) {
     const link = document.createElement('link');
     link.id = 'dbz-aaa-fonts';
@@ -76,6 +78,10 @@ export function injectDBZStudioStyles() {
       0%, 100% { filter: drop-shadow(0 0 6px rgba(253,224,71,0.85)); }
       50% { filter: drop-shadow(0 0 14px rgba(249,115,22,1)); }
     }
+    @keyframes dbzCinemaSlashIn {
+      0% { opacity: 0; transform: translateX(-50%) skewX(-12deg) scale(1.12); }
+      100% { opacity: 1; transform: translateX(-50%) skewX(-12deg) scale(1); }
+    }
 
     .dbz-root { position:fixed; inset:0; pointer-events:none; z-index:20; font-family:var(--dbz-ui); color:#f8fafc; user-select:none; }
     .dbz-top-hud { position:fixed; inset:0; pointer-events:none; }
@@ -133,7 +139,7 @@ export function injectDBZStudioStyles() {
     .dbz-stock-pip.on { background:var(--dbz-gold-hi); box-shadow:0 0 8px var(--dbz-orange); }
     .dbz-stock-pip.cyan { background:var(--dbz-cyan); box-shadow:0 0 8px var(--dbz-cyan); }
 
-    /* Curved Sparking! Overdrive Ki Arc (Plate 06 Signature!) */
+    /* Curved Sparking! Overdrive Ki Arc */
     .dbz-ki-arc-wrap { position:relative; width:46px; height:46px; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
     .dbz-ki-arc-svg { width:46px; height:46px; overflow:visible; }
     .dbz-ki-arc-bg { fill:none; stroke:rgba(15,23,42,0.95); stroke-width:6.5; stroke-linecap:round; }
@@ -143,7 +149,7 @@ export function injectDBZStudioStyles() {
     .dbz-ki-arc-num { position:absolute; font-family:var(--dbz-display); font-size:10px; color:#e0f2fe; text-shadow:1px 1px 0 var(--dbz-ink); }
     .dbz-ki-arc-wrap.sparking .dbz-ki-arc-num { color:#fde047; }
 
-    /* 2P Co-Op Ally Mini HP Card (inside left stack — 0 overlap!) */
+    /* 2P Co-Op Ally Mini HP Card */
     .dbz-ally-card {
       display:none; align-items:center; gap:7px; padding:4px 9px; width:212px;
       background:rgba(9,13,24,0.92); border:2px solid var(--dbz-ink); border-left:4px solid #22c55e;
@@ -165,7 +171,7 @@ export function injectDBZStudioStyles() {
     .dbz-bench-hp > div { height:100%; background:#4ade80; }
     .dbz-bench-key { font-size:9px; font-weight:800; color:var(--dbz-gold-hi); }
 
-    /* Top-Center Timer, Lock-On Pill, Compact Net RTT/Rollback Pill & Raid Boss Bar */
+    /* Top-Center Timer, Lock-On Pill, Net Pill & Raid Boss Bar */
     .dbz-timer-box {
       font-family:var(--dbz-display); font-size:26px; line-height:1; letter-spacing:0.06em; color:#fff;
       text-shadow:2px 2px 0 var(--dbz-ink), 0 0 12px rgba(56,189,248,0.45);
@@ -226,7 +232,7 @@ export function injectDBZStudioStyles() {
     }
 
     .dbz-onboarding-ribbon {
-      position:fixed; bottom:68px; left:50%; transform:translateX(-50%); z-index:28;
+      position:fixed; bottom:78px; left:50%; transform:translateX(-50%); z-index:28;
       display:none; align-items:center; gap:8px; padding:5px 12px;
       background:rgba(9,13,24,0.94); border:2.5px solid var(--dbz-ink); border-left:5px solid var(--dbz-orange);
       clip-path:var(--dbz-plate-sm); box-shadow:4px 4px 0 var(--dbz-ink); pointer-events:auto;
@@ -248,14 +254,14 @@ export function injectDBZStudioStyles() {
     .dbz-combo-dmg { font-size:11px; font-weight:800; letter-spacing:0.12em; color:#e0f2fe; background:rgba(9,13,24,0.92); padding:2px 10px; border:2px solid var(--dbz-ink); border-left:4px solid var(--dbz-cyan); }
 
     .dbz-trial-bar { position:fixed; top:86px; left:50%; transform:translateX(-50%); display:none; align-items:center; gap:10px; padding:6px 16px; clip-path:var(--dbz-plate); background:rgba(9,13,24,0.94); border:2px solid var(--dbz-ink); border-left:4px solid var(--dbz-cyan); font-size:11px; font-weight:700; pointer-events:auto; }
-    .dbz-input-tape { position:fixed; left:18px; bottom:74px; display:none; flex-direction:column; gap:3px; pointer-events:none; }
+    .dbz-input-tape { position:fixed; left:18px; bottom:84px; display:none; flex-direction:column; gap:3px; pointer-events:none; }
     .dbz-input-chip { padding:2px 8px; background:rgba(9,13,24,0.9); border:1.5px solid var(--dbz-ink); border-left:3px solid var(--dbz-gold); font-size:10px; font-weight:800; color:#fde047; }
-    .dbz-subtitle-bar { position:fixed; bottom:66px; left:50%; transform:translateX(-50%); max-width:560px; padding:4px 14px; background:rgba(9,13,24,0.92); border:2px solid var(--dbz-ink); border-left:4px solid var(--dbz-gold); font-size:12px; font-weight:700; color:#f1f5f9; text-align:center; display:none; pointer-events:none; }
+    .dbz-subtitle-bar { position:fixed; bottom:80px; left:50%; transform:translateX(-50%); max-width:560px; padding:4px 14px; background:rgba(9,13,24,0.92); border:2px solid var(--dbz-ink); border-left:4px solid var(--dbz-gold); font-size:12px; font-weight:700; color:#f1f5f9; text-align:center; display:none; pointer-events:none; }
     .dbz-toast { position:fixed; top:86px; right:20px; z-index:60; display:none; align-items:center; gap:10px; padding:9px 16px; clip-path:var(--dbz-plate); background:rgba(9,13,24,0.96); border:2.5px solid var(--dbz-ink); border-left:5px solid var(--dbz-gold-hi); box-shadow:5px 5px 0 var(--dbz-ink); }
 
-    /* Hold-to-Peek Technique & Transform Radial Wheel (hidden by default -> 0 neutral bloat!) */
+    /* Hold-to-Peek Technique & Transform Radial Wheel */
     .dbz-radial-wheel {
-      position:fixed; bottom:72px; right:22px; width:176px; height:176px; z-index:34;
+      position:fixed; bottom:82px; right:22px; width:176px; height:176px; z-index:34;
       display:none; align-items:center; justify-content:center; pointer-events:none;
     }
     .dbz-radial-wheel.show { display:flex; }
@@ -275,17 +281,128 @@ export function injectDBZStudioStyles() {
     .dbz-radial-node.n-bottom { bottom:4px; left:50%; transform:translateX(-50%); border-left-color:#ef4444; }
     .dbz-radial-node.n-left { left:0; top:50%; transform:translateY(-50%); border-left-color:#22c55e; }
 
-    /* Bottom-Right Skill Dock & Shape-Coded Scouter Reticle */
-    .dbz-skill-dock { position:fixed; bottom:16px; right:18px; display:flex; gap:6px; align-items:flex-end; }
-    .dbz-device-pill { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; width:34px; height:44px; background:rgba(9,13,24,0.92); border:2px solid var(--dbz-ink); clip-path:var(--dbz-plate-sm); color:#7dd3fc; font-size:8px; font-weight:800; }
-    .dbz-device-pill.pad { border-bottom:2px solid var(--dbz-gold); color:var(--dbz-gold-hi); }
-    .dbz-skill-slot { position:relative; width:44px; height:44px; display:flex; align-items:center; justify-content:center; background:rgba(9,13,24,0.92); border:2px solid var(--dbz-ink); clip-path:var(--dbz-plate-sm); color:#e2e8f0; }
-    .dbz-skill-slot.ready { border-color:var(--dbz-gold); color:var(--dbz-gold-hi); box-shadow:0 0 12px rgba(249,115,22,0.4); }
-    .dbz-skill-slot.cyan.ready { border-color:var(--dbz-cyan); color:#7dd3fc; box-shadow:0 0 12px rgba(56,189,248,0.4); }
-    .dbz-skill-slot.peek-btn { pointer-events:auto; cursor:pointer; width:36px; color:#94a3b8; }
-    .dbz-skill-key { position:absolute; top:2px; left:5px; font-size:8px; font-weight:800; color:var(--dbz-gold-hi); }
+    /* === v18.0 ILLUSTRATED BOTTOM-RIGHT MANGA ACTION DOCK === */
+    .dbz-skill-dock {
+      position:fixed; bottom:14px; right:16px; display:flex; gap:5px; align-items:flex-end;
+    }
+    .dbz-device-pill {
+      display:flex; align-items:center; justify-content:center; width:24px; height:54px;
+      background:rgba(9,13,24,0.92); border:2px solid var(--dbz-ink); clip-path:var(--dbz-plate-sm);
+      color:#7dd3fc; box-shadow:3px 3px 0 rgba(8,10,16,0.88);
+    }
+    .dbz-device-pill.pad { border-bottom:2.5px solid var(--dbz-gold); color:var(--dbz-gold-hi); }
 
-    .dbz-context-prompt { position:fixed; bottom:24px; left:50%; transform:translateX(-50%); padding:5px 16px; clip-path:var(--dbz-plate); background:rgba(9,13,24,0.94); border:2px solid var(--dbz-ink); border-bottom:3px solid var(--dbz-orange); font-family:var(--dbz-display); font-size:12px; letter-spacing:0.11em; color:#fff; opacity:0; transition:opacity 0.2s ease; pointer-events:none; text-transform:uppercase; }
+    .dbz-skill-slot {
+      position:relative; width:56px; height:54px; overflow:hidden;
+      display:flex; flex-direction:column; align-items:center; justify-content:space-between;
+      padding:15px 3px 3px;
+      background:linear-gradient(165deg, rgba(16,24,44,0.95) 0%, rgba(9,13,24,0.96) 100%);
+      border:2.5px solid #1e293b; clip-path:polygon(6px 0%, 100% 0%, calc(100% - 6px) 100%, 0% 100%);
+      box-shadow:3px 3px 0 rgba(8,10,16,0.92);
+      color:#94a3b8; opacity:0.48; filter:saturate(0.32);
+      transition:opacity 0.14s ease, filter 0.14s ease, border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+    }
+    .dbz-skill-slot.wide { width:60px; }
+    .dbz-skill-slot.ready {
+      opacity:1; filter:none; border-color:var(--dbz-gold); color:var(--dbz-gold-hi);
+      background:linear-gradient(165deg, rgba(44,26,12,0.95) 0%, rgba(12,17,32,0.96) 100%);
+      box-shadow:0 0 12px rgba(249,115,22,0.46), 3px 3px 0 var(--dbz-ink);
+    }
+    .dbz-skill-slot.cyan.ready {
+      border-color:var(--dbz-cyan); color:#7dd3fc;
+      background:linear-gradient(165deg, rgba(10,36,60,0.95) 0%, rgba(11,17,32,0.96) 100%);
+      box-shadow:0 0 12px rgba(56,189,248,0.48), 3px 3px 0 var(--dbz-ink);
+    }
+    .dbz-skill-slot.active-flare {
+      border-color:#fef08a; color:#fffbeb;
+      box-shadow:0 0 18px rgba(253,224,71,0.82), 3px 3px 0 var(--dbz-ink);
+    }
+    .dbz-skill-slot.maxed {
+      opacity:0.74; filter:saturate(0.8); border-color:#22c55e; color:#86efac;
+    }
+    .dbz-skill-slot.peek-btn {
+      width:38px; opacity:0.92; filter:none; pointer-events:auto; cursor:pointer;
+      border-color:#334155; color:#cbd5e1; padding:15px 2px 5px;
+    }
+    .dbz-skill-slot.peek-btn:hover { border-color:var(--dbz-cyan); color:#fff; }
+
+    /* Non-overlapping top keycap pill bar */
+    .dbz-skill-key {
+      position:absolute; top:0; left:0; right:0; height:13px; z-index:4;
+      display:flex; align-items:center; justify-content:center;
+      background:rgba(6,9,18,0.94); border-bottom:1.5px solid var(--dbz-ink);
+      font-family:var(--dbz-display); font-size:7.5px; letter-spacing:0.06em; color:var(--dbz-gold-hi);
+      text-transform:uppercase; line-height:1;
+    }
+    .dbz-skill-slot.cyan .dbz-skill-key { color:#7dd3fc; }
+    .dbz-skill-icon {
+      position:relative; z-index:3; width:21px; height:21px;
+      display:flex; align-items:center; justify-content:center;
+    }
+    .dbz-skill-icon svg { width:21px; height:21px; display:block; }
+    .dbz-skill-lbl {
+      position:relative; z-index:3; font-family:var(--dbz-display); font-size:7.2px;
+      letter-spacing:0.03em; line-height:1; text-transform:uppercase; color:#f8fafc;
+      text-shadow:1px 1px 0 #080a10; white-space:nowrap;
+    }
+    .dbz-skill-costs {
+      position:absolute; top:16px; right:4px; z-index:4;
+      display:flex; flex-direction:column; gap:2px; align-items:center;
+    }
+    .dbz-cost-dot {
+      width:4px; height:4px; border-radius:50%; background:rgba(148,163,184,0.34);
+      border:1px solid #080a10;
+    }
+    .dbz-cost-dot.stock { border-radius:0; transform:rotate(45deg); width:4.5px; height:4.5px; }
+    .dbz-skill-slot.ready .dbz-cost-dot.ki { background:#38bdf8; box-shadow:0 0 4px #38bdf8; }
+    .dbz-skill-slot.ready .dbz-cost-dot.stock { background:#fde047; box-shadow:0 0 5px #f97316; }
+
+    /* Cooldown fill curtain */
+    .dbz-skill-cd {
+      position:absolute; left:0; right:0; bottom:0; height:0%; z-index:2; pointer-events:none;
+      background:linear-gradient(180deg, rgba(249,115,22,0.35), rgba(6,9,18,0.86));
+      border-top:1px solid rgba(253,224,71,0.65); transition:height 0.08s linear;
+    }
+
+    /* === PRE-MATCH ANIME CINEMA OVERLAY (v18.0) === */
+    .dbz-cinema-overlay {
+      position:fixed; inset:0; z-index:38; display:none; pointer-events:none;
+    }
+    .dbz-cinema-overlay.active { display:block; }
+    .dbz-cinema-bar {
+      position:fixed; left:0; right:0; height:10.5vh; min-height:54px; max-height:92px;
+      background:#05070e; z-index:39; pointer-events:none;
+    }
+    .dbz-cinema-bar.top { top:0; border-bottom:3px solid var(--dbz-orange); }
+    .dbz-cinema-bar.bottom { bottom:0; border-top:3px solid var(--dbz-cyan); }
+    .dbz-cinema-slash {
+      position:fixed; left:50%; bottom:12.5vh; transform:translateX(-50%) skewX(-12deg); z-index:40;
+      padding:8px 26px; background:rgba(9,13,24,0.95);
+      border:3px solid var(--dbz-ink); border-left:7px solid var(--dbz-orange); border-right:7px solid var(--dbz-cyan);
+      box-shadow:7px 7px 0 var(--dbz-ink), 0 0 28px rgba(249,115,22,0.45);
+      display:flex; flex-direction:column; align-items:center; gap:2px;
+      animation:dbzCinemaSlashIn 0.24s cubic-bezier(0.22,1.3,0.36,1) both;
+    }
+    .dbz-cinema-slash-inner { transform:skewX(12deg); text-align:center; }
+    .dbz-cinema-zone { font-size:9.5px; font-weight:800; letter-spacing:0.22em; color:#7dd3fc; text-transform:uppercase; }
+    .dbz-cinema-matchup {
+      display:flex; align-items:center; justify-content:center; gap:14px;
+      font-family:var(--dbz-display); font-size:clamp(18px, 3vw, 28px); letter-spacing:0.06em; color:#fff;
+      text-shadow:3px 3px 0 var(--dbz-ink); text-transform:uppercase; white-space:nowrap;
+    }
+    .dbz-cinema-vs {
+      padding:1px 9px; background:linear-gradient(120deg,#f97316,#fde047); color:#080a10;
+      border:2px solid var(--dbz-ink); font-size:0.78em; text-shadow:none;
+    }
+    .dbz-cinema-skip {
+      position:fixed; right:22px; bottom:20px; z-index:41; pointer-events:auto; cursor:pointer;
+      padding:6px 14px; background:rgba(15,23,42,0.94); border:2px solid var(--dbz-gold);
+      clip-path:var(--dbz-plate-sm); color:var(--dbz-gold-hi);
+      font-family:var(--dbz-display); font-size:10px; letter-spacing:0.12em; text-transform:uppercase;
+    }
+    .dbz-cinema-skip:hover { background:#f97316; color:#080a10; }
+
+    .dbz-context-prompt { position:fixed; bottom:84px; left:50%; transform:translateX(-50%); padding:5px 16px; clip-path:var(--dbz-plate); background:rgba(9,13,24,0.94); border:2px solid var(--dbz-ink); border-bottom:3px solid var(--dbz-orange); font-family:var(--dbz-display); font-size:12px; letter-spacing:0.11em; color:#fff; opacity:0; transition:opacity 0.2s ease; pointer-events:none; text-transform:uppercase; }
     .dbz-context-prompt.show { opacity:1; }
     .dbz-callout { position:fixed; top:16%; left:50%; transform:translateX(-50%) skewX(-10deg); width:90vw; max-width:720px; text-align:center; font-family:var(--dbz-display); font-size:32px; letter-spacing:0.1em; color:var(--dbz-gold-hi); text-shadow:3px 3px 0 var(--dbz-ink), 0 0 22px rgba(249,115,22,0.8); opacity:0; transition:opacity 0.16s ease; text-transform:uppercase; pointer-events:none; }
     .dbz-callout.dramatic { font-size:38px; color:#fff; background:linear-gradient(90deg, transparent, rgba(9,13,24,0.92) 20%, rgba(9,13,24,0.92) 80%, transparent); padding:6px 18px; border-top:3px solid var(--dbz-gold-hi); border-bottom:3px solid var(--dbz-orange); }
@@ -301,13 +418,15 @@ export function injectDBZStudioStyles() {
     .dbz-reticle.tele-cyan .dbz-scouter-tele.cyan { display:flex; }
     .dbz-free-crosshair { position:fixed; left:50%; top:50%; width:28px; height:28px; margin:-14px 0 0 -14px; pointer-events:none; display:none; color:rgba(125,211,252,0.82); }
 
-    .dbz-clash-banner { position:fixed; bottom:84px; left:50%; transform:translateX(-50%); width:420px; max-width:90vw; padding:12px 20px; background:rgba(9,13,24,0.95); border:3px solid var(--dbz-ink); border-top:3px solid var(--dbz-gold-hi); border-bottom:3px solid var(--dbz-cyan); clip-path:var(--dbz-plate); display:none; flex-direction:column; align-items:center; gap:8px; pointer-events:auto; z-index:35; }
+    /* Click-Through Clash Banner (only buttons capture pointer events -> canvas LMB smashing ALWAYS registers!) */
+    .dbz-clash-banner { position:fixed; bottom:86px; left:50%; transform:translateX(-50%); width:420px; max-width:90vw; padding:12px 20px; background:rgba(9,13,24,0.95); border:3px solid var(--dbz-ink); border-top:3px solid var(--dbz-gold-hi); border-bottom:3px solid var(--dbz-cyan); clip-path:var(--dbz-plate); display:none; flex-direction:column; align-items:center; gap:8px; pointer-events:none; z-index:35; }
+    .dbz-clash-banner button { pointer-events:auto; }
     .dbz-clash-title { font-family:var(--dbz-display); font-size:19px; letter-spacing:0.12em; color:var(--dbz-gold-hi); text-transform:uppercase; }
     .dbz-clash-track { width:100%; height:15px; transform:skewX(-12deg); background:#9333ea; overflow:hidden; border:2px solid var(--dbz-ink); position:relative; }
     .dbz-clash-fill { height:100%; width:50%; background:linear-gradient(90deg,#0284c7,#38bdf8,#fff); transition:width 0.05s linear; }
     .dbz-clash-marker { position:absolute; top:-2px; bottom:-2px; width:5px; background:#fff; left:50%; transform:translateX(-50%); box-shadow:0 0 12px #fff; }
 
-    /* Shared Legacy/Settings Blade, Badges, Inputs & KO Overlay (Opaque Manga Ink!) */
+    /* Shared Legacy/Settings Blade, Badges, Inputs & KO Overlay */
     .dbz-blade-backdrop { position:fixed; inset:0; z-index:55; pointer-events:none; background:linear-gradient(90deg, rgba(6,9,18,0.82) 0%, rgba(6,9,18,0.45) 44%, rgba(6,9,18,0.12) 100%); display:flex; align-items:stretch; }
     .dbz-blade { pointer-events:auto; width:430px; max-width:94vw; padding:14px 28px 12px 18px; background-color:rgba(9,13,24,0.96); background-image:radial-gradient(rgba(255,255,255,0.065) 1.2px, transparent 1.2px); background-size:9px 9px; border-right:4px solid var(--dbz-ink); clip-path:polygon(0 0, 100% 0, calc(100% - 24px) 100%, 0 100%); box-shadow:14px 0 42px rgba(0,0,0,0.75); display:flex; flex-direction:column; gap:7px; overflow-y:auto; }
     .dbz-logo-title { font-family:var(--dbz-display); font-size:22px; line-height:1.02; letter-spacing:0.04em; color:#fff; text-transform:uppercase; transform:skewX(-7deg); text-shadow:3px 3px 0 var(--dbz-ink); }
@@ -383,6 +502,8 @@ export function injectDBZStudioStyles() {
       .dbz-callout { top:17%; font-size:20px; }
       .dbz-context-prompt { bottom:168px; font-size:11px; }
       .dbz-subtitle-bar { bottom:198px; font-size:10px; max-width:92vw; }
+      .dbz-cinema-slash { padding:6px 14px; }
+      .dbz-cinema-matchup { font-size:16px; gap:8px; }
     }
   `;
   document.head.appendChild(style);
