@@ -26,6 +26,7 @@ class Vec3 {
   copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
   clone() { return new Vec3(this.x, this.y, this.z); }
   sub(v) { this.x -= v.x; this.y -= v.y; this.z -= v.z; return this; }
+  negate() { this.x = -this.x; this.y = -this.y; this.z = -this.z; return this; }
   addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
   divideScalar(s) {
     const inv = s !== 0 ? 1 / s : 0;

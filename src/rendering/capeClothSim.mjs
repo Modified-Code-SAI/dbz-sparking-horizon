@@ -275,7 +275,7 @@ export class CapeClothSim {
     this.material = createAnimeClothCelMaterial(THREE, { ...opts, useClothDataAttr: true });
     this._anchorUniform = { value: new THREE.Vector3(0, 1.4, 0) };
     this.outlineMaterial = new THREE.MeshBasicMaterial({
-      color: 0x140c16, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2.0, polygonOffsetUnits: 2.0,
+      color: 0x140c16, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 3.0, polygonOffsetUnits: 3.0,
     });
     this.outlineMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uAnchorCenter = this._anchorUniform;
@@ -284,9 +284,9 @@ export class CapeClothSim {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           float dSc = clamp(max(1.8, -(modelViewMatrix * vec4(transformed, 1.0)).z) * 0.16, 0.58, 1.65);
           float border = max(step(0.95, abs(aClothData.x * 2.0 - 1.0)) * step(0.06, aClothData.y), step(0.95, aClothData.y));
-          transformed += normalize(normal) * (0.0048 * dSc) + normalize(transformed - uAnchorCenter + vec3(0.0, -0.001, 0.0)) * (border * 0.0085 * dSc);`)
+          transformed += normalize(transformed - uAnchorCenter + vec3(0.0, -0.001, 0.0)) * (border * 0.010 * dSc);`)
         .replace('#include <project_vertex>', `#include <project_vertex>
-          mvPosition.z -= 0.0115 * clamp(max(1.8, -mvPosition.z) * 0.16, 0.58, 1.65);
+          mvPosition.z -= 0.024 * clamp(max(1.8, -mvPosition.z) * 0.16, 0.58, 1.65);
           gl_Position = projectionMatrix * mvPosition;`);
     };
     this.outlineMaterial.customProgramCacheKey = () => 'dbz-cape-ink-outline-v18';

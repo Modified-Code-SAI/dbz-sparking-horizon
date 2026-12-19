@@ -495,6 +495,7 @@ export function injectDBZStudioStyles() {
       .dbz-hp-pip { width:8px; height:3px; }
       .dbz-stock-pip { width:6px; height:6px; }
       .dbz-timer-box { font-size:15px; padding:2px 6px; }
+      .dbz-net-pill { margin-top:26px; font-size:8px; padding:1px 6px; }
       .dbz-skill-dock, .dbz-fly-pill, .dbz-fps-badge, .dbz-banter-pill, .dbz-onboarding-ribbon, .dbz-radial-wheel { display:none !important; }
       .dbz-touch-pad { display:block; }
       .dbz-mobile-menu-btn { display:block; top:50px; }

@@ -230,8 +230,12 @@ export async function detectGraphicsBackend({ forceRefresh = false, timeoutMs = 
         return result;
       }
       let timerId = null;
+      const isWin = /Windows/i.test(nav.userAgent || '');
+      const adapterPromise = isWin
+        ? nav.gpu.requestAdapter()
+        : nav.gpu.requestAdapter({ powerPreference: 'high-performance' });
       const adapter = await Promise.race([
-        nav.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null),
+        adapterPromise.catch(() => null),
         new Promise((resolve) => {
           timerId = setTimeout(() => resolve(null), Math.max(200, timeoutMs));
         }),

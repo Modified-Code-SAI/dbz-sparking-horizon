@@ -1492,6 +1492,63 @@ export class FighterView {
     }
   }
 
+  /**
+   * Poses & settles the real-time Verlet cloth cape for static showcase/LookDev poses
+   * (e.g., Plate 05 `character_action_roster`) without disturbing the current animation clip.
+   */
+  poseStaticCape(zoneId = 'wasteland', { transformTier = 0, kiCharge01 = 0.2, steps = 14 } = {}) {
+    if (!this.capeSim) return;
+    this._syncCapeVisibility();
+    if (!this.capeSim.group.visible) return;
+    this._capeShaderState.transformTier = Math.max(0, Math.min(2, Number(transformTier) || 0));
+    this._capeShaderState.sparking = false;
+    this.capeSim.setShaderState(this._capeShaderState);
+    this.demonMantle?.setShaderState?.(this._capeShaderState);
+    this.root.updateMatrixWorld(true);
+    const ix = this.root.position.x, iy = this.root.position.y, iz = this.root.position.z;
+    const curYaw = this.root.rotation.y || 0;
+    const chest = this._boneCache.get('chest') || this._boneCache.get('spine');
+    const hips = this._boneCache.get('hips');
+    const isGohan = this.fighterId === 'gohan';
+    const shY = isGohan ? 0.125 : 0.175;
+    if (chest) {
+      const e = chest.matrixWorld.elements;
+      const rLen = Math.hypot(e[0], e[1], e[2]) || 1.0;
+      const uLen = Math.hypot(e[4], e[5], e[6]) || 1.0;
+      const fLen = Math.hypot(e[8], e[9], e[10]) || 1.0;
+      const ux = e[4] / uLen, uy = e[5] / uLen, uz = e[6] / uLen;
+      this._tmpRight.x = e[0] / rLen; this._tmpRight.y = e[1] / rLen; this._tmpRight.z = e[2] / rLen;
+      this._tmpUp.x = ux; this._tmpUp.y = uy; this._tmpUp.z = uz;
+      this._tmpBack.x = -e[8] / fLen; this._tmpBack.y = -e[9] / fLen; this._tmpBack.z = -e[10] / fLen;
+      this._tmpAnchorPos.x = e[12] + ux * shY;
+      this._tmpAnchorPos.y = e[13] + uy * shY;
+      this._tmpAnchorPos.z = e[14] + uz * shY;
+      this._tmpCapA.x = e[12]; this._tmpCapA.y = e[13] + 0.04; this._tmpCapA.z = e[14];
+    } else {
+      const sy = Math.sin(curYaw), cy = Math.cos(curYaw);
+      this._tmpRight.x = cy; this._tmpRight.y = 0; this._tmpRight.z = -sy;
+      this._tmpUp.x = 0; this._tmpUp.y = 1; this._tmpUp.z = 0;
+      this._tmpBack.x = -sy; this._tmpBack.y = 0; this._tmpBack.z = -cy;
+      this._tmpAnchorPos.x = ix; this._tmpAnchorPos.y = iy + (isGohan ? 1.24 : 1.54); this._tmpAnchorPos.z = iz;
+      this._tmpCapA.x = ix; this._tmpCapA.y = iy + (isGohan ? 1.12 : 1.38); this._tmpCapA.z = iz;
+    }
+    if (hips) {
+      const he = hips.matrixWorld.elements;
+      this._tmpCapB.x = he[12]; this._tmpCapB.y = Math.max(iy + 0.28, he[13] - 0.36); this._tmpCapB.z = he[14];
+    } else {
+      this._tmpCapB.x = ix; this._tmpCapB.y = iy + 0.42; this._tmpCapB.z = iz;
+    }
+    this._tmpVel.x = 0; this._tmpVel.y = 0; this._tmpVel.z = 0;
+    this._tmpWind.x = 1.1; this._tmpWind.y = 0.22; this._tmpWind.z = -1.6;
+    this._capeParams.yawVel = 0;
+    this._capeParams.kiCharge01 = kiCharge01;
+    this._capeParams.gravityMult = 1.0;
+    this._capeParams.floorY = sampleFloorOrWaterY(zoneId, ix, iz);
+    this.capeSim.reset(this._tmpAnchorPos, this._tmpRight, this._tmpUp, this._tmpBack);
+    const n = Math.max(1, Math.min(30, steps | 0));
+    for (let i = 0; i < n; i++) this.capeSim.update(1 / 60, this._capeParams);
+  }
+
   dispose() {
     this.clearHitFlash();
     this._resetProceduralBones();

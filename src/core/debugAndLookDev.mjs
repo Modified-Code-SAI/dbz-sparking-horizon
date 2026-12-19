@@ -183,6 +183,8 @@ export function installDebugAndLookDevBridge(ctx) {
 
     setState({ isAttract: false });
     hud.hideLobby();
+    hud.onboardingRibbon?.setVisible(false);
+    hud.setNetTelemetry?.({ active: false });
     cameraRig.setLookDevPreset(null);
     cameraRig.skipIntroFaceOff?.();
     cameraRig.skipDramaticFinishCam?.();
@@ -682,6 +684,11 @@ export function installDebugAndLookDevBridge(ctx) {
             ev.animCtrl?.play(sp.clip, { fadeSec: 0.01 });
             ev.animCtrl?.update(0.32);
             ev.root.updateMatrixWorld(true);
+            ev.poseStaticCape?.(sim.zoneId, {
+              transformTier: sp.tier,
+              kiCharge01: sp.clip === 'KiCharge' ? 0.52 : 0.18,
+              steps: 14,
+            });
           }
           lookDevKeyLight.position.set(-18.0, gyCell + 1.0, 20.6);
           lookDevKeyLight.intensity = 18;

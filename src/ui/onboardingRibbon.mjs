@@ -215,6 +215,7 @@ export class OnboardingRibbonUI {
     this.onSkip = onSkip;
     this.controller = new OnboardingRibbonController({ storage, mode, durationSec: ONBOARDING_DURATION_SEC });
     this.el = null;
+    this._suppressed = false;
 
     if (typeof document !== 'undefined' && parentEl) {
       this._mount(parentEl);
@@ -229,10 +230,8 @@ export class OnboardingRibbonUI {
     const dotsHtml = this.controller.steps.map(() => '<i class="dbz-onb-dot"></i>').join('');
     bar.innerHTML = `
       <span class="dbz-onb-dots" id="dbz-onb-dots">${dotsHtml}</span>
-      <span class="dbz-onb-step" id="dbz-onb-step">1/${this.controller.steps.length}</span>
-      <span class="dbz-onb-action" id="dbz-onb-action">${this.controller.steps[0]?.label || 'FLY & DASH'}</span>
-      <span class="dbz-onb-key" id="dbz-onb-key">SHIFT</span>
-      <span class="dbz-onb-time" id="dbz-onb-time">60S</span>
+      <span class="dbz-onb-step" id="dbz-onb-step">1/${this.controller.steps.length}·DASH</span>
+      <span class="dbz-onb-key" id="dbz-onb-key">[SHIFT·60S]</span>
       <button class="dbz-onb-skip" id="dbz-onb-skip" type="button">SKIP</button>
     `;
     bar.querySelector('#dbz-onb-skip')?.addEventListener('click', () => {
@@ -245,6 +244,7 @@ export class OnboardingRibbonUI {
   }
 
   startIfEligible(modeName = 'vs') {
+    this._suppressed = false;
     const started = this.controller.startIfEligible(modeName);
     if (started) this.render();
     else this.hide();
@@ -256,13 +256,14 @@ export class OnboardingRibbonUI {
   }
 
   setVisible(visible) {
+    this._suppressed = !visible;
     if (!this.el) return;
-    if (!visible || !this.controller.active) this.el.style.display = 'none';
-    else this.el.style.display = 'flex';
+    if (this._suppressed || !this.controller.active) this.el.style.display = 'none';
+    else this.render();
   }
 
   observeTick(dt, ctx) {
-    if (!this.controller.active) return;
+    if (this._suppressed || !this.controller.active) return;
     const res = this.controller.observeTick(dt, ctx);
     if (res.finished) {
       this.hide();
@@ -274,7 +275,7 @@ export class OnboardingRibbonUI {
 
   render() {
     if (!this.el) return;
-    if (!this.controller.active) {
+    if (this._suppressed || !this.controller.active) {
       this.el.style.display = 'none';
       return;
     }
@@ -290,14 +291,12 @@ export class OnboardingRibbonUI {
       d.classList.toggle('cur', i === idx);
     });
     const glyph = this.inputStore?.getGlyph?.(step.glyphAction) || 'SHIFT';
+    const compactLabel = String(step.label || 'DASH').replace(/\s*&\s*/g, '/').replace(/\s+/g, '-');
+    const secLeft = Math.max(0, Math.ceil(this.controller.remainingSec));
     const stepEl = this.el.querySelector('#dbz-onb-step');
-    const actEl = this.el.querySelector('#dbz-onb-action');
     const keyEl = this.el.querySelector('#dbz-onb-key');
-    const timeEl = this.el.querySelector('#dbz-onb-time');
-    if (stepEl) stepEl.textContent = `${idx + 1}/${this.controller.steps.length}`;
-    if (actEl) actEl.textContent = step.label;
-    if (keyEl) keyEl.textContent = `[${glyph}]`;
-    if (timeEl) timeEl.textContent = `${Math.ceil(this.controller.remainingSec)}S`;
+    if (stepEl) stepEl.textContent = `${idx + 1}/${this.controller.steps.length}·${compactLabel}`;
+    if (keyEl) keyEl.textContent = `[${glyph}·${secLeft}S]`;
     this.el.classList.toggle('flash', this.controller.stepFlashTicks > 0);
   }
 }

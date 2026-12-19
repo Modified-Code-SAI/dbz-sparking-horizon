@@ -331,8 +331,9 @@ export function renderOnlineLobbyStage(container, ctx) {
   $('#btn-apply-relay')?.addEventListener('click', () => { synth?.confirm?.(); applyRelay(); });
 
   patchSelections(); patchStatus(state.onlineStatus);
-  callbacks.onOnlineEnter?.({ relayUrl: state.relayUrl }); triggerRefresh();
+  let disposed = false;
+  queueMicrotask(() => { if (!disposed) { callbacks.onOnlineEnter?.({ relayUrl: state.relayUrl }); triggerRefresh(); } });
   const refreshTimer = typeof setInterval === 'function' ? setInterval(triggerRefresh, 8000) : null;
   const navCleanup = bindMangaSpatialNav(container, { onBack, synth });
-  return { patchStatus, patchRooms, patchLobbyState, cleanup() { if (refreshTimer) clearInterval(refreshTimer); navCleanup?.(); } };
+  return { patchStatus, patchRooms, patchLobbyState, cleanup() { disposed = true; if (refreshTimer) clearInterval(refreshTimer); navCleanup?.(); } };
 }

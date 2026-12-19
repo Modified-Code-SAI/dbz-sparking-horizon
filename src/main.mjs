@@ -705,6 +705,7 @@ async function boot() {
   }
 
   // Online NetClient (Internet-First Serverless MQTT-WSS + Dual-Channel WebRTC P2P + WS Relay + Local Fallback + 2P Co-Op Raid)
+  let hudRef = null;
   const net = new NetClient({
     onStatus: (st) => {
       const enriched = {
@@ -725,12 +726,12 @@ async function boot() {
           zoneId: sim.zoneId,
         });
       }
-      hud.setOnlineStatus(enriched);
-      hud.setLobbyState?.(adaptLobbyStateForHud(net.getLobbyState?.()));
+      hudRef?.setOnlineStatus(enriched);
+      hudRef?.setLobbyState?.(adaptLobbyStateForHud(net.getLobbyState?.()));
       if (enriched.rttMs > 0) rollback.updateRtt(enriched.rttMs);
     },
-    onOpenRoomsUpdate: (rooms) => hud.setOpenRooms(rooms || []),
-    onLobbyUpdate: (lobby) => hud.setLobbyState(adaptLobbyStateForHud(lobby)),
+    onOpenRoomsUpdate: (rooms) => hudRef?.setOpenRooms(rooms || []),
+    onLobbyUpdate: (lobby) => hudRef?.setLobbyState(adaptLobbyStateForHud(lobby)),
     onMatchReady: async (msg) => {
       inviteAutoJoining = false;
       onlineMatchReady = false;
@@ -865,7 +866,7 @@ async function boot() {
     },
     onError: (err) => {
       const msg = String(err || 'Connection error');
-      hud.setOnlineStatus({ error: msg, connecting: false });
+      hudRef?.setOnlineStatus({ error: msg, connecting: false });
       showOnlineErrorToast(msg);
     },
   });
@@ -1179,16 +1180,17 @@ async function boot() {
       isAttract = true;
     },
     onOnlineEnter: async ({ relayUrl } = {}) => {
+      if (inviteAutoJoining || !hudRef) return;
       try {
         if (relayUrl !== undefined) net.setRelayUrl(relayUrl);
-        hud.setOnlineStatus({ connecting: true, error: '' });
+        hudRef.setOnlineStatus({ connecting: true, error: '' });
         await net.connect({ relayUrl });
-        hud.setLobbyState(adaptLobbyStateForHud(net.getLobbyState?.()));
+        hudRef.setLobbyState(adaptLobbyStateForHud(net.getLobbyState?.()));
         const rooms = await net.fetchOpenRooms();
-        hud.setOpenRooms(rooms || []);
+        hudRef.setOpenRooms(rooms || []);
       } catch (err) {
         const msg = String(err?.message || err || 'Unable to connect');
-        hud.setOnlineStatus({ connecting: false, error: msg });
+        hudRef.setOnlineStatus({ connecting: false, error: msg });
         showOnlineErrorToast(msg);
       }
     },
@@ -1361,6 +1363,7 @@ async function boot() {
     },
     onUpgradePerk: (perks) => { sim.fighters[0].perks = perks; },
   });
+  hudRef = hud;
 
   // Sync default Hub showcase metadata to Plate 06 (`cell_games`, Goku vs Perfect Cell)
   if (!inviteInfo) {
@@ -1934,7 +1937,7 @@ async function boot() {
             evs = sim.step([in0, in1], dt);
           }
 
-          if (!isAttract && !sim.matchOver && hud.onboardingRibbon) {
+          if (!isAttract && !sim.matchOver && !introCinemaActive && !sim.introStagingActive && !hud._koVisible && hud.onboardingRibbon) {
             hud.onboardingRibbon.observeTick(dt, { input: localInputForStep, events: evs, sim, localSlot });
           }
 

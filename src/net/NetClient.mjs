@@ -233,7 +233,7 @@ export class NetClient {
     location = undefined,
     storage = undefined,
     wsConnectTimeoutMs = 4500,
-    wsAutoProbeTimeoutMs = 1200,
+    wsAutoProbeTimeoutMs = 3000,
     joinTimeoutMs = 4500,
     onStatus = () => {},
     onMatchReady = () => {},
@@ -278,7 +278,7 @@ export class NetClient {
     this._mqttBrokers = mqttBrokers;
     this._mqttNamespace = mqttNamespace;
     this.wsConnectTimeoutMs = Math.max(800, Number(wsConnectTimeoutMs) || 4500);
-    this.wsAutoProbeTimeoutMs = Math.max(300, Number(wsAutoProbeTimeoutMs) || 1200);
+    this.wsAutoProbeTimeoutMs = Math.max(300, Number(wsAutoProbeTimeoutMs) || 3000);
     this.joinTimeoutMs = Math.max(500, Number(joinTimeoutMs) || 4500);
     this._connectPromise = null;
     this._connectTargetKey = '';

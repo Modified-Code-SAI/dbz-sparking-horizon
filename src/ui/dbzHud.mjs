@@ -1004,9 +1004,6 @@ export class DBZBattleHud {
 
   setOnlineStatus(st) {
     this.menuBlade.setOnlineStatus(st);
-    if (st && (st.rttMs || st.transport) && this.lobby.style.display === 'none') {
-      this.setNetTelemetry({ active: true, rttMs: st.rttMs || 1, rollbackFrames: st.rollbackFrames || 0, transport: st.transport || '' });
-    }
   }
 
   setOpenRooms(rooms) {
@@ -1227,7 +1224,7 @@ export class DBZBattleHud {
       this._renderBench(1, sim.teamBattle);
     }
 
-    if (netTelemetry) this.setNetTelemetry(netTelemetry);
+    this.setNetTelemetry(netTelemetry || { active: false });
 
     const timerEl = this.root.querySelector('#dbz-timer');
     if (timerEl) {
