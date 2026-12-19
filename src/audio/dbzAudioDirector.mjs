@@ -1917,7 +1917,16 @@ export class DBZAudioDirector {
 
     if (typeof this.onVoiceCaption === 'function') {
       const caption = opts.caption || VOICE_CAPTIONS[spk]?.[resolvedCue] || VOICE_CAPTIONS[spk]?.[baseCueForPriority];
-      if (caption) this.onVoiceCaption(spk, caption, Math.round(Math.max(1.5, dur + 0.55) * 1000));
+      if (caption) {
+        this.onVoiceCaption(spk, caption, Math.round(Math.max(1.5, dur + 0.55) * 1000), {
+          cue: baseCueForPriority,
+          resolvedCue,
+          priority,
+          isMajor,
+          isAnnouncer,
+          isEffort,
+        });
+      }
     }
 
     this.telemetry.voicesPlayed++;

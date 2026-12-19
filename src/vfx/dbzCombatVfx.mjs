@@ -1134,6 +1134,17 @@ export class DBZCombatVFX {
     const slotCh = (slot) => (slot === 0 ? 'slot0' : slot === 2 ? 'slot2' : 'slot1');
     const fighterAt = (slot) => fighters?.[slot] || fighters?.[0];
 
+    // Pre-scan same-tick compound events so paired sim events NEVER double-fire VFX/SFX/voices:
+    //  - `super_saiyan_transform` + `transform_tier_up` emit on the same tick -> fire once on `transform_tier_up`
+    //  - `dragon_pursuit_start` + `dragon_homing_chase` emit on the same tick -> fire once on `dragon_pursuit_start`
+    const tierUpSlots = new Set();
+    const pursuitStartSlots = new Set();
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (e.type === 'transform_tier_up') tierUpSlots.add(e.slot);
+      else if (e.type === 'dragon_pursuit_start') pursuitStartSlots.add(e.slot);
+    }
+
     for (const ev of events) {
       if (ev.type === 'attack_whiff_vfx') {
         const fx = this.fighterFx[ev.slot];
@@ -1164,9 +1175,9 @@ export class DBZCombatVFX {
           if (audio) {
             audio.playDBZEvent('melee_whiff', ev.pos, { comboStep: ev.comboStep, isHeavy: ev.isHeavy, intensity: ev.isHeavy ? 0.96 : 0.76 });
             if (ev.isHeavy) {
-              audio.playVoice?.(slotCh(ev.slot), fid, 'heavy_smash');
+              audio.playVoice?.(slotCh(ev.slot), fid, 'heavy_smash', { probability: 0.65 });
             } else if ((ev.comboStep || 1) === 1 || (ev.comboStep || 1) === 3) {
-              audio.playVoice?.(slotCh(ev.slot), fid, 'kiai');
+              audio.playVoice?.(slotCh(ev.slot), fid, 'kiai', { probability: 0.45 });
             }
           }
         }
@@ -1193,16 +1204,16 @@ export class DBZCombatVFX {
           if (ev.guardCrush) {
             audio.playDBZEvent('guard_crush', ev.pos, { intensity: 1.12 });
             audio.playVoice?.('announcer', 'announcer', 'guard_crush');
-            if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.12 });
+            if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.12, probability: 0.65 });
           } else if (ev.guarded) {
             audio.playDBZEvent('guard_block', ev.pos, { intensity: 0.88 });
           } else if (ev.isHeavy) {
             audio.playDBZEvent('melee_hit_heavy', ev.pos, { comboStep: ev.comboStep, intensity: 1.08 });
-            if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.18 });
+            if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.18, probability: 0.55 });
           } else {
             audio.playDBZEvent('melee_hit_light', ev.pos, { comboStep: ev.comboStep, intensity: 0.88 });
             if (victim && ((ev.comboStep || 1) === 2 || (ev.comboStep || 1) === 4)) {
-              audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit');
+              audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { probability: 0.45 });
             }
           }
         }
@@ -1211,7 +1222,7 @@ export class DBZCombatVFX {
         this.pool.spawnImpactFlare(ev.pos, camera, { hex: ev.colorHex || '#38bdf8', scale: ev.kind === 'death_beam' ? 2.4 : 1.9, durationSec: 0.12 });
         if (audio) {
           audio.playDBZEvent(ev.kind === 'death_beam' ? 'death_beam_fire' : 'ki_blast_fire', ev.pos, { intensity: 0.86 });
-          if (f && Math.random() < 0.22) audio.playVoice?.(slotCh(ev.slot), f.fighterId, 'kiai', { minInterval: 0.65 });
+          if (f) audio.playVoice?.(slotCh(ev.slot), f.fighterId, 'kiai', { minInterval: 0.65, probability: 0.22 });
         }
       } else if (ev.type === 'beam_fired') {
         const f = fighterAt(ev.slot);
@@ -1256,13 +1267,13 @@ export class DBZCombatVFX {
         if (audio) {
           audio.playDBZEvent('z_vanish', ev.pos, { chain: ev.chain || 1, intensity: 1.0 });
           if (f) {
-            audio.playVoice?.(slotCh(ev.slot), f.fighterId, (ev.chain || 1) <= 1 ? 'vanish' : 'kiai');
+            audio.playVoice?.(slotCh(ev.slot), f.fighterId, (ev.chain || 1) <= 1 ? 'vanish' : 'kiai', { probability: 0.45 });
           }
         }
-      } else if (ev.type === 'super_saiyan_transform' || ev.type === 'transform_tier_up') {
+      } else if (ev.type === 'transform_tier_up' || (ev.type === 'super_saiyan_transform' && !tierUpSlots.has(ev.slot))) {
         const f = fighterAt(ev.slot);
         const fid = ev.fighterId || f?.fighterId || 'goku';
-        const tier = Number(ev.tier ?? f?.transformTier ?? 1);
+        const tier = Number(ev.toTier ?? ev.transformTier ?? ev.tier ?? f?.transformTier ?? 1);
         const isCell = fid === 'cell';
         const auraCol = ev.auraHex || (isCell ? '#22c55e' : tier >= 2 ? '#fde047' : '#fbbf24');
         const sparkCol = isCell ? '#bef264' : tier >= 2 ? '#38bdf8' : '#fef08a';
@@ -1280,7 +1291,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(tier >= 2 ? 0.92 : 0.78);
         if (audio) {
           audio.playDBZEvent(tier >= 2 ? 'transform_tier2' : 'super_saiyan_transform', p, { intensity: 1.14 });
-          audio.playVoice?.(slotCh(ev.slot), fid, 'awaken');
+          audio.playVoice?.(slotCh(ev.slot), fid, tier >= 2 ? 'transform_tier2' : 'awaken');
         }
       } else if (ev.type === 'formation_damaged') {
         if (worldZones) worldZones.onFormationDamaged(ev);
@@ -1331,7 +1342,7 @@ export class DBZCombatVFX {
           if (cameraRig) cameraRig.addTrauma(0.62);
           if (audio) {
             audio.playDBZEvent('ground_bounce', ev.pos, { intensity: 1.05 });
-            if (victim) audio.playVoice?.(slotCh(ev.slot), victim.fighterId, 'hit', { minInterval: 0.18 });
+            if (victim) audio.playVoice?.(slotCh(ev.slot), victim.fighterId, 'hit', { minInterval: 0.18, probability: 0.50 });
           }
         } else {
           if (worldZones) worldZones.spawnImpactCrater(ev.pos, ev.radius || 2.4);
@@ -1362,7 +1373,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.36);
         if (audio) {
           audio.playDBZEvent('beam_clash_surge', ev.pos, { intensity: 0.96 });
-          if (f) audio.playVoice?.(slotCh(ev.slot), f.fighterId, 'kiai', { minInterval: 0.15 });
+          if (f) audio.playVoice?.(slotCh(ev.slot), f.fighterId, 'kiai', { minInterval: 0.15, probability: 0.50 });
         }
       } else if (ev.type === 'beam_clash_resolved' || ev.type === 'beam_hit') {
         const isClash = ev.type === 'beam_clash_resolved';
@@ -1386,7 +1397,7 @@ export class DBZCombatVFX {
         if (audio) {
           audio.playDBZEvent(isClash ? 'beam_clash_cataclysm' : 'explosion_large', ev.pos, { intensity: 1.16 });
           if (ev.guardPierced) audio.playDBZEvent('guard_crush', ev.pos, { intensity: 0.88 });
-          if (victim) audio.playVoice?.(slotCh(vSlot), victim.fighterId, 'hit', { minInterval: 0.1 });
+          if (victim) audio.playVoice?.(slotCh(vSlot), victim.fighterId, 'hit', { minInterval: 0.1, probability: 0.70 });
         }
       } else if (ev.type === 'water_wake') {
         if (worldZones) worldZones.disturbWater(ev.pos.x, ev.pos.z, 0.75);
@@ -1406,10 +1417,10 @@ export class DBZCombatVFX {
         if (audio) {
           audio.playDBZEvent(ev.kind === 'death_beam' ? 'death_beam_fire' : 'ki_hit_explode', ev.pos, { intensity: 0.86 });
           if (victim && (ev.damage || 0) >= 60) {
-            audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit');
+            audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { probability: 0.45 });
           }
         }
-      } else if (ev.type === 'dragon_pursuit_start' || ev.type === 'dragon_homing_chase') {
+      } else if (ev.type === 'dragon_pursuit_start' || (ev.type === 'dragon_homing_chase' && !pursuitStartSlots.has(ev.slot))) {
         const f = fighterAt(ev.slot);
         const fid = ev.fighterId || f?.fighterId || 'goku';
         const col = ev.colorHex || '#38bdf8';
@@ -1425,7 +1436,9 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.32);
         if (audio) {
           audio.playDBZEvent('dragon_pursuit_launch', p, { chain: ev.chain || ev.chaseChainCount || 1, intensity: 1.04 });
-          audio.playVoice?.(slotCh(ev.slot), fid, 'pursuit');
+          if (ev.type === 'dragon_pursuit_start') {
+            audio.playVoice?.(slotCh(ev.slot), fid, 'pursuit', { probability: 0.55 });
+          }
         }
       } else if (ev.type === 'melee_clash_started') {
         this.refractionPool.spawn(ev.pos, { hex: '#fde047', maxRadius: 11.5, durationSec: 0.44 });
@@ -1460,7 +1473,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.92);
         if (audio) {
           audio.playDBZEvent('melee_clash_cataclysm', ev.pos, { intensity: 1.15 });
-          if (victim) audio.playVoice?.(slotCh(ev.loserSlot), victim.fighterId, 'hit', { minInterval: 0.1 });
+          if (victim) audio.playVoice?.(slotCh(ev.loserSlot), victim.fighterId, 'hit', { minInterval: 0.1, probability: 0.70 });
         }
       } else if (ev.type === 'sonic_sway_evade') {
         const f = fighterAt(ev.slot);
@@ -1474,7 +1487,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.18);
         if (audio) {
           audio.playDBZEvent('sonic_sway_whoosh', pos, { intensity: 0.94 });
-          audio.playVoice?.(slotCh(ev.slot), fid, 'sway');
+          audio.playVoice?.(slotCh(ev.slot), fid, 'sway', { probability: 0.45 });
         }
       } else if (ev.type === 'ki_reflected') {
         const f = fighterAt(ev.slot);
@@ -1488,7 +1501,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.30);
         if (audio) {
           audio.playDBZEvent('ki_reflect_ping', ev.pos, { intensity: 1.0 });
-          audio.playVoice?.(slotCh(ev.slot), fid, 'deflect');
+          audio.playVoice?.(slotCh(ev.slot), fid, 'deflect', { probability: 0.45 });
         }
       } else if (ev.type === 'grab_connected') {
         const f = fighterAt(ev.attackerSlot);
@@ -1521,8 +1534,8 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.68);
         if (audio) {
           audio.playDBZEvent('throw_launch', ev.pos, { fighterId: fid, intensity: 1.08 });
-          audio.playVoice?.(slotCh(ev.attackerSlot), fid, 'throw');
-          if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.14 });
+          audio.playVoice?.(slotCh(ev.attackerSlot), fid, 'throw', { probability: 0.70 });
+          if (victim) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.14, probability: 0.50 });
         }
       } else if (ev.type === 'revenge_counter') {
         const f = fighterAt(ev.slot);
@@ -1542,7 +1555,7 @@ export class DBZCombatVFX {
           audio.playDBZEvent('revenge_counter_burst', ev.pos, { intensity: 1.12 });
           audio.playVoice?.(slotCh(ev.slot), fid, 'revenge_counter');
           audio.playVoice?.('announcer', 'announcer', 'counter');
-          if (victim && (ev.damage || 0) > 0) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.14 });
+          if (victim && (ev.damage || 0) > 0) audio.playVoice?.(slotCh(ev.victimSlot), victim.fighterId, 'hit', { minInterval: 0.14, probability: 0.50 });
         }
       } else if (ev.type === 'terrain_skid') {
         this.scorchedTrenchPool.spawn(ev.pos, { dir: ev.dir, hex: '#d97706', width: 1.55, length: 3.4, lifeSec: 4.5 });
@@ -1564,7 +1577,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.76);
         if (audio) {
           audio.playDBZEvent('wall_slam_crater', ev.pos, { intensity: 1.10 });
-          if (victim) audio.playVoice?.(slotCh(vSlot), victim.fighterId, 'hit', { minInterval: 0.14 });
+          if (victim) audio.playVoice?.(slotCh(vSlot), victim.fighterId, 'hit', { minInterval: 0.14, probability: 0.55 });
         }
       } else if (ev.type === 'ukemi_recovery') {
         const f = fighterAt(ev.slot);
@@ -1574,7 +1587,7 @@ export class DBZCombatVFX {
         this.pool.spawnShockwaveRing(ev.pos, { hex: '#bae6fd', maxRadius: 4.2, durationSec: 0.24 });
         if (audio) {
           audio.playDBZEvent('ukemi_snap', ev.pos, { intensity: 0.92 });
-          audio.playVoice?.(slotCh(ev.slot), fid, 'ukemi');
+          audio.playVoice?.(slotCh(ev.slot), fid, 'ukemi', { probability: 0.45 });
         }
       } else if (ev.type === 'tag_switch') {
         const p = ev.pos || fighterAt(ev.slot)?.pos;
@@ -1622,7 +1635,7 @@ export class DBZCombatVFX {
         if (cameraRig) cameraRig.addTrauma(0.42);
         if (audio) {
           audio.playDBZEvent('super_perception_parry', p, { intensity: 1.06 });
-          audio.playVoice?.(slotCh(ev.slot), fid, 'deflect');
+          audio.playVoice?.(slotCh(ev.slot), fid, 'deflect', { probability: 0.55 });
         }
       } else if (ev.type === 'z_burst_flank') {
         const f = fighterAt(ev.slot);
