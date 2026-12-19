@@ -1042,9 +1042,9 @@ async function main() {
       },
       passed: Boolean(
         capeBefore.piccolo.exists && capeAfter.piccolo.visible && capeBefore.piccolo.nanCount === 0 && capeAfter.piccolo.nanCount === 0 &&
-        capeBefore.piccolo.hiddenRigidCapes && piccoloCapeDisp > 0.05 && capeAfter.piccolo.maxAboveAnchorY <= 0.28 &&
+        capeBefore.piccolo.hiddenRigidCapes && piccoloCapeDisp > 0.05 && capeAfter.piccolo.maxAboveAnchorY <= 0.08 &&
         capeBefore.gohan.exists && capeAfter.gohan.visible && capeBefore.gohan.nanCount === 0 && capeAfter.gohan.nanCount === 0 &&
-        capeBefore.gohan.hiddenRigidCapes && gohanCapeDisp > 0.05 && capeAfter.gohan.maxAboveAnchorY <= 0.28
+        capeBefore.gohan.hiddenRigidCapes && gohanCapeDisp > 0.05 && capeAfter.gohan.maxAboveAnchorY <= 0.08
       ),
     };
 

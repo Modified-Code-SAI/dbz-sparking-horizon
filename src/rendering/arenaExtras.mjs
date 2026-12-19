@@ -637,19 +637,21 @@ export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTe
     const towerObstacles = Array.isArray(activeFormations)
       ? activeFormations
           .filter((f) => f?.pos && (f.kind === 'west_city_tower' || f.kind === 'west_city_archway'))
-          .map((f) => ({ x: f.pos.x, z: f.pos.z, r: f.radius || 5.2 }))
+          .map((f) => ({ kind: f.kind, x: f.pos.x, z: f.pos.z, r: f.radius || 5.2 }))
       : [];
     const findClearMesaSpot = (x0, z0, sc) => {
       const isClear = (cx, cz) => {
         for (const ob of towerObstacles) {
-          const minClear = Math.max(18.5, ob.r + sc * 7.8);
+          const minClear = ob.kind === 'west_city_tower'
+            ? Math.max(13.5, ob.r + sc * 4.2)
+            : Math.max(10.5, ob.r + sc * 3.0);
           if (Math.hypot(cx - ob.x, cz - ob.z) < minClear) return false;
         }
         return true;
       };
       if (isClear(x0, z0)) return [x0, z0];
       const nudges = [
-        [18, 0], [16, -16], [16, 16], [0, -20], [0, 20], [26, -12], [26, 12],
+        [8, 0], [12, 0], [10, -10], [10, 10], [16, 0], [14, -14], [14, 14], [0, -14], [0, 14], [20, -8],
       ];
       for (const [dx, dz] of nudges) {
         if (isClear(x0 + dx, z0 + dz)) return [x0 + dx, z0 + dz];

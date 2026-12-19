@@ -254,9 +254,14 @@ test('V18-CAPE-03B. Anti-inversion vertical ceiling: cape NEVER flips above shou
       const yNow = maxVertexY(st);
       if (yNow > peakY) peakY = yNow;
     }
+    const hemY = hemCenter(st).y;
     assert.ok(
-      peakY <= anchorY + 0.28,
-      `${sc.name} inverted cape above shoulder ceiling (peakY=${peakY.toFixed(3)} > ${(anchorY + 0.28).toFixed(3)})`
+      peakY <= anchorY + 0.08,
+      `${sc.name} inverted cape above shoulder ceiling (peakY=${peakY.toFixed(3)} > ${(anchorY + 0.08).toFixed(3)})`
+    );
+    assert.ok(
+      hemY <= anchorY - 0.14,
+      `${sc.name} cape hem must drape below shoulder level (hemY=${hemY.toFixed(3)} > ${(anchorY - 0.14).toFixed(3)})`
     );
   }
 });

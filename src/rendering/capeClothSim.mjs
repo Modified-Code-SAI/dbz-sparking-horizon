@@ -107,7 +107,7 @@ export function stepCapeClothGrid(state, dt, params = {}) {
   const abx = capBx - capAx, aby = capBy - capAy, abz = capBz - capAz, abLen2 = Math.max(1e-5, abx * abx + aby * aby + abz * abz);
   const relAirX = -velX + windX, relAirY = -velY + windY, relAirZ = -velZ + windZ, airMag = Math.hypot(relAirX, relAirY, relAirZ);
   const dragGain = Math.min(68.0, 1.45 * airMag + 0.045 * airMag * airMag) / Math.max(1.0, airMag);
-  const diveLift = velY < -0.5 ? Math.min(38.0, -velY * 1.15) : 0.0, ascendPull = velY > 0.5 ? Math.min(18.0, velY * 0.42) : 0.0;
+  const diveLift = velY < -0.5 ? Math.min(7.0, -velY * 0.35) : 0.0, ascendPull = velY > 0.5 ? Math.min(18.0, velY * 0.42) : 0.0;
   const fFreq = 4.6 + Math.min(speed * 0.45, 16.0) + kiCharge * 14.0, fAmp = 1.65 + Math.min(speed * 0.22, 9.5) + kiCharge * 8.5;
   const stepDamp = Math.pow(damping, subDt * 60.0);
 
@@ -118,7 +118,7 @@ export function stepCapeClothGrid(state, dt, params = {}) {
 
     for (let r = 1; r < rows; r++) {
       const v = r / (rows - 1), flow = 0.28 + 0.72 * v;
-      const kiUp = kiCharge * (3.6 + 3.0 * v), kiOut = kiCharge * (12.5 + 13.5 * v);
+      const kiUp = kiCharge * (2.4 + 2.2 * v), kiOut = kiCharge * (6.2 + 6.8 * v);
       const yawOut = Math.abs(yawVel) * (0.45 + 1.15 * v);
       for (let c = 0; c < cols; c++) {
         const i3 = (r * cols + c) * 3, px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
@@ -156,7 +156,7 @@ export function stepCapeClothGrid(state, dt, params = {}) {
       }
       for (let r = 1; r < rows; r++) {
         const vRow = r / (rows - 1), maxD = vRow * length * 1.12 + 0.04, maxD2 = maxD * maxD;
-        const maxCeilY = ay + 0.16 + 0.10 * vRow;
+        const maxCeilY = ay + 0.02 - 0.18 * vRow;
         for (let c = 0; c < cols; c++) {
           const top3 = c * 3, i3 = (r * cols + c) * 3;
           let px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];

@@ -2562,7 +2562,7 @@ export function installInternalBrowserPlayBridge({
         const recordWebmAttempt = async (directRendererStream = false) => {
           const stream = directRendererStream || !capCanvas.captureStream
             ? renderer.domElement.captureStream(30)
-            : capCanvas.captureStream(30);
+            : capCanvas.captureStream(0);
           const videoTrack = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
           const rec = new MediaRecorder(stream, recOpts);
           const chunks = [];

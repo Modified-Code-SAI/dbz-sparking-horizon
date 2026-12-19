@@ -409,8 +409,9 @@ export function installDebugAndLookDevBridge(ctx) {
       const nowMs = performance.now();
       const st = getState();
       if (!cameraRig.lookDevPreset && demoAutoScriptTicks > 0) {
+        if (fixedEngine) fixedEngine.hitStopRemaining = 0;
         const missedSec = Math.min(0.20, Math.max(0, (nowMs - lastSimWallMs) / 1000));
-        const catchupTicks = Math.max(0, Math.round(missedSec * 60));
+        const catchupTicks = Math.max(1, Math.round(missedSec * 60));
         for (let k = 0; k < catchupTicks && demoAutoScriptTicks > 0; k++) {
           advanceDemoSimTick(1 / 60);
         }
