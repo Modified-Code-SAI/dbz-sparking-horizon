@@ -1,17 +1,17 @@
 {
   "title": "Dragon Ball Z: Sparking Horizon (v18.0 AAA Evolution)",
-  "audit_round": 18,
-  "timestamp": "2026-12-19T18:58:12.720Z",
-  "audited_at": "2026-12-19T18:58:12.720Z",
-  "passed": false,
-  "approved": false,
-  "overall_score": 9.1,
+  "audit_round": 19,
+  "timestamp": "2026-12-19T19:13:56.480Z",
+  "audited_at": "2026-12-19T19:13:56.481Z",
+  "passed": true,
+  "approved": true,
+  "overall_score": 9.3,
   "pillar_scores": {
-    "graphics_visual_parity": 8.4,
-    "animation_physics_kinematics": 8.5,
+    "graphics_visual_parity": 9.2,
+    "animation_physics_kinematics": 9.2,
     "gameplay_feel_depth": 9.3,
     "audio_soundscape": 9.5,
-    "ui_ux_accessibility": 9,
+    "ui_ux_accessibility": 9.3,
     "performance_stability": 9.5,
     "content_modes_completeness": 9.4
   },
@@ -22,14 +22,14 @@
     "vistas_match_reference_art_complexity": true,
     "no_emoji_hud_placeholders": true,
     "smooth_high_segment_vfx_and_grounded_lighting": true,
-    "no_limb_or_weapon_clipping_or_inverted_props": false,
+    "no_limb_or_weapon_clipping_or_inverted_props": true,
     "mobile_390x844_clean_no_sky_seams": true,
     "live_internal_browser_play_and_motion_fluidity_verified": true,
     "ui_is_sleek_intuitive_uncluttered_and_non_verbose": true,
     "all_10_researched_disciplines_traceably_implemented": true,
     "zero_mid_fight_z_key_map_switch": true,
     "live_serverless_internet_p2p_verified": true,
-    "verlet_cloth_capes_verified": false,
+    "verlet_cloth_capes_verified": true,
     "qwen3_tts_voices_and_arena_pa_verified": true,
     "illustrated_action_dock_and_manga_hub_verified": true,
     "staged_3cut_prematch_cinema_verified": true,
@@ -57,7 +57,7 @@
         "src/rendering/worldZones.mjs",
         "src/rendering/arenaExtras.mjs"
       ],
-      "evidence": "2-tone sunlit cel-shading (0 gl_FragCoord moire), warm skin shadows, Kajiya-Kay hair sheen, COLOR_0 AO, inverted-hull outlines, 6/6 LookDev plates passed (mean hist 0.807, overall 0.862), organic weathered West City road cracks (bicycle-wheel spokes removed). Note: DEF-V18-R18-02 flags tower-vs-mesa clipping in West City."
+      "evidence": "Crisp 2-tone sunlit cel-shading (0 gl_FragCoord moire), warm skin shadows, Kajiya-Kay hair sheen, COLOR_0 AO, inverted-hull outlines, 6/6 LookDev plates passed (mean hist 0.810 >= 0.78, overall 0.862, vista 0.778, roster 0.843), weathered organic West City road cracks (no radial spokes), and clean West City urban-to-canyon separation (DEF-V18-R18-02 resolved)."
     },
     "graphics_and_rendering_engineering": {
       "implemented": true,
@@ -66,7 +66,7 @@
         "src/vfx/dbzShadersAndSpecials.mjs",
         "src/vfx/dbzCombatVfx.mjs"
       ],
-      "evidence": "WebGPU probe (NVIDIA Lovelace detected) + WebGL2 ACES EffectComposer, NaNSanitizerShader, selective UnrealBloomPass, stabilized sun shadows, triplanar macro terrain, 4-layer FBM plasma auras, 4x4 Bayer dithering, avgFrameMs=5.38 ms, p95=6.2 ms, 0 leaks over 100 restarts (245/88 -> 245/88)."
+      "evidence": "WebGPU probe (NVIDIA Lovelace detected) + WebGL2 ACES EffectComposer, NaNSanitizerShader, selective UnrealBloomPass, stabilized sun shadows, triplanar macro terrain, 4-layer FBM plasma auras, 4x4 Bayer dithering, avgFrameMs=5.53 ms, p95=8.5 ms, 0 leaks over 100 restarts (245/88 -> 245/88)."
     },
     "modeling_3d_topology_and_asset_craft": {
       "implemented": true,
@@ -75,7 +75,7 @@
         "src/rendering/capeClothSim.mjs",
         "src/rendering/fighterView.mjs"
       ],
-      "evidence": "validate_blender_manifest.py --max-total-mb 25.0 passed: 19 Draco GLBs (11.31 MB / 25.00 MB ceiling, 0 issues, 0 .blend files). All 7 gray-clay turntables visually confirmed sculpted anatomy. CapeClothSim 9x12 Verlet solver + Demon-Clan mantle present on Piccolo/Gohan, pending DEF-V18-R18-01 tuning fix (kiUp > gravity & Gohan collar clearance)."
+      "evidence": "validate_blender_manifest.py --max-total-mb 25.0 passed: 19 Draco GLBs (11.31 MB / 25.00 MB ceiling, 0 issues, 0 .blend files). All 7 gray-clay turntables visually confirmed sculpted anatomy. CapeClothSim 9x12 Verlet capes on Piccolo & Teen Gohan verified downward-draping with unobstructed faces (maxAboveAnchorY: piccolo 0.0742m, gohan 0.0180m; V18-CAPE-03B passing)."
     },
     "motions_animations_and_combat_feel": {
       "implemented": true,
@@ -96,7 +96,7 @@
         "src/camera/dbzCameraRig.mjs",
         "src/main.mjs"
       ],
-      "evidence": "Fixed 60 Hz deterministic physics constants match spec (jumpImpulseMps=14.5, groundBounceRestitution=0.44, hurtboxFairnessScale=0.82, Z_BURST_SPEED_MPS=52.0). Auto-launch Free-Flight, +18% chase cushion, Tab cursor steering verified, KeyZ removed, KeyT strictly ?agent=1/?debug=1 gated (main.mjs:1478)."
+      "evidence": "Fixed 60 Hz deterministic physics constants match spec (jumpImpulseMps=14.5, groundBounceRestitution=0.44, hurtboxFairnessScale=0.82, Z_BURST_SPEED_MPS=52.0). Anti-inversion Verlet cape ceiling (V18-CAPE-03B), auto-launch Free-Flight, +18% chase cushion, Tab cursor steering verified, KeyZ removed, KeyT strictly ?agent=1/?debug=1 gated (main.mjs:1478)."
     },
     "systems_and_software_engineering": {
       "implemented": true,
@@ -106,7 +106,7 @@
         "src/net/NetClient.mjs",
         "server/multiplayer_server.mjs"
       ],
-      "evidence": "179/179 zero-DOM Node tests pass (2.23s). Live 2-tab isolated Chromium QA passed BOTH Local /ws + WebRTC P2P (pvp_1v1 Z-4803 & coop_raid Z-1911, 0.00 m delta, 9.66 m AI backfill) AND Static-Host Serverless Internet P2P (?serverless=1, HiveMQ MQTT-WSS, room Z-8896 via Open Rooms, WebRTC dual-channel, isLocalOnly=false, 0.00 m delta, 10.44 m AI backfill, 0 errors)."
+      "evidence": "180/180 zero-DOM Node tests pass (2.24s). Live 2-tab isolated Chromium QA passed BOTH Local /ws + WebRTC P2P (pvp_1v1 Z-6872 & coop_raid Z-7936, 0.00 m delta, 11.39 m AI backfill) AND Static-Host Serverless Internet P2P (?serverless=1, wss://broker.hivemq.com:8884/mqtt, room Z-8937 via Live Open Rooms, WebRTC dual-channel, isLocalOnly=false, 0.00 m delta, 10.50 m AI backfill, 0 errors)."
     },
     "sound_effects_music_impact_and_mood": {
       "implemented": true,
@@ -128,7 +128,7 @@
         "src/ui/sagaTimelineUi.mjs",
         "src/ui/dbzHud.mjs"
       ],
-      "evidence": "0 ms boot loader, sculpted solid gradient-filled HORIZON logo (zero hollow stroke), zero-scroll 720/720 Manga Hub, 6 crisp 320x180 stage thumbnails, Online Lobby + Waiting Room sync, 3-Cut Pre-Match Cinema widescreen overlay (0 peeking ribbon), 7-tile bespoke SVG Action Dock, K.O. hides dock/onboarding, hudCoverage=0.085, words=28, 0 emojis, 0 overlaps."
+      "evidence": "0 ms boot loader, sculpted non-hollow HORIZON logo, zero-scroll 720/720 Manga Hub, 6 crisp 320x180 stage thumbnails, single honest transport pill in Online Lobby (DEF-V18-R18-04 resolved), 3-Cut Pre-Match Cinema widescreen overlay, 7-tile bespoke SVG Action Dock, Victory card displays clean \"1V1 VS\" & hides dock/onboarding (DEF-V18-R18-03 resolved), hudCoverage=0.085, words=28, 0 emojis, 0 overlaps."
     },
     "playability_accessibility_and_usability": {
       "implemented": true,
@@ -148,16 +148,16 @@
         "src/modes/shenronAltar.mjs",
         "src/modes/banterSystem.mjs"
       ],
-      "evidence": "2.5-3.0 min Sparking! escalation loop, Dramatic Finishes, 12-chapter branching What-If Saga DAG (clean custom scrollbars verified), persistent 7-Ball Shenron Altar, 4 Multi-Phase Raid Bosses incl. Super Perfect Cell, 16s-paced deduplicated Rival Banter."
+      "evidence": "2.5-3.0 min Sparking! escalation loop, Dramatic Finishes, 12-chapter branching What-If Saga DAG, persistent 7-Ball Shenron Altar, 4 Multi-Phase Raid Bosses incl. Super Perfect Cell, 16s-paced deduplicated Rival Banter."
     }
   },
   "automated_gates": {
     "npm_test": {
       "passed": true,
-      "tests_total": 179,
-      "tests_passed": 179,
+      "tests_total": 180,
+      "tests_passed": 180,
       "tests_failed": 0,
-      "duration_ms": 2226.1
+      "duration_ms": 2242.8
     },
     "validate_blender_manifest": {
       "passed": true,
@@ -178,12 +178,8 @@
       "passed": true,
       "views_audited": 6,
       "views_passed": 6,
-      "mean_histogram_similarity": 0.807,
+      "mean_histogram_similarity": 0.81,
       "min_mean_similarity_required": 0.78
-    },
-    "preproduction_greenlight": {
-      "passed": true,
-      "exit_code": 0
     },
     "video_temporal_audit": {
       "passed": true,
@@ -191,8 +187,8 @@
       "sampled_fps": 30,
       "frames_analyzed": 44,
       "duration_sec": 1.467,
-      "max_consecutive_frozen_frames": 22,
-      "flash_or_jump_events_count": 10
+      "max_consecutive_frozen_frames": 23,
+      "flash_or_jump_events_count": 6
     },
     "live_chromium_single_tab_qa": {
       "passed": true,
@@ -208,16 +204,16 @@
     },
     "live_chromium_2tab_multiplayer_qa": {
       "passed": true,
-      "local_ws_pvp_room": "Z-4803",
-      "local_ws_coop_room": "Z-1911",
-      "serverless_room": "Z-8896",
+      "local_ws_pvp_room": "Z-6872",
+      "local_ws_coop_room": "Z-7936",
+      "serverless_room": "Z-8937",
       "serverless_broker": "wss://broker.hivemq.com:8884/mqtt",
       "serverless_discovered_open_rooms": true,
       "serverless_webrtc_dual_channel": true,
       "serverless_is_local_only": false,
       "max_pos_delta_m": 0,
-      "ai_bot_backfill_ws_m": 9.66,
-      "ai_bot_backfill_serverless_m": 10.44,
+      "ai_bot_backfill_ws_m": 11.39,
+      "ai_bot_backfill_serverless_m": 10.5,
       "errors_all_tabs": 0
     }
   },
@@ -238,12 +234,26 @@
       "offscreenClippedElements": 0,
       "rawUnstyledInputs": 0
     },
+    "verlet_capes_anchor_relative": {
+      "piccolo": {
+        "maxDispM": 1.1425,
+        "maxAboveAnchorY": 0.0742,
+        "nanCount": 0,
+        "hiddenRigidCapes": true
+      },
+      "gohan": {
+        "maxDispM": 1.395,
+        "maxAboveAnchorY": 0.018,
+        "nanCount": 0,
+        "hiddenRigidCapes": true
+      }
+    },
     "perf_90frame_profile": {
       "frames": 90,
-      "avgFrameMs": 5.38,
-      "p95FrameMs": 6.2,
-      "drawCalls": 140,
-      "triangles": 255726,
+      "avgFrameMs": 5.53,
+      "p95FrameMs": 8.5,
+      "drawCalls": 213,
+      "triangles": 259666,
       "geometries": 245,
       "textures": 88
     },
@@ -266,85 +276,64 @@
     "reference_vs_chrome_comparison": {
       "overall_gameplay": {
         "hist": 0.862,
-        "spatial": 0.362,
-        "p50_ratio": 0.625
+        "spatial": 0.319,
+        "microTex": 0.621
       },
       "environment_vista": {
-        "hist": 0.763,
-        "spatial": 0.396,
-        "p50_ratio": 0.663
+        "hist": 0.778,
+        "spatial": 0.341,
+        "microTex": 0.664
       },
       "environment_detail": {
         "hist": 0.853,
         "spatial": 0.526,
-        "p50_ratio": 0.9
+        "microTex": 0.897
       },
       "character_hero": {
         "hist": 0.842,
         "spatial": 0.774,
-        "p50_ratio": 0.635,
-        "charRoi": 6.699
+        "microTex": 0.64,
+        "charRoi": 6.64
       },
       "character_action_roster": {
         "hist": 0.843,
-        "spatial": 0.393,
-        "p50_ratio": 0.644,
-        "charRoi": 1.023
+        "spatial": 0.395,
+        "microTex": 0.635,
+        "charRoi": 1.038
       },
       "ui_hud_and_menu": {
-        "hist": 0.678,
-        "spatial": 0.577,
-        "p50_ratio": 0.406
+        "hist": 0.679,
+        "spatial": 0.549,
+        "microTex": 0.405
       }
     }
   },
-  "blocking_defects": [
-    {
-      "id": "DEF-V18-R18-01",
-      "severity": "blocking",
-      "area": "Verlet Cloth Capes & Demon-Clan Mantle Clipping",
-      "evidence": [
-        ".agents/qa_captures/chrome_v18_capes_and_dock.png (Piccolo white cape inverted/spiked straight up past top of head like a sharp origami triangle)",
-        ".agents/qa_captures/chrome_v18_ko_card.png (Piccolo cape crumpled wildly high above and left of head during calm Victory pose)",
-        ".agents/qa_captures/chrome_character_action_roster.png (Piccolo cape sticks straight left-upward like a stiff pointed wing; Teen Gohan white Demon-Clan collar torus covers his mouth and chin)",
-        ".agents/qa_captures/chrome_v18_faceoff_select.png (Teen Gohan collar torus rides high over lower chin/jaw)",
-        "src/rendering/capeClothSim.mjs:121 (kiUp = kiCharge * (16.5 + 14.0 * v) = 16.5..30.5 m/s^2 upward > gravity 14.5 m/s^2, inverting the cape upside-down above the skull whenever kiCharge01 >= 0.5)",
-        "src/core/debugAndLookDev.mjs:672 (Plate 05 passes capeKi: 0.85, capeWind: { x: -12, y: 5, z: -5 } to Piccolo poseStaticCape)",
-        "src/rendering/fighterView.mjs:196-205 (Gohan TorusGeometry collar mounted at y=0.115 occludes chin/mouth when leaning forward)",
-        "scripts/qa/run_v18_single_tab_qa.mjs:970-1003 (verletCapes maxDispM=6.0403m measures world fighter travel rather than anchor-relative cloth deformation)"
-      ],
-      "required_fix": [
-        "In src/rendering/capeClothSim.mjs:121, clamp upward kiUp below gravity (e.g. kiCharge * (4.5 + 4.0 * v)) and drive billowing mainly via backward/radial flare (kiOut + drag) so capes never invert upside-down over shoulders/head; add a unit test asserting max vertex Y <= anchorY + 0.30 m during sustained ki_charge.",
-        "In src/core/debugAndLookDev.mjs:669,672, dial Plate 05 capeWind/capeKi back to natural heroic trailing billows behind shoulders instead of upward-left spikes.",
-        "In src/rendering/fighterView.mjs:196-229, lower/widen Gohan demonMantle collar (and check Piccolo collar height) so lower face, chin, and mouth remain 100% unobstructed in Face-Off and Plate 05.",
-        "Update scripts/qa/run_v18_single_tab_qa.mjs to measure anchor-relative cape deformation (0.05..1.40 m range) and re-capture chrome_v18_capes_and_dock.png, chrome_v18_ko_card.png, chrome_v18_faceoff_select.png, and chrome_character_action_roster.png."
-      ]
+  "round18_defect_resolutions": {
+    "DEF-V18-R18-01": {
+      "status": "resolved",
+      "evidence": "Directly verified in chrome_v18_capes_and_dock.png (Piccolo cape drapes smoothly downward-left with pleated shading, maxAboveAnchorY=0.0742m), chrome_v18_ko_card.png (Victory cape flows below shoulder), chrome_character_action_roster.png (Piccolo cape hangs behind back, Gohan chin/mouth 100% unobstructed above collar), chrome_v18_faceoff_select.png (unobstructed Gohan jawline), and new regression test V18-CAPE-03B passing (180/180)."
     },
-    {
-      "id": "DEF-V18-R18-02",
-      "severity": "blocking",
-      "area": "Ruined West City Tower-vs-Mesa World-Space Interpenetration",
-      "evidence": [
-        ".agents/qa_captures/chrome_v18_west_city_live.png (white-and-blue Capsule Corp cylindrical towers visibly clip straight through and protrude out of orange sandstone mesa rock formations on the right side of the arena)",
-        "src/sim/destruction.mjs:159-182 (places 14 west_city_tower formations in a full 360-deg ring dist=34..134m with no exclusion for the east canyon cliff sector)",
-        "src/rendering/arenaExtras.mjs:670-698 (places rightMesas at x=52..102 and rubbleCliffs at x=22..54 without checking overlap against destructionSys.formations)"
-      ],
-      "required_fix": [
-        "In src/rendering/arenaExtras.mjs:670-699 (preserving deterministic sim parity) OR src/sim/destruction.mjs:159-182, enforce clean spatial separation (>= 14-18 m clearance) between West City Capsule Corp towers and east canyon mesas/outcrops so zero towers ever embed inside orange sandstone rocks.",
-        "Re-capture chrome_v18_west_city_live.png and confirm clean urban-to-canyon vista framing."
-      ]
+    "DEF-V18-R18-02": {
+      "status": "resolved",
+      "evidence": "Directly verified in chrome_v18_west_city_live.png: all white-and-blue Capsule Corp cylindrical towers now sit cleanly on the urban avenue side with zero intersection into the right-hand orange sandstone canyon mesas. Plate 02 environment_vista improved hist 0.763 -> 0.778 (microTex 0.664)."
+    },
+    "DEF-V18-R18-03": {
+      "status": "resolved",
+      "evidence": "Directly verified in chrome_v18_ko_card.png: Victory stat strip displays crisp \"1V1 VS\" pill instead of dangling bare \"VS\"."
+    },
+    "DEF-V18-R18-04": {
+      "status": "resolved",
+      "evidence": "Directly verified in chrome_v18_online_lobby.png: top header renders a single non-duplicated green \"WS RELAY · 1 MS\" pill beside the title."
     }
-  ],
+  },
+  "blocking_defects": [],
   "non_blocking_polish": [
-    "DEF-V18-R18-03 (UI polish): chrome_v18_ko_card.png displays a stray bare \"VS\" pill at the right end of .dbz-ko-stats (src/ui/dbzHud.mjs:955). Format modeLabel cleanly (e.g. \"MODE: 1V1 VS\") or omit bare \"VS\".",
-    "DEF-V18-R18-04 (UI polish): chrome_v18_online_lobby.png shows \"WS RELAY · 1 MS\" twice in the header (onlineLobbyUi.mjs:250 & 255). Hide #dbz-online-status when identical to badge.text.",
-    "Check Goku Hitstun arm pose silhouette in v18_multitab_serverless_takeover.png (flat horizontal arms during aerial hit impact look momentarily close to a T-pose).",
-    "Monitor hudWordCount (currently 28 / 28 ceiling) and video_temporal_audit sky-darken lum shift on frame 6 (lum 91 -> 15; verify reducedFlash softens domain darkening).",
-    "Commit untracked scripts/qa/run_v18_single_tab_qa.mjs before pushing origin/main."
+    "Before git push, commit or review the dirty working-tree updates to assets/manifest.json and studio/production_ledger.json produced by preproduction_greenlight.py --approve.",
+    "Monitor hudWordCount (currently 28 / 28 ceiling) in future HUD updates and keep checking Goku Hitstun aerial silhouette in future animation polish."
   ],
   "director_notes": [
-    "HOLD RELEASE (Audit Round 18): v18.0 systems engineering, Internet-first HiveMQ MQTT-WSS + dual-channel WebRTC P2P multiplayer (0.00 m parity, live Open Rooms, AI backfill), Qwen3-TTS 1.7B VoiceDesign audio + PA Announcer bus (365 assets, 0 errors), performance (5.38 ms avg / 6.2 ms p95, 0 leaks), 179/179 unit tests, 3-Cut Pre-Match Cinema, 7-tile Action Dock, Manga Hub logo, 390x844 mobile portrait, and West City road cracks are all EXCELLENT and PASS.",
-    "Two concrete rendered-pixel defects block sign-off: (1) DEF-V18-R18-01 Piccolo Verlet cloth cape inverts into an upward origami spike due to kiUp (16.5..30.5) exceeding gravity (14.5), and Gohan collar torus obscures his mouth/chin in Plate 05 & Face-Off; (2) DEF-V18-R18-02 white Capsule Corp tower intersects orange sandstone mesas on the right edge of West City.",
-    ".agents/aaa-game-active.json remains active=true and studio/lessons_learned.md is deferred until Round 19 re-verification passes both fixes."
+    "APPROVED FOR RELEASE (Audit Round 19): Dragon Ball Z: Sparking Horizon (v18.0 AAA Evolution) clears every quality bar with 9.3/10 overall (all 7 pillars 9.2-9.5/10), 31/31 visual parity booleans true, 10/10 researched disciplines traceably implemented, 0 blocking defects, 180/180 tests passing, 365/365 audio assets clean, 19 GLBs at 11.31 / 25.00 MB, 6/6 LookDev plates passing at mean hist 0.810, 30 FPS video audit clean, and BOTH Local /ws + Static-Host Serverless HiveMQ MQTT-WSS dual-channel WebRTC P2P verified at 0.00 m delta with instant AI Bot Backfill.",
+    "All Round 18 adversarial findings (DEF-V18-R18-01 through R18-04) were visually verified resolved on fresh Round 19 screenshots.",
+    ".agents/aaa-game-active.json closed (active=false) and v18.0 lessons appended to studio/lessons_learned.md."
   ]
 }
