@@ -1,6 +1,6 @@
 {
   "schema_version": "9.0",
-  "updated_at_utc": "2026-12-18T22:51:36Z",
+  "updated_at_utc": "2026-12-19T19:15:09Z",
   "title": "Dragon Ball Z: Sparking Horizon",
   "creative_vision": "Third-person 3D semi-open-world online multiplayer and solo VS CPU Dragon Ball Z aerial battleground across destructible Gizard Wasteland and Planet Namek zones with 6-DOF Ki flight, Dragon Dash, Z-Vanish counter chains, Super Saiyan transformations, and mid-air Beam Clashes.",
   "engine": "threejs",
@@ -59,8 +59,8 @@
     },
     "github_mcp_repo_published": {
       "status": "completed",
-      "summary": "https://github.com/Modified-Code-SAI/dbz-sparking-horizon (v17.0 AAA Evolution)",
-      "updated_at_utc": "2026-12-18T22:51:36Z"
+      "summary": "https://github.com/Modified-Code-SAI/dbz-sparking-horizon (v18.0 commit 2b7183c)",
+      "updated_at_utc": "2026-12-19T19:15:09Z"
     }
   },
   "asset_provenance": [
