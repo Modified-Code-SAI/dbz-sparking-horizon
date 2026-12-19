@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { DBZAudioDirector, BASE_BUS_GAINS } from '../src/audio/dbzAudioDirector.mjs';
+import { DBZAudioDirector, BASE_BUS_GAINS, ANNOUNCER_BUS_BASE_GAIN } from '../src/audio/dbzAudioDirector.mjs';
 import { AAAProceduralAudioStudio } from '../src/core/aaa_gameplay_physics_audio.mjs';
 import { DBZBattleSimulation } from '../src/sim/battleSim.mjs';
 
@@ -24,11 +24,17 @@ function createMockAudioContext() {
   let pannerCreates = 0;
   const startedSources = [];
   const createdFilters = [];
-  const makeNode = (extra = {}) => ({
-    connect() { return this; },
-    disconnect() {},
-    ...extra,
-  });
+  const createdConvolvers = [];
+  const createdDelays = [];
+  const makeNode = (extra = {}) => {
+    const connections = [];
+    return {
+      connections,
+      connect(dest) { connections.push(dest); return this; },
+      disconnect() {},
+      ...extra,
+    };
+  };
 
   const ctx = {
     get currentTime() { return now; },
@@ -52,6 +58,16 @@ function createMockAudioContext() {
       });
       createdFilters.push(f);
       return f;
+    },
+    createConvolver() {
+      const c = makeNode({ buffer: null, normalize: true });
+      createdConvolvers.push(c);
+      return c;
+    },
+    createDelay(maxDelayTime = 1.0) {
+      const d = makeNode({ maxDelayTime, delayTime: makeAudioParam(0) });
+      createdDelays.push(d);
+      return d;
     },
     createDynamicsCompressor() {
       return makeNode({
@@ -91,6 +107,8 @@ function createMockAudioContext() {
     get pannerCreates() { return pannerCreates; },
     get startedSources() { return startedSources; },
     get createdFilters() { return createdFilters; },
+    get createdConvolvers() { return createdConvolvers; },
+    get createdDelays() { return createdDelays; },
   };
   return ctx;
 }
@@ -144,6 +162,9 @@ test('1. Audio manifest indexes 108+ SFX/ambience, 8 music suites/stingers, and 
   }
   assert.ok(MANIFEST.voices.vegeta.beam_charge_ssj);
   assert.ok(MANIFEST.voices.vegeta.beam_fire_ssj);
+  assert.ok(MANIFEST.voices.cell.sparking_mode, 'Missing v18 Perfect Cell sparking_mode clip');
+  assert.ok(MANIFEST.voices.cell.transform_tier2, 'Missing v18 Perfect Cell transform_tier2 clip');
+  assert.ok(Object.keys(MANIFEST.voices.cell).length >= 32, 'Expected >= 32 Perfect Cell voice cues');
   for (const ac of ['fight', 'beam_clash', 'melee_clash', 'guard_crush', 'counter', 'ko', 'victory', 'defeat']) {
     assert.ok(MANIFEST.voices.announcer[ac], `Missing required announcer cue ${ac}`);
   }
@@ -224,7 +245,9 @@ test('2. Character-distinct SFX resolution, non-repeating round-robin variants, 
   }
 
   // Verify anti-fatigue peaking EQ filter created with gain in [-1.8, +1.8] dB and freq in [1400, 3200] Hz
-  const peakingFilters = ctx.createdFilters.filter((f) => f.type === 'peaking');
+  // (excluding the dedicated announcer Arena PA horn presence filter)
+  const announcerPresence = audio.director.buses.announcer?.presenceFilter;
+  const peakingFilters = ctx.createdFilters.filter((f) => f.type === 'peaking' && f !== announcerPresence);
   assert.ok(peakingFilters.length >= 30, 'Expected peaking anti-fatigue filters on combat SFX');
   for (const pf of peakingFilters) {
     assert.ok(pf.frequency.value >= 1400 && pf.frequency.value <= 3200, `EQ freq out of range: ${pf.frequency.value}`);
@@ -278,6 +301,7 @@ test('3. Monophonic per-slot voice priority interruption, new cues, kiai_1..4/hi
   const dir = new DBZAudioDirector();
   dir.attachContext(ctx);
   dir.registerMockBuffers(MANIFEST);
+  dir.setVoiceChatterLevel('classic');
 
   // Base Vegeta: Galick Gun!
   assert.equal(dir.playVoice('slot0', 'vegeta', 'beam_charge', { isAwakened: false }), true);
@@ -292,6 +316,7 @@ test('3. Monophonic per-slot voice priority interruption, new cues, kiai_1..4/hi
   assert.ok(dir.telemetry.lastVoiceKey.startsWith('vegeta/hit_'));
 
   // Revenge Counter (90) interrupts hit (65) and melee_clash (89)
+  ctx.advanceTime(1.1);
   assert.equal(dir.playVoice('slot0', 'vegeta', 'melee_clash'), true);
   assert.equal(dir.telemetry.lastVoiceKey, 'vegeta/melee_clash');
   assert.equal(dir.playVoice('slot0', 'vegeta', 'revenge_counter'), true);
@@ -304,14 +329,14 @@ test('3. Monophonic per-slot voice priority interruption, new cues, kiai_1..4/hi
   assert.equal(dir.telemetry.lastVoiceKey, 'announcer/melee_clash');
 
   // Awakened Super Saiyan Vegeta: Final... FLASH!
-  ctx.advanceTime(1.0);
+  ctx.advanceTime(1.2);
   assert.equal(dir.playVoice('slot0', 'vegeta', 'beam_charge', { isAwakened: true }), true);
   assert.equal(dir.telemetry.lastVoiceKey, 'vegeta/beam_charge_ssj');
   assert.equal(dir.playVoice('slot0', 'vegeta', 'beam_fire', { isAwakened: true }), true);
   assert.equal(dir.telemetry.lastVoiceKey, 'vegeta/beam_fire_ssj');
 
   // Low-priority kiai MUST NOT interrupt awaken (92)
-  ctx.advanceTime(1.0);
+  ctx.advanceTime(1.2);
   assert.equal(dir.playVoice('slot1', 'goku', 'awaken'), true);
   assert.equal(dir.playVoice('slot1', 'goku', 'kiai'), false);
   assert.equal(dir.telemetry.lastVoiceKey, 'goku/awaken');
@@ -602,4 +627,179 @@ test('6. v16 rebalanced 5-bus mix, voices high-shelf de-harsh filter, 4-zone amb
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('7. v18.0 Dedicated Boxing-Arena PA Announcer Bus (165Hz HP, +4dB @ 2250Hz horn, 35ms pre-delay, 2.1s stereo stadium IR, no deharsh dulling)', () => {
+  const ctx = createMockAudioContext();
+  const dir = new DBZAudioDirector();
+  dir.attachContext(ctx);
+  dir.registerMockBuffers(MANIFEST);
+
+  const ann = dir.buses.announcer;
+  assert.ok(ann, 'Dedicated buses.announcer PA bus must exist separately from buses.voices');
+  assert.notEqual(ann.input, dir.buses.voices.input, 'Announcer bus input must be isolated from fighter voices bus');
+
+  // No stacked -2.5 dB @ 5.2 kHz dulling filter on announcer (kept exclusively on fighter voices!)
+  assert.equal(ann.deharshFilter, null, 'Announcer bus must NOT carry the -2.5 dB @ 5.2 kHz fighter de-harsh filter');
+  assert.ok(dir.buses.voices.deharshFilter, 'Fighter voices bus must retain gentle de-harsh filter');
+
+  // Verify exact Stadium PA DSP chain parameters
+  assert.equal(ann.highpassFilter.type, 'highpass');
+  assert.equal(ann.highpassFilter.frequency.value, 165);
+
+  assert.equal(ann.presenceFilter.type, 'peaking');
+  assert.equal(ann.presenceFilter.frequency.value, 2250);
+  assert.equal(ann.presenceFilter.Q.value, 1.35);
+  assert.equal(ann.presenceFilter.gain.value, 4.0);
+
+  assert.ok(ann.saturator && ann.saturator.curve instanceof Float32Array && ann.saturator.curve.length === 256);
+  assert.ok(ann.compressor, 'Announcer bus must have broadcast DynamicsCompressorNode');
+
+  assert.ok(Math.abs(ann.dryGain.gain.value - 0.78) < 1e-6, 'Parallel dry gain must be 0.78');
+  assert.ok(ann.preDelay, 'Stadium wet path must have a pre-delay DelayNode');
+  assert.ok(Math.abs(ann.preDelay.delayTime.value - 0.035) < 1e-6, 'Pre-delay must be 35 ms (0.035 s)');
+
+  assert.ok(ann.arenaConvolver && ann.arenaConvolver.buffer, 'Stadium Arena Hall ConvolverNode must have stereo IR buffer');
+  assert.equal(ann.arenaConvolver.buffer.numberOfChannels, 2, 'Stadium IR must be stereo');
+  assert.ok(Math.abs(ann.arenaConvolver.buffer.duration - 2.1) < 0.02, `Stadium IR duration must be ~2.1 s, got ${ann.arenaConvolver.buffer.duration}`);
+  // Verify IR has non-zero early reflections and decays over time
+  const ch0 = ann.arenaConvolver.buffer.getChannelData(0);
+  let earlyEnergy = 0;
+  let lateEnergy = 0;
+  for (let i = 0; i < 4410; i++) earlyEnergy += ch0[i] * ch0[i];
+  for (let i = ch0.length - 4410; i < ch0.length; i++) lateEnergy += ch0[i] * ch0[i];
+  assert.ok(earlyEnergy > 0.01 && earlyEnergy > lateEnergy * 10, 'Stadium IR must have punchy early reflections decaying smoothly over 2.1 s');
+
+  assert.equal(ann.wetLowpass.type, 'lowpass');
+  assert.equal(ann.wetLowpass.frequency.value, 3800);
+  assert.ok(Math.abs(ann.wetGain.gain.value - 0.36) < 1e-6, 'Stadium reverb wet gain must be 0.36');
+
+  // Verify routing: announcer voices route into buses.announcer.input (NOT buses.voices.input)
+  assert.equal(dir.playVoice('announcer', 'announcer', 'fight'), true);
+  assert.ok(dir.voiceChannels.announcer.gain.connections.includes(ann.input), 'Announcer cues must connect to buses.announcer.input');
+  assert.equal(dir.voiceChannels.announcer.gain.connections.includes(dir.buses.voices.input), false);
+
+  // Verify user voice volume scales both fighter voices and announcer bus cleanly
+  dir.setVolumes({ voice: 0.50 });
+  assert.ok(Math.abs(ann.userGain.gain.value - ANNOUNCER_BUS_BASE_GAIN * 0.50) < 1e-6);
+  assert.ok(Math.abs(dir.buses.voices.userGain.gain.value - BASE_BUS_GAINS.voices * 0.50) < 1e-6);
+});
+
+test('8. v18.0 >55% Voice Chatter Reduction, Global Cross-Channel Pacing, Equal-Priority Non-Interruption & Minimal Mode', () => {
+  const ctx = createMockAudioContext();
+  const dir = new DBZAudioDirector();
+  dir.attachContext(ctx);
+  dir.registerMockBuffers(MANIFEST);
+
+  // Default mode must be 'reduced'
+  assert.equal(dir.voiceChatterLevel, 'reduced');
+  assert.equal(dir.getAudioTelemetry().voiceChatterLevel, 'reduced');
+
+  // 1. Equal-priority interruption bug fix: active voice must NOT be chopped mid-word by equal priority unless forceInterrupt!
+  assert.equal(dir.playVoice('slot0', 'goku', 'beam_charge'), true); // prio 84, duration 0.65s
+  assert.equal(dir.playVoice('slot0', 'goku', 'special'), false, 'Equal priority (84 <= 84) must NOT chop active voice');
+  assert.equal(dir.telemetry.lastVoiceKey, 'goku/beam_charge');
+  assert.equal(dir.playVoice('slot0', 'goku', 'special', { forceInterrupt: true }), true, 'forceInterrupt explicitly overrides equal priority');
+  assert.equal(dir.telemetry.lastVoiceKey, 'goku/special');
+
+  // Same equal-priority protection on announcer bus (counter=88 vs guard_crush=88)
+  assert.equal(dir.playVoice('announcer', 'announcer', 'counter'), true);
+  assert.equal(dir.playVoice('announcer', 'announcer', 'guard_crush'), false, 'Equal-priority announcer cue (88 <= 88) must NOT interrupt mid-word');
+  assert.equal(dir.telemetry.lastVoiceKey, 'announcer/counter');
+
+  // 2. Global cross-channel spoken pacing (2.0 s in reduced) + critical (>= 90) bypass!
+  ctx.advanceTime(3.0);
+  assert.equal(dir.playVoice('slot0', 'goku', 'special'), true); // prio 84 at t=3.0
+  ctx.advanceTime(1.2); // t=4.2 (< 2.0s global spoken cooldown)
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'special'), false, 'Cross-channel spoken line on slot1 must wait 2.0s in reduced mode');
+  // Critical cue (awaken=92 >= 90) bypasses global spoken cooldown immediately!
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'awaken'), true, 'Critical priority >= 90 must bypass global spoken cooldown');
+  ctx.advanceTime(2.05); // past 2.0s cooldown
+  assert.equal(dir.playVoice('slot0', 'goku', 'special'), true);
+
+  // 3. Global cross-channel effort pacing (1.15 s) & per-cue cooldowns (even when caller passes tiny minInterval!)
+  dir._voiceRng = () => 0.1; // deterministic pass on probability checks
+  ctx.advanceTime(4.0);
+  assert.equal(dir.playVoice('slot0', 'goku', 'vanish'), true);
+  ctx.advanceTime(0.8); // < 1.15s global effort cooldown
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'hit', { minInterval: 0.12 }), false, 'Cross-channel effort blocked within 1.15s global cooldown');
+  ctx.advanceTime(0.5); // 1.3s since slot0 vanish -> global effort clear, slot1 hit allowed
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'hit', { minInterval: 0.12 }), true);
+  ctx.advanceTime(1.2); // 1.2s since slot1 hit -> passes 1.15s global effort, STILL blocked by 1.35s per-cue hit cooldown despite minInterval:0.12!
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'hit', { minInterval: 0.12 }), false, 'Per-cue hit cooldown >= 1.35s enforced in reduced mode');
+  ctx.advanceTime(0.2); // 1.4s since slot1 hit (2.7s since slot0 vanish -> vanish still blocked < 2.8s!)
+  assert.equal(dir.playVoice('slot0', 'goku', 'vanish'), false, 'Per-cue vanish cooldown >= 2.8s enforced in reduced mode');
+  ctx.advanceTime(0.2); // 2.9s since slot0 vanish -> now allowed!
+  assert.equal(dir.playVoice('slot0', 'goku', 'vanish'), true);
+
+  // 4. Minimal mode blocks ALL non-major cues (< 80) and efforts, enforces 3.2s spoken pacing
+  dir.setVoiceChatterLevel('minimal');
+  ctx.advanceTime(5.0);
+  assert.equal(dir.playVoice('slot0', 'goku', 'kiai'), false);
+  assert.equal(dir.playVoice('slot0', 'goku', 'hit'), false);
+  assert.equal(dir.playVoice('slot0', 'goku', 'vanish'), false);
+  assert.equal(dir.playVoice('slot0', 'goku', 'low_hp'), false);
+  assert.equal(dir.playVoice('slot0', 'goku', 'special'), true); // prio 84 >= 80
+  ctx.advanceTime(2.5); // < 3.2s minimal spoken cooldown
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'special'), false);
+  ctx.advanceTime(0.8); // 3.3s >= 3.2s
+  assert.equal(dir.playVoice('slot1', 'vegeta', 'special'), true);
+
+  // 5. Quantitative >55% chatter reduction benchmark: identical 60s dense combat stream across classic / reduced / minimal
+  const simulateCombatChatter = (level) => {
+    const c = createMockAudioContext();
+    const d = new DBZAudioDirector();
+    d.attachContext(c);
+    d.registerMockBuffers(MANIFEST);
+    d.setVoiceChatterLevel(level);
+    let rngState = 133742;
+    d._voiceRng = () => {
+      rngState = (Math.imul(rngState, 1664525) + 1013904223) >>> 0;
+      return rngState / 0x100000000;
+    };
+    const routineStream = [
+      ['slot0', 'goku', 'kiai', { minInterval: 0.15 }],
+      ['slot1', 'vegeta', 'hit', { minInterval: 0.14 }],
+      ['slot0', 'goku', 'kiai', {}],
+      ['slot1', 'vegeta', 'vanish', {}],
+      ['slot0', 'goku', 'sway', {}],
+      ['slot1', 'vegeta', 'heavy_smash', {}],
+      ['slot0', 'goku', 'hit', { minInterval: 0.18 }],
+      ['slot0', 'goku', 'deflect', {}],
+      ['slot1', 'vegeta', 'pursuit', {}],
+      ['slot0', 'goku', 'ukemi', {}],
+      ['slot1', 'vegeta', 'throw', {}],
+      ['slot0', 'goku', 'kiai', {}],
+      ['slot1', 'vegeta', 'hit', { minInterval: 0.12 }],
+      ['slot0', 'goku', 'vanish', {}],
+    ];
+    for (let step = 0; step < 240; step++) {
+      c.advanceTime(0.25); // 60 seconds total at 4 combat voice triggers/sec
+      if (step > 0 && step % 30 === 0) {
+        d.playVoice('slot0', 'goku', 'special', {});
+      } else if (step > 0 && step % 45 === 0) {
+        d.playVoice('slot1', 'vegeta', 'beam_charge', {});
+      } else if (step > 0 && step % 45 === 2) {
+        d.playVoice('slot1', 'vegeta', 'beam_fire', {});
+      } else {
+        const [slot, spk, cue, opts] = routineStream[step % routineStream.length];
+        d.playVoice(slot, spk, cue, opts);
+      }
+    }
+    return d.telemetry.voicesPlayed;
+  };
+
+  const classicCount = simulateCombatChatter('classic');
+  const reducedCount = simulateCombatChatter('reduced');
+  const minimalCount = simulateCombatChatter('minimal');
+  const reductionRatio = (classicCount - reducedCount) / Math.max(1, classicCount);
+  const minimalReduction = (classicCount - minimalCount) / Math.max(1, classicCount);
+  assert.ok(
+    reductionRatio >= 0.55,
+    `Expected >= 55% chatter reduction in 'reduced' mode vs 'classic', got ${(reductionRatio * 100).toFixed(1)}% (${classicCount} -> ${reducedCount})`
+  );
+  assert.ok(
+    minimalReduction >= 0.78,
+    `Expected >= 78% chatter reduction in 'minimal' mode vs 'classic', got ${(minimalReduction * 100).toFixed(1)}% (${classicCount} -> ${minimalCount})`
+  );
 });

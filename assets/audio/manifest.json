@@ -429,9 +429,11 @@
       "pursuit": "./assets/audio/voices/cell/pursuit.ogg",
       "revenge_counter": "./assets/audio/voices/cell/revenge_counter.ogg",
       "select": "./assets/audio/voices/cell/select.ogg",
+      "sparking_mode": "./assets/audio/voices/cell/sparking_mode.ogg",
       "special": "./assets/audio/voices/cell/special.ogg",
       "sway": "./assets/audio/voices/cell/sway.ogg",
       "throw": "./assets/audio/voices/cell/throw.ogg",
+      "transform_tier2": "./assets/audio/voices/cell/transform_tier2.ogg",
       "ukemi": "./assets/audio/voices/cell/ukemi.ogg",
       "vanish": "./assets/audio/voices/cell/vanish.ogg",
       "victory": "./assets/audio/voices/cell/victory.ogg"

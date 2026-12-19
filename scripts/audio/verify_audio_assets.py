@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
 Automated Audio Signal Integrity, 4-Tier Music Sync, Acoustic Voice Naturalness & Manifest Verifier
-for Dragon Ball Z: Sparking Horizon (v17.0 AAA Evolution).
+for Dragon Ball Z: Sparking Horizon (v18.0 Qwen3-TTS VoiceDesign & Arena PA Overhaul).
 
 Verifies 100% of manifest .ogg assets decode cleanly, have zero NaN/Inf/clipping
 samples, meet RMS loudness targets, stay within total footprint limits, have exact
 matched durations across all 4 beat-synced vertical battle stems (neutral/exchange/
 sparking/climax) across all 6 arenas, verify all 8 speakers (7 fighters including
-Perfect Cell + Announcer), AND enforces the Acoustic Voice Naturalness Gate on every
-character & announcer voice cue:
+Perfect Cell with sparking_mode & transform_tier2 + Boxing-Arena PA Announcer),
+AND enforces the Acoustic Voice Naturalness Gate on every character & announcer voice cue:
   - avgRMS in [-21.5, -14.0] dBFS
   - spectralCentroid <= 1900 Hz (Piccolo <= 1450 Hz)
   - peak <= -1.5 dBFS
@@ -31,6 +31,11 @@ VOICE_MAX_CENTROID_HZ = 1900.0
 PICCOLO_MAX_CENTROID_HZ = 1450.0
 
 REQUIRED_SPEAKERS = ("goku", "vegeta", "piccolo", "frieza", "trunks", "gohan", "cell", "announcer")
+EFFORT_CUE_KEYS = {
+    "kiai_1", "kiai_2", "kiai_3", "kiai_4",
+    "hit_1", "hit_2", "hit_3",
+    "heavy_smash", "vanish", "sway", "deflect", "ukemi", "pursuit", "throw",
+}
 REQUIRED_ARENAS = ("wasteland", "namek", "tournament", "time_chamber", "cell_games", "west_city")
 REQUIRED_TIERS = ("neutral", "exchange", "sparking", "climax")
 REQUIRED_V17_SFX = (
@@ -209,11 +214,15 @@ def main():
     for spk in REQUIRED_SPEAKERS:
         if spk not in voices_map or len(voices_map[spk]) == 0:
             errors.append(f"Missing required voice speaker bank: {spk}")
-    if "cell" in voices_map and len(voices_map["cell"]) < 24:
-        errors.append(f"VOICE[cell] has only {len(voices_map['cell'])} cues (expected >= 24)")
+    if "cell" in voices_map:
+        if len(voices_map["cell"]) < 32:
+            errors.append(f"VOICE[cell] has only {len(voices_map['cell'])} cues (expected >= 32 incl. sparking_mode & transform_tier2)")
+        for req_cell_cue in ("sparking_mode", "transform_tier2"):
+            if req_cell_cue not in voices_map["cell"]:
+                errors.append(f"VOICE[cell] missing required v18 cue: {req_cell_cue}")
 
     for spk, cues in voices_map.items():
-        rmss, peaks, cents = [], [], []
+        rmss, peaks, cents, effort_durs = [], [], [], []
         for cue, rel in cues.items():
             info, err = audit_ogg(resolve_rel(rel), is_voice=True, speaker=spk)
             if err:
@@ -224,6 +233,12 @@ def main():
                 rmss.append(info["rms_db"])
                 peaks.append(info["peak_db"])
                 cents.append(info["centroid_hz"])
+                if spk != "announcer" and cue in EFFORT_CUE_KEYS:
+                    effort_durs.append(info["dur_s"])
+                    if info["dur_s"] > 0.62:
+                        errors.append(
+                            f"VOICE[{spk}.{cue}] effort burst too long ({info['dur_s']:.3f}s > 0.62s; expected crisp 0.22-0.55s effort)"
+                        )
         if rmss:
             voice_stats[spk] = {
                 "count": len(rmss),
@@ -233,6 +248,8 @@ def main():
                 "max_peak_db": float(np.max(peaks)),
                 "avg_centroid_hz": float(np.mean(cents)),
                 "max_centroid_hz": float(np.max(cents)),
+                "effort_avg_s": float(np.mean(effort_durs)) if effort_durs else 0.0,
+                "effort_max_s": float(np.max(effort_durs)) if effort_durs else 0.0,
             }
 
     total_mb = total_bytes / (1024 * 1024)
@@ -247,10 +264,15 @@ def main():
         print("Voice Acoustic Naturalness Summary:")
         for spk, st in voice_stats.items():
             limit = PICCOLO_MAX_CENTROID_HZ if spk == "piccolo" else VOICE_MAX_CENTROID_HZ
+            eff_str = (
+                f" | effortDur={st['effort_avg_s']:.2f}s (max={st['effort_max_s']:.2f}s)"
+                if st["effort_max_s"] > 0
+                else ""
+            )
             print(
                 f"  {spk:10s} (n={st['count']:2d}): avgRMS={st['avg_rms_db']:6.2f} dBFS "
                 f"[{st['min_rms_db']:6.2f}, {st['max_rms_db']:6.2f}] | maxPeak={st['max_peak_db']:6.2f} dBFS | "
-                f"avgCent={st['avg_centroid_hz']:6.1f} Hz (max={st['max_centroid_hz']:6.1f} <= {limit:.0f} Hz)"
+                f"avgCent={st['avg_centroid_hz']:6.1f} Hz (max={st['max_centroid_hz']:6.1f} <= {limit:.0f} Hz){eff_str}"
             )
 
     if errors:
@@ -259,7 +281,7 @@ def main():
             print("  -", e)
         sys.exit(1)
 
-    print("PASS: All DBZ v17.0 SFX, 6-Arena 4-Tier Music Stems, and 8-Speaker Natural Voice assets verified with 0 errors!")
+    print("PASS: All DBZ v18.0 SFX, 6-Arena 4-Tier Music Stems, and 8-Speaker Qwen3-TTS Voice assets verified with 0 errors!")
 
 
 if __name__ == "__main__":
