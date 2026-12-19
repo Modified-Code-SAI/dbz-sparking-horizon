@@ -111,6 +111,83 @@ export const BASE_BUS_GAINS = {
   ui: 0.60,
 };
 
+export const ANNOUNCER_BUS_BASE_GAIN = 0.78;
+
+export const EFFORT_VOICE_CUES = new Set([
+  'kiai',
+  'hit',
+  'heavy_smash',
+  'vanish',
+  'sway',
+  'deflect',
+  'ukemi',
+  'throw',
+  'pursuit',
+]);
+
+export const VOICE_CHATTER_PROFILES = {
+  classic: {
+    globalSpokenCooldownSec: 1.0,
+    globalEffortCooldownSec: 0.55,
+    effortMinIntervals: {
+      kiai: 0.36,
+      hit: 0.42,
+      heavy_smash: 0.85,
+      vanish: 1.0,
+      sway: 1.0,
+      deflect: 1.0,
+      throw: 1.1,
+      ukemi: 1.1,
+      pursuit: 1.0,
+    },
+    nonMajorProbScale: 1.0,
+    probRejectCooldownSec: 0.0,
+    spokenQuietGuardSec: 0.0,
+    blockBelowPriority: 0,
+    effortsEnabled: true,
+  },
+  reduced: {
+    globalSpokenCooldownSec: 2.0,
+    globalEffortCooldownSec: 1.15,
+    effortMinIntervals: {
+      kiai: 1.25,
+      hit: 1.35,
+      heavy_smash: 2.2,
+      vanish: 2.8,
+      sway: 2.8,
+      deflect: 2.8,
+      throw: 2.8,
+      ukemi: 2.8,
+      pursuit: 2.8,
+    },
+    nonMajorProbScale: 0.42,
+    probRejectCooldownSec: 0.90,
+    spokenQuietGuardSec: 0.95,
+    blockBelowPriority: 0,
+    effortsEnabled: true,
+  },
+  minimal: {
+    globalSpokenCooldownSec: 3.2,
+    globalEffortCooldownSec: Infinity,
+    effortMinIntervals: {
+      kiai: Infinity,
+      hit: Infinity,
+      heavy_smash: Infinity,
+      vanish: Infinity,
+      sway: Infinity,
+      deflect: Infinity,
+      throw: Infinity,
+      ukemi: Infinity,
+      pursuit: Infinity,
+    },
+    nonMajorProbScale: 0.0,
+    probRejectCooldownSec: 0.0,
+    spokenQuietGuardSec: 1.2,
+    blockBelowPriority: 80,
+    effortsEnabled: false,
+  },
+};
+
 const ZONE_AMBIENCE_SLOTS = {
   wasteland: { slot: 'ambienceWasteland', key: 'zone_wasteland_ambience' },
   namek: { slot: 'ambienceNamek', key: 'zone_namek_ambience' },
@@ -417,6 +494,8 @@ const VOICE_CAPTIONS = {
     beam_charge: 'Prepare to be erased! Solar Kamehameha!',
     beam_fire: 'Solar Kamehameha! Fire!',
     awaken: 'Behold, Super Perfect Cell!',
+    transform_tier2: 'Behold my ultimate evolution! Super Perfect Cell!',
+    sparking_mode: 'Perfection unleashed! Tremble before maximum power!',
     dramatic_finish: 'Perish with this planet! Solar Kamehameha!',
     banter_gohan: 'Show me that hidden rage, Gohan!',
     banter_goku: 'A worthy warm-up, Goku. Now let us fight for real!',
@@ -528,11 +607,18 @@ export class DBZAudioDirector {
     };
 
     // Monophonic voice channels (supports 1v1, 3v3 & 3-actor 2P Co-Op Raid!)
+    this.voiceChatterLevel = 'reduced'; // 'reduced' | 'classic' | 'minimal'
+    this._lastFighterSpokenAt = -999;
+    this._lastFighterEffortAt = -999;
+    this._lastFighterEffortRejectAt = -999;
+    this._lastAnnouncerAt = -999;
+    this._voiceRng = () => Math.random();
+
     this.voiceChannels = {
-      slot0: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
-      slot1: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
-      slot2: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
-      announcer: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -9, lastHitAt: -9, lastKiaiIdx: -1, lastHitIdx: -1 },
+      slot0: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -999, lastHitAt: -999, lastKiaiIdx: -1, lastHitIdx: -1, lastCueAt: {} },
+      slot1: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -999, lastHitAt: -999, lastKiaiIdx: -1, lastHitIdx: -1, lastCueAt: {} },
+      slot2: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -999, lastHitAt: -999, lastKiaiIdx: -1, lastHitIdx: -1, lastCueAt: {} },
+      announcer: { src: null, gain: null, priority: 0, cue: '', endsAt: 0, lastKiaiAt: -999, lastHitAt: -999, lastKiaiIdx: -1, lastHitIdx: -1, lastCueAt: {} },
     };
 
     // Continuous global loop rigs (started lazily once buffers decode)
@@ -577,6 +663,7 @@ export class DBZAudioDirector {
     this.telemetry = {
       sfxPlayed: 0,
       voicesPlayed: 0,
+      voicesSuppressed: 0,
       uiPlayed: 0,
       stingersPlayed: 0,
       whizbyPlayed: 0,
@@ -691,6 +778,7 @@ export class DBZAudioDirector {
     this.buses = {
       sfx: makeBus('sfx', 0.16),
       voices: makeBus('voices', 0.10),
+      announcer: this._createAnnouncerBus(ctx, masterVol),
       music: makeBus('music', 0.0),
       ambience: makeBus('ambience', 0.0),
       ui: makeBus('ui', 0.0),
@@ -699,6 +787,193 @@ export class DBZAudioDirector {
     this._initPannerPool();
     this._initSidechainWorklet();
     this.setVolumes(this.userVolumes);
+  }
+
+  /**
+   * Generates a 2.1 s stereo Boxing-Arena / World Tournament Stadium Impulse Response
+   * with concrete bowl early reflections and warm air-absorbed decaying reverberation.
+   */
+  _buildStadiumArenaImpulseResponse(ctx, durationSec = 2.1) {
+    const rate = ctx.sampleRate || 44100;
+    const len = Math.max(1024, Math.floor(rate * durationSec));
+    const ir = ctx.createBuffer(2, len, rate);
+
+    // Deterministic seeded PRNG (LCG) for clean, repeatable stadium IR texture
+    let seed = 0x57ad1001;
+    const nextRand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed / 0xffffffff) * 2.0 - 1.0;
+    };
+
+    // Stadium concrete canopy / bleacher early reflection taps (ms, ampL, ampR)
+    const earlyTaps = [
+      [11, 0.42, 0.31],
+      [19, 0.28, 0.40],
+      [29, 0.34, 0.24],
+      [43, 0.24, 0.32],
+      [58, 0.21, 0.19],
+      [74, 0.17, 0.22],
+      [96, 0.14, 0.13],
+    ];
+
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (const [ms, ampL, ampR] of earlyTaps) {
+        const idx = Math.min(len - 1, Math.floor((ms / 1000) * rate) + (ch === 1 ? 17 : 0));
+        d[idx] += (ch === 0 ? ampL : ampR) * (ch === 0 ? 1 : -1);
+      }
+
+      // Smooth diffuse stadium tail with progressive air-absorption lowpass
+      let lpState = 0.0;
+      const tailStart = Math.floor(0.022 * rate);
+      for (let i = tailStart; i < len; i++) {
+        const tSec = i / rate;
+        const frac = i / len;
+        const fadeIn = Math.min(1.0, (i - tailStart) / (0.045 * rate));
+        const env = (0.62 * Math.exp(-tSec * 2.35) + 0.38 * Math.exp(-tSec * 1.18)) * (1.0 - frac * 0.35);
+        const raw = nextRand();
+        const alpha = Math.max(0.08, 0.42 - frac * 0.28);
+        lpState += (raw - lpState) * alpha;
+        d[i] += lpState * env * fadeIn * 0.32;
+      }
+    }
+    return ir;
+  }
+
+  /**
+   * Dedicated Boxing-Arena / World Tournament Stadium PA Announcer Bus:
+   * High-pass 165 Hz -> Horn Presence Peaking (+4.0 dB @ 2250 Hz, Q=1.35) ->
+   * Subtle PA Megaphone Warmth WaveShaper -> Broadcast DynamicsCompressor ->
+   * Parallel Dry (0.78) + 35 ms Pre-Delay -> 2.1 s Stereo Stadium Hall Convolver ->
+   * Wet Low-Pass (3.8 kHz) -> Wet Gain (0.36).
+   * Intentionally omits the -2.5 dB @ 5.2 kHz fighter de-harsh dulling filter!
+   */
+  _createAnnouncerBus(ctx, masterVol) {
+    const input = ctx.createGain();
+    input.gain.value = 1.0;
+
+    let chainTail = input;
+
+    let highpassFilter = null;
+    let presenceFilter = null;
+    if (typeof ctx.createBiquadFilter === 'function') {
+      highpassFilter = ctx.createBiquadFilter();
+      highpassFilter.type = 'highpass';
+      if (highpassFilter.frequency) highpassFilter.frequency.value = 165;
+      if (highpassFilter.Q) highpassFilter.Q.value = 0.72;
+      chainTail.connect(highpassFilter);
+      chainTail = highpassFilter;
+
+      presenceFilter = ctx.createBiquadFilter();
+      presenceFilter.type = 'peaking';
+      if (presenceFilter.frequency) presenceFilter.frequency.value = 2250;
+      if (presenceFilter.Q) presenceFilter.Q.value = 1.35;
+      if (presenceFilter.gain) presenceFilter.gain.value = 4.0;
+      chainTail.connect(presenceFilter);
+      chainTail = presenceFilter;
+    }
+
+    let saturator = null;
+    if (typeof ctx.createWaveShaper === 'function') {
+      saturator = ctx.createWaveShaper();
+      const curve = new Float32Array(256);
+      const drive = 1.35;
+      const norm = Math.tanh(drive);
+      for (let i = 0; i < 256; i++) {
+        const x = (i * 2) / 255 - 1;
+        curve[i] = Math.tanh(x * drive) / norm;
+      }
+      saturator.curve = curve;
+      saturator.oversample = '2x';
+      chainTail.connect(saturator);
+      chainTail = saturator;
+    }
+
+    let compressor = null;
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      compressor = ctx.createDynamicsCompressor();
+      if (compressor.threshold) compressor.threshold.value = -16;
+      if (compressor.knee) compressor.knee.value = 14;
+      if (compressor.ratio) compressor.ratio.value = 5.5;
+      if (compressor.attack) compressor.attack.value = 0.004;
+      if (compressor.release) compressor.release.value = 0.14;
+      chainTail.connect(compressor);
+      chainTail = compressor;
+    }
+
+    const mixGain = ctx.createGain();
+    mixGain.gain.value = 1.0;
+
+    const dryGain = ctx.createGain();
+    dryGain.gain.value = 0.78;
+    chainTail.connect(dryGain);
+    dryGain.connect(mixGain);
+
+    let preDelay = null;
+    let arenaConvolver = null;
+    let wetLowpass = null;
+    let wetGain = null;
+    if (typeof ctx.createConvolver === 'function' && typeof ctx.createBuffer === 'function') {
+      try {
+        arenaConvolver = ctx.createConvolver();
+        arenaConvolver.buffer = this._buildStadiumArenaImpulseResponse(ctx, 2.1);
+
+        let wetHead = chainTail;
+        if (typeof ctx.createDelay === 'function') {
+          preDelay = ctx.createDelay(0.2);
+          if (preDelay.delayTime) preDelay.delayTime.value = 0.035;
+          wetHead.connect(preDelay);
+          wetHead = preDelay;
+        }
+        wetHead.connect(arenaConvolver);
+
+        let wetTail = arenaConvolver;
+        if (typeof ctx.createBiquadFilter === 'function') {
+          wetLowpass = ctx.createBiquadFilter();
+          wetLowpass.type = 'lowpass';
+          if (wetLowpass.frequency) wetLowpass.frequency.value = 3800;
+          if (wetLowpass.Q) wetLowpass.Q.value = 0.7;
+          wetTail.connect(wetLowpass);
+          wetTail = wetLowpass;
+        }
+
+        wetGain = ctx.createGain();
+        wetGain.gain.value = 0.36;
+        wetTail.connect(wetGain);
+        wetGain.connect(mixGain);
+      } catch (_) {
+        preDelay = null;
+        arenaConvolver = null;
+        wetLowpass = null;
+        wetGain = null;
+      }
+    }
+
+    const duckGain = ctx.createGain();
+    duckGain.gain.value = 1.0;
+    const userGain = ctx.createGain();
+    userGain.gain.value = ANNOUNCER_BUS_BASE_GAIN;
+
+    mixGain.connect(duckGain);
+    duckGain.connect(userGain);
+    userGain.connect(masterVol);
+
+    return {
+      input,
+      highpassFilter,
+      presenceFilter,
+      saturator,
+      compressor,
+      dryGain,
+      preDelay,
+      arenaConvolver,
+      wetLowpass,
+      wetGain,
+      mixGain,
+      duckGain,
+      userGain,
+      deharshFilter: null,
+    };
   }
 
   /**
@@ -828,6 +1103,25 @@ export class DBZAudioDirector {
     if (this.buses.voices) {
       safeParam(this.buses.voices.userGain.gain, 'setTargetAtTime', BASE_BUS_GAINS.voices * this.userVolumes.voice, now, 0.02);
     }
+    if (this.buses.announcer) {
+      safeParam(this.buses.announcer.userGain.gain, 'setTargetAtTime', ANNOUNCER_BUS_BASE_GAIN * this.userVolumes.voice, now, 0.02);
+    }
+  }
+
+  /**
+   * Configures voice chatter density & global cross-channel pacing:
+   * - `'reduced'` (default): >55% chatter reduction, 2.0s spoken / 1.15s effort pacing, 0.42x non-major prob.
+   * - `'classic'`: 1.0s spoken / 0.55s effort pacing, full non-major frequency.
+   * - `'minimal'`: iconic/major cues only (priority >= 80), 3.2s spoken pacing, routine efforts muted.
+   */
+  setVoiceChatterLevel(level) {
+    const norm = String(level || '').toLowerCase();
+    if (norm === 'reduced' || norm === 'classic' || norm === 'minimal') {
+      this.voiceChatterLevel = norm;
+    } else {
+      this.voiceChatterLevel = 'reduced';
+    }
+    return this.voiceChatterLevel;
   }
 
   /**
@@ -1404,7 +1698,8 @@ export class DBZAudioDirector {
   }
 
   /**
-   * Monophonic Per-Slot & Announcer Voice Priority Channel Player.
+   * Monophonic Per-Slot & Stadium PA Announcer Voice Priority Channel Player
+   * with v18.0 Global Cross-Channel Pacing & Chatter Reduction Engine.
    */
   playVoice(channel, speakerId, cue, opts = {}) {
     if (!this.ctx || !this.buses.voices) return false;
@@ -1412,35 +1707,17 @@ export class DBZAudioDirector {
     if (!ch) return false;
 
     const now = this.ctx.currentTime;
-    const spk = channel === 'announcer' ? 'announcer' : (speakerId || 'goku');
+    const isAnnouncer = channel === 'announcer';
+    const spk = isAnnouncer ? 'announcer' : (speakerId || 'goku');
     let resolvedCue = cue;
 
     // Canonical Base Vegeta ("Galick Gun") vs Super Saiyan Vegeta ("Final Flash")!
     if (spk === 'vegeta' && opts.isAwakened && (cue === 'beam_charge' || cue === 'beam_fire')) {
       resolvedCue = `${cue}_ssj`;
     }
-    // Perfect Cell Tier-2 Ascension aliases cleanly to Super Perfect Cell awaken cue
+    // Perfect Cell Tier-2 Ascension aliases cleanly to Super Perfect Cell awaken cue if missing
     if (spk === 'cell' && resolvedCue === 'transform_tier2' && !this.buffers.voices.has('cell/transform_tier2')) {
       resolvedCue = 'awaken';
-    }
-
-    // Anti-repeat shuffle & cadence throttling for rapid Rush kiais (1..4) and hit grunts (1..3)
-    if (resolvedCue === 'kiai') {
-      if (now - ch.lastKiaiAt < (opts.minInterval ?? 0.36)) return false;
-      const pool = ['kiai_1', 'kiai_2', 'kiai_3', 'kiai_4'].filter((c) => this.buffers.voices.has(`${spk}/${c}`));
-      const effectivePool = pool.length > 0 ? pool : ['kiai_1', 'kiai_2', 'kiai_3'];
-      let idx = Math.floor(Math.random() * effectivePool.length);
-      if (idx === ch.lastKiaiIdx && effectivePool.length > 1) idx = (idx + 1) % effectivePool.length;
-      ch.lastKiaiIdx = idx;
-      resolvedCue = effectivePool[idx];
-    } else if (resolvedCue === 'hit') {
-      if (now - ch.lastHitAt < (opts.minInterval ?? 0.42)) return false;
-      const pool = ['hit_1', 'hit_2', 'hit_3'].filter((c) => this.buffers.voices.has(`${spk}/${c}`));
-      const effectivePool = pool.length > 0 ? pool : ['hit_1', 'hit_2'];
-      let idx = Math.floor(Math.random() * effectivePool.length);
-      if (idx === ch.lastHitIdx && effectivePool.length > 1) idx = (idx + 1) % effectivePool.length;
-      ch.lastHitIdx = idx;
-      resolvedCue = effectivePool[idx];
     }
 
     const baseCueForPriority = resolvedCue.startsWith('kiai_')
@@ -1449,23 +1726,112 @@ export class DBZAudioDirector {
         ? 'hit'
         : resolvedCue;
     const priority = VOICE_PRIORITY[baseCueForPriority] ?? 50;
+    const isEffort = !isAnnouncer && EFFORT_VOICE_CUES.has(baseCueForPriority);
+    const forceInterrupt = Boolean(opts.forceInterrupt);
+    const isCritical = priority >= 90 || forceInterrupt;
+    const isMajor = priority >= 80 || isCritical;
+    const profile = VOICE_CHATTER_PROFILES[this.voiceChatterLevel] || VOICE_CHATTER_PROFILES.reduced;
 
-    // Check active voice priority & fighting-game interruption rules
+    // 1. Chatter level & global cross-channel pacing gates
+    if (!forceInterrupt) {
+      if (profile.blockBelowPriority > 0 && !isCritical && priority < profile.blockBelowPriority) {
+        this.telemetry.voicesSuppressed++;
+        return false;
+      }
+      if (isEffort && !profile.effortsEnabled) {
+        this.telemetry.voicesSuppressed++;
+        return false;
+      }
+
+      // Per-cue cooldown on effort bursts (enforces reduced-mode floors even when callers pass smaller minInterval)
+      if (isEffort) {
+        const profileMin = profile.effortMinIntervals[baseCueForPriority] ?? 0;
+        const effectiveMin =
+          this.voiceChatterLevel === 'classic'
+            ? (opts.minInterval ?? profileMin)
+            : Math.max(profileMin, opts.minInterval ?? 0);
+        const lastCueTime =
+          baseCueForPriority === 'kiai'
+            ? ch.lastKiaiAt
+            : baseCueForPriority === 'hit'
+              ? ch.lastHitAt
+              : (ch.lastCueAt?.[baseCueForPriority] ?? -999);
+        if (now - lastCueTime < effectiveMin) {
+          this.telemetry.voicesSuppressed++;
+          return false;
+        }
+      }
+
+      // Global cross-channel fighter pacing so slots 0/1/2 never chatter nonstop over each other
+      const isStillPlayingHere = ch.src && now < ch.endsAt;
+      const hitInterruptsOwnCharge = isStillPlayingHere && baseCueForPriority === 'hit' && HIT_INTERRUPTABLE_CUES.has(ch.cue);
+      if (!isAnnouncer && !isCritical) {
+        if (isEffort) {
+          if (now - this._lastFighterEffortAt < profile.globalEffortCooldownSec) {
+            this.telemetry.voicesSuppressed++;
+            return false;
+          }
+          if (!hitInterruptsOwnCharge && profile.spokenQuietGuardSec > 0 && now - this._lastFighterSpokenAt < profile.spokenQuietGuardSec) {
+            this.telemetry.voicesSuppressed++;
+            return false;
+          }
+        } else if (now - this._lastFighterSpokenAt < profile.globalSpokenCooldownSec) {
+          this.telemetry.voicesSuppressed++;
+          return false;
+        }
+      }
+
+      // Probability gating + automatic non-major scaling in reduced/minimal modes
+      // (with global retry debounce so rapid multi-hit combos across slots don't re-roll 4x/sec)
+      if (profile.probRejectCooldownSec > 0 && !isMajor && !isAnnouncer) {
+        if (now - this._lastFighterEffortRejectAt < profile.probRejectCooldownSec) {
+          this.telemetry.voicesSuppressed++;
+          return false;
+        }
+      }
+      const baseProb = opts.probability !== undefined ? clamp01(opts.probability) : 1.0;
+      const effectiveProb = !isMajor && !isAnnouncer ? baseProb * profile.nonMajorProbScale : baseProb;
+      if (effectiveProb <= 0 || (effectiveProb < 1.0 && this._voiceRng() >= effectiveProb)) {
+        if (!isMajor && !isAnnouncer && profile.probRejectCooldownSec > 0) {
+          this._lastFighterEffortRejectAt = now;
+        }
+        this.telemetry.voicesSuppressed++;
+        return false;
+      }
+    }
+
+    // 2. Check active voice priority & fighting-game interruption rules
+    //    Equal-priority cues (priority <= ch.priority) are rejected unless forceInterrupt is set
+    //    so active voice lines are never chopped mid-word!
     const isStillPlaying = ch.src && now < ch.endsAt;
     if (isStillPlaying) {
       const hitCanInterrupt = baseCueForPriority === 'hit' && HIT_INTERRUPTABLE_CUES.has(ch.cue);
       const beamFireReplacesCharge =
         (baseCueForPriority === 'beam_fire' || baseCueForPriority === 'beam_fire_ssj') &&
         (ch.cue === 'beam_charge' || ch.cue === 'beam_charge_ssj');
-      if (!hitCanInterrupt && !beamFireReplacesCharge && priority < ch.priority) {
+      if (!forceInterrupt && !hitCanInterrupt && !beamFireReplacesCharge && priority <= ch.priority) {
+        this.telemetry.voicesSuppressed++;
         return false;
       }
-      // Fade/stop previous voice cleanly on same monophonic channel
-      try {
-        if (ch.gain) safeParam(ch.gain.gain, 'setTargetAtTime', 0.0001, now, 0.015);
-        ch.src.stop(now + 0.025);
-      } catch (_) {}
-      ch.src = null;
+    }
+
+    // 3. Resolve pooled effort variants (anti-repeat shuffle for kiai_1..4 & hit_1..3)
+    let nextKiaiIdx = ch.lastKiaiIdx;
+    let nextHitIdx = ch.lastHitIdx;
+    if (resolvedCue === 'kiai') {
+      const pool = ['kiai_1', 'kiai_2', 'kiai_3', 'kiai_4'].filter((c) => this.buffers.voices.has(`${spk}/${c}`));
+      const effectivePool = pool.length > 0 ? pool : ['kiai_1', 'kiai_2', 'kiai_3'];
+      let idx = Math.floor(this._voiceRng() * effectivePool.length);
+      if (idx === ch.lastKiaiIdx && effectivePool.length > 1) idx = (idx + 1) % effectivePool.length;
+      nextKiaiIdx = idx;
+      resolvedCue = effectivePool[idx];
+    } else if (resolvedCue === 'hit') {
+      const pool = ['hit_1', 'hit_2', 'hit_3'].filter((c) => this.buffers.voices.has(`${spk}/${c}`));
+      const effectivePool = pool.length > 0 ? pool : ['hit_1', 'hit_2'];
+      let idx = Math.floor(this._voiceRng() * effectivePool.length);
+      if (idx === ch.lastHitIdx && effectivePool.length > 1) idx = (idx + 1) % effectivePool.length;
+      nextHitIdx = idx;
+      resolvedCue = effectivePool[idx];
     }
 
     const mapKey = `${spk}/${resolvedCue}`;
@@ -1477,6 +1843,18 @@ export class DBZAudioDirector {
       return false;
     }
 
+    // Fade/stop previous voice cleanly on same monophonic channel only once new buffer is verified
+    if (isStillPlaying) {
+      try {
+        if (ch.gain) safeParam(ch.gain.gain, 'setTargetAtTime', 0.0001, now, 0.015);
+        ch.src.stop(now + 0.025);
+      } catch (_) {}
+      ch.src = null;
+    }
+
+    ch.lastKiaiIdx = nextKiaiIdx;
+    ch.lastHitIdx = nextHitIdx;
+
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     if (src.playbackRate) {
@@ -1484,10 +1862,14 @@ export class DBZAudioDirector {
     }
 
     const g = this.ctx.createGain();
-    g.gain.value = opts.gain ?? (channel === 'announcer' ? 1.05 : 0.96);
+    g.gain.value = opts.gain ?? (isAnnouncer ? 1.05 : 0.96);
 
-    // Subtle stereo panning by fighter slot so P1, P2 & Co-Op Raid Boss voices stay crystal clear!
-    if (typeof this.ctx.createStereoPanner === 'function' && channel !== 'announcer') {
+    // Route announcer through dedicated Boxing-Arena PA bus; fighter slots stay crisp/dry-spatial on voices bus!
+    if (isAnnouncer) {
+      const announcerTarget = (this.buses.announcer || this.buses.voices).input;
+      src.connect(g);
+      g.connect(announcerTarget);
+    } else if (typeof this.ctx.createStereoPanner === 'function') {
       const pan = this.ctx.createStereoPanner();
       pan.pan.value = channel === 'slot0' ? -0.14 : channel === 'slot1' ? 0.14 : 0.0;
       src.connect(g);
@@ -1504,8 +1886,17 @@ export class DBZAudioDirector {
     ch.priority = priority;
     ch.cue = baseCueForPriority;
     ch.endsAt = now + dur;
+    if (!ch.lastCueAt) ch.lastCueAt = {};
+    ch.lastCueAt[baseCueForPriority] = now;
     if (baseCueForPriority === 'kiai') ch.lastKiaiAt = now;
     if (baseCueForPriority === 'hit') ch.lastHitAt = now;
+    if (isAnnouncer) {
+      this._lastAnnouncerAt = now;
+    } else if (isEffort) {
+      this._lastFighterEffortAt = now;
+    } else {
+      this._lastFighterSpokenAt = now;
+    }
 
     src.onended = () => {
       if (ch.src === src) {
@@ -2279,6 +2670,7 @@ export class DBZAudioDirector {
       manifestLoaded: this.manifestLoaded,
       activeAmbienceZone: this.activeAmbienceZone,
       sidechainMode: this.sidechainMode,
+      voiceChatterLevel: this.voiceChatterLevel,
       loadedSpeakers: [...this._loadedSpeakers].sort(),
       loadedCounts: {
         sfx: this.buffers.sfx.size,
@@ -2305,6 +2697,7 @@ export class DBZAudioDirector {
       counters: {
         sfxPlayed: this.telemetry.sfxPlayed,
         voicesPlayed: this.telemetry.voicesPlayed,
+        voicesSuppressed: this.telemetry.voicesSuppressed,
         uiPlayed: this.telemetry.uiPlayed,
         stingersPlayed: this.telemetry.stingersPlayed,
         whizbyPlayed: this.telemetry.whizbyPlayed,

@@ -275,6 +275,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       const room = rooms.get(peer.roomCode);
       room.players = room.players.filter((p) => p !== peer);
       room.rematchReady?.delete(peer.id);
+      room.lobbyReady?.delete(peer.id);
       for (const other of room.players) {
         sendJson(other, {
           type: 'PEER_LEFT',
@@ -317,6 +318,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
         seed: Math.floor(1000 + Math.random() * 900000),
         players: [peer],
         rematchReady: new Set(),
+        lobbyReady: new Set(),
         createdAt: Date.now(),
       };
       peer.roomCode = code;
@@ -408,6 +410,50 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
     const room = peer.roomCode ? rooms.get(peer.roomCode) : null;
     if (!room) return;
 
+    if (t === 'CANCEL_ROOM') {
+      const code = room.code;
+      const departedSlot = peer.slot;
+      const others = room.players.filter((p) => p !== peer);
+      room.players = others;
+      room.rematchReady?.delete(peer.id);
+      room.lobbyReady?.delete(peer.id);
+      peer.roomCode = null;
+      for (const other of others) {
+        sendJson(other, { type: 'ROOM_CANCELED', roomCode: code, fromSlot: departedSlot });
+        sendJson(other, {
+          type: 'PEER_LEFT',
+          roomCode: code,
+          mode: room.mode,
+          raidBossId: room.raidBossId,
+          departedSlot,
+          backfillRole: room.mode === 'coop_raid' ? 'coop_ally' : 'pvp_rival',
+          reason: 'canceled',
+        });
+      }
+      if (room.players.length === 0) rooms.delete(code);
+      sendJson(peer, { type: 'ROOM_CANCELED', roomCode: code, fromSlot: departedSlot });
+      return;
+    }
+
+    if (t === 'LOBBY_READY' || t === 'PLAYER_READY') {
+      if (!room.lobbyReady) room.lobbyReady = new Set();
+      const isReady = msg.ready !== false;
+      if (isReady) room.lobbyReady.add(peer.id);
+      else room.lobbyReady.delete(peer.id);
+      const readySlots = room.players.filter((p) => room.lobbyReady.has(p.id)).map((p) => p.slot);
+      for (const p of room.players) {
+        sendJson(p, {
+          type: 'LOBBY_READY',
+          roomCode: room.code,
+          fromSlot: peer.slot,
+          ready: isReady,
+          readySlots,
+          readyCount: readySlots.length,
+        });
+      }
+      return;
+    }
+
     if (t === 'SELECT_FIGHTER') {
       peer.fighterId = sanitizeFighterId(msg.fighterId, peer.fighterId);
       peer.team = sanitizeTeam(msg.team || [peer.fighterId], peer.fighterId, room.teamSize);
@@ -496,6 +542,7 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
       const r = rooms.get(peer.roomCode);
       r.players = r.players.filter((p) => p !== peer);
       r.rematchReady?.delete(peer.id);
+      r.lobbyReady?.delete(peer.id);
       if (r.players.length === 0) rooms.delete(r.code);
       peer.roomCode = null;
     }
@@ -662,13 +709,17 @@ export function createMultiplayerAndPlaytestServer({ port = 4173, host = '127.0.
   return server;
 }
 
-function parseCli(argv) {
-  const opts = { port: 4173, host: '127.0.0.1', workspace: process.cwd() };
+export function parseCli(argv = process.argv, env = process.env) {
+  const defaultPort = Number(env?.PORT) || 4173;
+  const defaultHost = String(env?.HOST || '').trim() || '127.0.0.1';
+  const opts = { port: defaultPort, host: defaultHost, workspace: process.cwd() };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--port' && argv[i + 1]) opts.port = Number(argv[++i]) || 4173;
-    else if (a.startsWith('--port=')) opts.port = Number(a.split('=')[1]) || 4173;
+    if (a === '--port' && argv[i + 1]) opts.port = Number(argv[++i]) || defaultPort;
+    else if (a.startsWith('--port=')) opts.port = Number(a.split('=')[1]) || defaultPort;
     else if (a === '--host' && argv[i + 1]) opts.host = argv[++i];
+    else if (a.startsWith('--host=')) opts.host = a.split('=')[1] || defaultHost;
+    else if (a === '--lan') opts.host = '0.0.0.0';
     else if (a === '--workspace' && argv[i + 1]) opts.workspace = path.resolve(argv[++i]);
   }
   return opts;
@@ -676,9 +727,10 @@ function parseCli(argv) {
 
 const entryArg = process.argv[1] || '';
 if (entryArg && (import.meta.url === `file://${entryArg.replace(/\\/g, '/')}` || entryArg.endsWith('multiplayer_server.mjs'))) {
-  const opts = parseCli(process.argv);
+  const opts = parseCli(process.argv, process.env);
   const srv = createMultiplayerAndPlaytestServer(opts);
   srv.listen(opts.port, opts.host, () => {
-    console.log(`[DBZ Sparking Horizon Server] HTTP + WebSocket /ws + Telemetry live at http://localhost:${opts.port} (workspace=${opts.workspace})`);
+    const displayHost = opts.host === '0.0.0.0' ? '0.0.0.0 (LAN enabled)' : opts.host;
+    console.log(`[DBZ Sparking Horizon Server] HTTP + WebSocket /ws + Telemetry live at http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${opts.port} (bind=${displayHost}, workspace=${opts.workspace})`);
   });
 }
