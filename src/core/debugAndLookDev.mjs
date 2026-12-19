@@ -666,10 +666,10 @@ export function installDebugAndLookDevBridge(ctx) {
 
           // Tight V-formation flanks matching Plate 05: all 7 warriors 100% inside frame w/ tall canyon cliffs framing top corners!
           const extrasSpec = [
-            { x: -16.52, z: 18.0, yaw: -0.28, clip: 'KiCharge', tier: 2, yAdd: 0.0 },      // gohan (far-right front SSJ2)
+            { x: -16.52, z: 18.0, yaw: -0.28, clip: 'KiCharge', tier: 2, yAdd: 0.0, capeKi: 0.65, capeWind: { x: 8, y: 2.5, z: -4 }, capeSteps: 18 },      // gohan (far-right front SSJ2)
             { x: -18.90, z: 17.3, yaw: 0.16, clip: 'KiCharge', tier: 1, yAdd: 0.0 },       // vegeta (mid-left SSJ)
             { x: -17.02, z: 17.3, yaw: -0.18, clip: 'Attack_Heavy', tier: 0, yAdd: 0.26 }, // trunks (mid-right sword slash)
-            { x: -18.74, z: 16.6, yaw: 0.14, clip: 'Beam_Cast', tier: 0, yAdd: 0.92 },     // piccolo (upper-left hovering)
+            { x: -18.74, z: 16.6, yaw: 0.14, clip: 'Beam_Cast', tier: 0, yAdd: 0.64, capeKi: 0.85, capeWind: { x: -12, y: 5, z: -5 }, capeSteps: 22 },     // piccolo (upper-left hovering w/ full turban + billowing cape)
             { x: -17.20, z: 16.6, yaw: -0.14, clip: 'DeathBeam_Pose', tier: 0, yAdd: 0.88 }, // frieza (upper-right hovering)
           ];
           for (let k = 0; k < Math.min(extraRosterViews.length, extrasSpec.length); k++) {
@@ -686,8 +686,9 @@ export function installDebugAndLookDevBridge(ctx) {
             ev.root.updateMatrixWorld(true);
             ev.poseStaticCape?.(sim.zoneId, {
               transformTier: sp.tier,
-              kiCharge01: sp.clip === 'KiCharge' ? 0.52 : 0.18,
-              steps: 14,
+              kiCharge01: sp.capeKi ?? (sp.clip === 'KiCharge' ? 0.52 : 0.18),
+              wind: sp.capeWind || null,
+              steps: sp.capeSteps || 14,
             });
           }
           lookDevKeyLight.position.set(-18.0, gyCell + 1.0, 20.6);

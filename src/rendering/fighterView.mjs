@@ -1496,7 +1496,7 @@ export class FighterView {
    * Poses & settles the real-time Verlet cloth cape for static showcase/LookDev poses
    * (e.g., Plate 05 `character_action_roster`) without disturbing the current animation clip.
    */
-  poseStaticCape(zoneId = 'wasteland', { transformTier = 0, kiCharge01 = 0.2, steps = 14 } = {}) {
+  poseStaticCape(zoneId = 'wasteland', { transformTier = 0, kiCharge01 = 0.2, steps = 14, wind = null } = {}) {
     if (!this.capeSim) return;
     this._syncCapeVisibility();
     if (!this.capeSim.group.visible) return;
@@ -1539,13 +1539,15 @@ export class FighterView {
       this._tmpCapB.x = ix; this._tmpCapB.y = iy + 0.42; this._tmpCapB.z = iz;
     }
     this._tmpVel.x = 0; this._tmpVel.y = 0; this._tmpVel.z = 0;
-    this._tmpWind.x = 1.1; this._tmpWind.y = 0.22; this._tmpWind.z = -1.6;
+    this._tmpWind.x = Number.isFinite(wind?.x) ? wind.x : 1.1;
+    this._tmpWind.y = Number.isFinite(wind?.y) ? wind.y : 0.22;
+    this._tmpWind.z = Number.isFinite(wind?.z) ? wind.z : -1.6;
     this._capeParams.yawVel = 0;
     this._capeParams.kiCharge01 = kiCharge01;
     this._capeParams.gravityMult = 1.0;
     this._capeParams.floorY = sampleFloorOrWaterY(zoneId, ix, iz);
     this.capeSim.reset(this._tmpAnchorPos, this._tmpRight, this._tmpUp, this._tmpBack);
-    const n = Math.max(1, Math.min(30, steps | 0));
+    const n = Math.max(1, Math.min(36, steps | 0));
     for (let i = 0; i < n; i++) this.capeSim.update(1 / 60, this._capeParams);
   }
 

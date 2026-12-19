@@ -2550,8 +2550,6 @@ export function installInternalBrowserPlayBridge({
         capCanvas.width = 640;
         capCanvas.height = 360;
         const capCtx = capCanvas.getContext('2d');
-        const stream = capCanvas.captureStream ? capCanvas.captureStream(0) : renderer.domElement.captureStream(30);
-        const videoTrack = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
         const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
           ? 'video/webm;codecs=vp8'
           : MediaRecorder.isTypeSupported('video/webm')
@@ -2560,57 +2558,77 @@ export function installInternalBrowserPlayBridge({
         const recOpts = mime
           ? { mimeType: mime, videoBitsPerSecond: 25_000_000 }
           : { videoBitsPerSecond: 25_000_000 };
-        const rec = new MediaRecorder(stream, recOpts);
-        const chunks = [];
-        rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-        const recorderDone = new Promise((resolve) => {
-          rec.onstop = async () => {
-            try {
-              if (stream.getTracks) stream.getTracks().forEach((t) => t.stop());
-              const blob = new Blob(chunks, { type: 'video/webm' });
-              const buf = await blob.arrayBuffer();
-              await fetch('/__telemetry/webm', {
-                method: 'POST',
-                headers: { 'Content-Type': 'video/webm', 'X-Filename': 'live_gameplay_clip.webm' },
-                body: buf,
-              });
-            } catch (_) {}
-            resolve();
-          };
-        });
 
-        const blitOneFrame = () => {
-          if (dbgStageB && typeof dbgStageB.renderImmediate === 'function') {
-            dbgStageB.renderImmediate();
-          } else {
-            renderer.render(scene, camera);
+        const recordWebmAttempt = async (directRendererStream = false) => {
+          const stream = directRendererStream || !capCanvas.captureStream
+            ? renderer.domElement.captureStream(30)
+            : capCanvas.captureStream(30);
+          const videoTrack = stream.getVideoTracks ? stream.getVideoTracks()[0] : null;
+          const rec = new MediaRecorder(stream, recOpts);
+          const chunks = [];
+          rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+          const recorderDone = new Promise((resolve) => {
+            rec.onstop = async () => {
+              try {
+                if (stream.getTracks) stream.getTracks().forEach((t) => t.stop());
+                const blob = new Blob(chunks, { type: 'video/webm' });
+                resolve(await blob.arrayBuffer());
+              } catch (_) {
+                resolve(new ArrayBuffer(0));
+              }
+            };
+          });
+
+          const blitOneFrame = () => {
+            if (dbgStageB && typeof dbgStageB.renderImmediate === 'function') {
+              dbgStageB.renderImmediate();
+            } else {
+              renderer.render(scene, camera);
+            }
+            if (!directRendererStream && capCtx) capCtx.drawImage(renderer.domElement, 0, 0, 640, 360);
+            if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+              try { videoTrack.requestFrame(); } catch (_) {}
+            }
+          };
+
+          blitOneFrame();
+          rec.start(100);
+          await new Promise((resolve) => {
+            const startMs = performance.now();
+            let lastBlitMs = startMs;
+            const stepClip = (nowMs) => {
+              if (nowMs - startMs >= 1450) {
+                resolve();
+                return;
+              }
+              if (nowMs - lastBlitMs >= 30) {
+                lastBlitMs = nowMs;
+                blitOneFrame();
+              }
+              requestAnimationFrame(stepClip);
+            };
+            requestAnimationFrame(stepClip);
+          });
+          blitOneFrame();
+          if (rec.state === 'recording') {
+            try { rec.requestData(); } catch (_) {}
+            await new Promise((r) => setTimeout(r, 120));
+            if (rec.state === 'recording') rec.stop();
           }
-          if (capCtx) capCtx.drawImage(renderer.domElement, 0, 0, 640, 360);
-          if (videoTrack && typeof videoTrack.requestFrame === 'function') {
-            videoTrack.requestFrame();
-          }
+          return await recorderDone;
         };
 
-        blitOneFrame();
-        rec.start(100);
-        await new Promise((resolve) => {
-          const startMs = performance.now();
-          let lastBlitMs = startMs;
-          const stepClip = (nowMs) => {
-            if (nowMs - startMs >= 1450) {
-              resolve();
-              return;
-            }
-            if (nowMs - lastBlitMs >= 30) {
-              lastBlitMs = nowMs;
-              blitOneFrame();
-            }
-            requestAnimationFrame(stepClip);
-          };
-          requestAnimationFrame(stepClip);
-        });
-        if (rec.state === 'recording') rec.stop();
-        await recorderDone;
+        let buf = await recordWebmAttempt(false);
+        if (!buf || buf.byteLength < 1024) {
+          buf = await recordWebmAttempt(true);
+        }
+        if (buf && buf.byteLength > 0) {
+          await fetch('/__telemetry/webm', {
+            method: 'POST',
+            headers: { 'Content-Type': 'video/webm', 'X-Filename': 'live_gameplay_clip.webm' },
+            body: buf,
+          });
+        }
       } catch (_) {
       } finally {
         dbgStageB?.pipe?.setComfortOptions?.({ reducedFlash: prevReducedFlash });
