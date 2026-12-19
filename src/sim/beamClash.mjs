@@ -109,11 +109,11 @@ export class BeamClashSystem {
       let pushA = 0.0;
       let pushB = 0.0;
 
-      if (in0.clashMash || in0.attackPressed || in0.jumpPressed) {
+      if (in0.clashMash || in0.attackPressed || in0.ascendPressed) {
         pushA += 0.024 * powerMult0;
         this.clash.mashPowerA += 1;
       }
-      if (in1.clashMash || in1.attackPressed || in1.jumpPressed) {
+      if (in1.clashMash || in1.attackPressed || in1.ascendPressed) {
         pushB += 0.024 * powerMult1;
         this.clash.mashPowerB += 1;
       }
@@ -179,7 +179,9 @@ export class BeamClashSystem {
         winner.state = 'idle';
         winner.beamCastTicks = 0;
         winner.beamCooldownTicks = 30;
+        winner.meleeBufferTicks = 0;
         loser.beamCastTicks = 0;
+        loser.meleeBufferTicks = 0;
 
         const explodePos = v3(loser.pos.x, loser.pos.y + 1.2, loser.pos.z);
         if (destructionSys) {
@@ -239,6 +241,7 @@ export class BeamClashSystem {
             f.state = 'beam_clash';
             f.animClip = 'Beam_Fire';
             f.vel = v3(0, 0, 0);
+            f.meleeBufferTicks = 0;
           }
 
           eventsOut.push({

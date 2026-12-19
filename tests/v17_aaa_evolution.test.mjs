@@ -53,7 +53,7 @@ import {
   saveProgressionV2,
   grantShenronWish,
 } from '../src/modes/progressionSystem.mjs';
-import { createBanterDirector, evaluateBanterEvent } from '../src/modes/banterSystem.mjs';
+import { createBanterDirector, evaluateBanterEvent, triggerIntroBanter } from '../src/modes/banterSystem.mjs';
 
 const EMOJI_REGEX = /\p{Extended_Pictographic}/u;
 
@@ -699,10 +699,12 @@ test('V17-22. Perfect Cell & Dramatic Finish Rival Banter emits clean zero-emoji
   const sim = new DBZBattleSimulation({ zoneId: 'cell_games', fighter0: 'gohan', fighter1: 'cell', seed: 1722 });
   const dir = createBanterDirector({ fighter0: 'gohan', fighter1: 'cell', zoneId: 'cell_games', cooldownTicks: 0 });
   sim.tick = 1;
-  const intro = evaluateBanterEvent(dir, sim, []);
-  assert.equal(intro.length, 1);
-  assert.equal(intro[0].trigger, 'intro');
-  assert.ok(intro[0].line.toLowerCase().includes('cell games'));
+  assert.equal(evaluateBanterEvent(dir, sim, []).length, 0, 'Tick 1 must not auto-fire intro banter');
+  const intro = triggerIntroBanter(dir, sim);
+  assert.ok(intro);
+  assert.equal(intro.trigger, 'intro');
+  assert.equal(intro.voiceCue, 'banter_gohan');
+  assert.ok(intro.line.toLowerCase().includes('cell games'));
 
   sim.tick = 120;
   const spark = evaluateBanterEvent(dir, sim, [{ type: 'sparking_ignite', slot: 0 }]);
@@ -712,7 +714,7 @@ test('V17-22. Perfect Cell & Dramatic Finish Rival Banter emits clean zero-emoji
   sim.matchOver = true;
   const df = evaluateBanterEvent(dir, sim, [{ type: 'dramatic_finish_start', winnerSlot: 0 }]);
   assert.equal(df[0]?.trigger, 'dramatic_finish');
-  for (const b of [intro[0], spark[0], df[0]]) {
+  for (const b of [intro, spark[0], df[0]]) {
     assert.equal(EMOJI_REGEX.test(b.line), false, `Banter line must contain 0 emojis: ${b.line}`);
   }
 });

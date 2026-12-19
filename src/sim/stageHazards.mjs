@@ -7,7 +7,13 @@
  * Pure zero-DOM / zero-Three.js module.
  */
 
-import { v3, vAdd, vSub, vNorm, vScale, clamp, sampleTerrainHeight, getWaterLevel } from './math3d.mjs';
+import { ARENA_HALF_SPAN, v3, vAdd, vSub, vNorm, vScale, clamp, sampleTerrainHeight, getWaterLevel } from './math3d.mjs';
+
+export const AERIAL_BOUNDARY_CUSHION_SCALE = 1.18;
+
+export function getAerialChaseHalfSpan(baseHalfSpan = ARENA_HALF_SPAN) {
+  return +(baseHalfSpan * AERIAL_BOUNDARY_CUSHION_SCALE).toFixed(2);
+}
 
 function makeStatefulRng(seed = 7711) {
   let a = (Number(seed) >>> 0) || 1;
@@ -78,8 +84,8 @@ export class StageHazardSystem {
 
   triggerScorchedCrater(sim, pos, eventsOut) {
     if ((this.zoneId !== 'wasteland' && this.zoneId !== 'cell_games' && this.zoneId !== 'west_city') || this.scorchedCrater) return false;
-    const cx = clamp(pos?.x || 0, -90, 90);
-    const cz = clamp(pos?.z || 0, -90, 90);
+    const cx = clamp(pos?.x || 0, -106, 106);
+    const cz = clamp(pos?.z || 0, -106, 106);
     this.scorchedCrater = true;
     this.scorchedCraterPos = v3(+cx.toFixed(2), +sampleTerrainHeight(this.zoneId, cx, cz).toFixed(2), +cz.toFixed(2));
     if (this.zoneId === 'west_city') this.westCityDevastated = true;
@@ -125,8 +131,8 @@ export class StageHazardSystem {
     const midZ = f0 && f1 ? (f0.pos.z + f1.pos.z) * 0.5 : 0;
     const ang = this._rng() * Math.PI * 2;
     const offset = 5.0 + this._rng() * 11.0;
-    const x = posOverride ? posOverride.x : clamp(midX + Math.cos(ang) * offset, -65, 65);
-    const z = posOverride ? posOverride.z : clamp(midZ + Math.sin(ang) * offset, -65, 65);
+    const x = posOverride ? posOverride.x : clamp(midX + Math.cos(ang) * offset, -77, 77);
+    const z = posOverride ? posOverride.z : clamp(midZ + Math.sin(ang) * offset, -77, 77);
     const floorY = Math.max(sampleTerrainHeight(this.zoneId, x, z), getWaterLevel(this.zoneId));
 
     this.hazardSeq++;

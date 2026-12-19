@@ -39,7 +39,7 @@ import {
   loadProgressionV2,
   saveProgressionV2,
 } from '../src/modes/progressionSystem.mjs';
-import { createBanterDirector, evaluateBanterEvent } from '../src/modes/banterSystem.mjs';
+import { createBanterDirector, evaluateBanterEvent, triggerIntroBanter } from '../src/modes/banterSystem.mjs';
 import { InputConfigStore, DEFAULT_KEYBINDS } from '../src/input/inputManager.mjs';
 
 test('M1. 7-warrior roster contract includes Future Trunks (sword), Teen Gohan (SSJ2), Perfect Cell plus 6 arenas', () => {
@@ -304,8 +304,9 @@ test('M14. v16 Rival Banter Director triggers non-blocking banter across intro, 
     rules: { raidBossId: 'emperor_frieza_raid' },
   });
   const ev1 = sim.step([createEmptyInput(), createEmptyInput()]);
-  const intro = ev1.find((e) => e.type === 'banter_trigger' && e.trigger === 'intro');
-  assert.ok(intro && intro.line.length > 10, 'Tick 1 must emit non-blocking intro rival banter');
+  assert.equal(ev1.some((e) => e.type === 'banter_trigger' && e.trigger === 'intro'), false, 'Tick 1 must not auto-collide with Pre-Match Cinema intro banter');
+  const intro = sim.triggerIntroBanter();
+  assert.ok(intro && intro.trigger === 'intro' && intro.line.length > 10, 'Explicit Pre-Match Cinema intro banter must emit clean rival line');
 
   const dir = createBanterDirector({ fighter0: 'goku', fighter1: 'frieza', cooldownTicks: 0 });
   sim.tick = 100;

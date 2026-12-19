@@ -124,6 +124,7 @@ export class MeleeClashSystem {
       f.pursuitTicks = 0;
       f.actionTicks = 0;
       f.attackActiveHitDone = false;
+      f.meleeBufferTicks = 0;
       f.actionSeq = (f.actionSeq || 0) + 1;
     }
 
@@ -205,11 +206,11 @@ export class MeleeClashSystem {
     let pushA = 0.0;
     let pushB = 0.0;
 
-    if (in0.attackPressed || in0.clashMash) {
+    if (in0.attackPressed || in0.clashMash || in0.ascendPressed) {
       pushA += 0.028 * pushBonus0 * awakenedMult0;
       this.clash.mashPowerA += 1;
     }
-    if (in1.attackPressed || in1.clashMash) {
+    if (in1.attackPressed || in1.clashMash || in1.ascendPressed) {
       pushB += 0.028 * pushBonus1 * awakenedMult1;
       this.clash.mashPowerB += 1;
     }
@@ -276,6 +277,8 @@ export class MeleeClashSystem {
       winner.state = 'idle';
       winner.vel = v3(0, 0, 0);
       winner.pursuitWindowTicks = 36;
+      winner.meleeBufferTicks = 0;
+      loser.meleeBufferTicks = 0;
       winner.actionSeq = (winner.actionSeq || 0) + 1;
 
       if (destructionSys) {

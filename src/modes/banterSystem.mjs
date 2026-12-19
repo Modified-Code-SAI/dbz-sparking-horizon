@@ -160,17 +160,33 @@ const FIGHTER_FALLBACK_LINES = {
   },
 };
 
+export const DEFAULT_BANTER_COOLDOWN_TICKS = 960; // 16.0 seconds @ 60 Hz
+
+const CELL_RIVAL_BANTER_CUES = Object.freeze({
+  gohan: 'banter_gohan',
+  goku: 'banter_goku',
+  vegeta: 'banter_vegeta',
+  trunks: 'banter_trunks',
+});
+
 const VOICE_CUE_BY_TRIGGER = {
   intro: 'intro_rival',
-  hp_60: 'taunt',
+  hp_60: 'intro_rival',
   hp_25: 'low_hp',
   awakened: 'awaken',
-  beam_clash: 'beam',
+  beam_clash: 'beam_charge',
   boss_phase: 'awaken',
   dragon_surge: 'awaken',
   sparking_ignite: 'awaken',
-  dramatic_finish: 'victory',
+  dramatic_finish: 'dramatic_finish',
 };
+
+function resolveVoiceCue(speakerId, rivalId, trigger) {
+  if (speakerId === 'cell' && (trigger === 'intro' || trigger === 'hp_60') && CELL_RIVAL_BANTER_CUES[rivalId]) {
+    return CELL_RIVAL_BANTER_CUES[rivalId];
+  }
+  return VOICE_CUE_BY_TRIGGER[trigger] || 'intro_rival';
+}
 
 function resolvePairEntry(f0Id, f1Id, trigger) {
   const direct = PAIR_LINES[`${f0Id}:${f1Id}`]?.[trigger];
@@ -185,7 +201,7 @@ export function createBanterDirector({
   fighter1 = 'vegeta',
   raidBossId = null,
   zoneId = 'wasteland',
-  cooldownTicks = 210,
+  cooldownTicks = DEFAULT_BANTER_COOLDOWN_TICKS,
 } = {}) {
   return {
     fighter0,
@@ -193,17 +209,32 @@ export function createBanterDirector({
     raidBossId,
     zoneId,
     cooldownTicks,
-    lastBanterTick: -999,
+    lastBanterTick: -9999,
     firedKeys: new Set(),
+    lowHpSpokenSlots: new Set(),
   };
 }
 
-function buildBanterPayload(sim, trigger, speakerSlot, lineOverride = null) {
+export function markLowHpSpoken(director, slot) {
+  if (!director) return;
+  if (!director.lowHpSpokenSlots) director.lowHpSpokenSlots = new Set();
+  director.lowHpSpokenSlots.add(slot);
+}
+
+export function hasLowHpSpoken(director, slot) {
+  return Boolean(director?.lowHpSpokenSlots?.has(slot));
+}
+
+function buildBanterPayload(sim, trigger, speakerSlot, lineOverride = null, rivalId = null) {
   const f = sim.fighters[speakerSlot] || sim.fighters[0];
   const fId = f?.fighterId || 'goku';
   const def = getFighterDef(fId);
   const bank = FIGHTER_FALLBACK_LINES[fId] || FIGHTER_FALLBACK_LINES.goku;
   const line = lineOverride || bank[trigger] || bank.intro;
+  const otherFighter = rivalId
+    ? { fighterId: rivalId }
+    : sim.fighters.find((o) => o && o.slot !== (f?.slot ?? speakerSlot));
+  const resolvedRivalId = otherFighter?.fighterId || 'goku';
   return {
     type: 'banter_trigger',
     trigger,
@@ -212,9 +243,30 @@ function buildBanterPayload(sim, trigger, speakerSlot, lineOverride = null) {
     speakerName: def.name,
     line,
     durationMs: 3200,
-    voiceCue: VOICE_CUE_BY_TRIGGER[trigger] || 'taunt',
+    voiceCue: resolveVoiceCue(fId, resolvedRivalId, trigger),
     tick: sim.tick,
   };
+}
+
+/**
+ * Explicitly triggers the single Pre-Match Cinema intro rival banter (never auto-collides at tick 1).
+ */
+export function triggerIntroBanter(director, sim) {
+  if (!director || !sim) return null;
+  if (sim.matchRules?.rules?.trainingMode || sim.freeRoam) return null;
+  if (director.firedKeys.has('intro')) return null;
+
+  const f0 = sim.fighters[0];
+  const f1 = sim.fighters.length >= 3 ? sim.fighters[2] : sim.fighters[1];
+  if (!f0 || !f1) return null;
+
+  director.firedKeys.add('intro');
+  director.lastBanterTick = sim.tick;
+  const pair = resolvePairEntry(f0.fighterId, f1.fighterId, 'intro');
+  const slot = pair ? (pair.slot === 1 ? f1.slot : f0.slot) : f1.slot;
+  const line = pair ? pair.line : null;
+  const rivalId = slot === f0.slot ? f1.fighterId : f0.fighterId;
+  return buildBanterPayload(sim, 'intro', slot, line, rivalId);
 }
 
 /**
@@ -224,6 +276,7 @@ function buildBanterPayload(sim, trigger, speakerSlot, lineOverride = null) {
 export function evaluateBanterEvent(director, sim, events = []) {
   if (!director || !sim) return [];
   if (sim.matchRules?.rules?.trainingMode || sim.freeRoam) return [];
+  if (!director.lowHpSpokenSlots) director.lowHpSpokenSlots = new Set();
 
   const tick = sim.tick;
   const f0 = sim.fighters[0];
@@ -240,7 +293,8 @@ export function evaluateBanterEvent(director, sim, events = []) {
     const pair = resolvePairEntry(f0.fighterId, f1.fighterId, trigger);
     const slot = pair ? (pair.slot === 1 ? f1.slot : f0.slot) : preferredSlot;
     const line = pair ? pair.line : null;
-    return buildBanterPayload(sim, trigger, slot, line);
+    const rivalId = slot === f0.slot ? f1.fighterId : f0.fighterId;
+    return buildBanterPayload(sim, trigger, slot, line, rivalId);
   };
 
   // Dramatic Finish banter fires even on the KO tick!
@@ -252,9 +306,12 @@ export function evaluateBanterEvent(director, sim, events = []) {
   }
   if (sim.matchOver) return [];
 
-  // 1. High-priority combat event triggers (Boss Phase Shift, Solar Clash, Shenron Surge, Beam Clash, Awakening, Sparking!)
+  // 1. High-priority combat event triggers (Pre-Match Cinema Intro, Boss Phase Shift, Solar Clash, Shenron Surge, Beam Clash, Awakening, Sparking!)
   for (const ev of events) {
-    if (ev.type === 'boss_phase_shift' || ev.type === 'cell_jr_swarm') {
+    if (ev.type === 'intro_cinema_banter') {
+      const b = triggerIntroBanter(director, sim);
+      if (b) return [b];
+    } else if (ev.type === 'boss_phase_shift' || ev.type === 'cell_jr_swarm') {
       const b = tryFire(`boss_phase_${ev.phase || 2}`, 'boss_phase', ev.slot ?? f1.slot, true);
       if (b) return [b];
     } else if (ev.type === 'shenron_surge') {
@@ -272,20 +329,22 @@ export function evaluateBanterEvent(director, sim, events = []) {
     }
   }
 
-  // 2. Opening match rival banter (non-blocking at tick 1)
-  if (tick === 1) {
-    const b = tryFire('intro', 'intro', f1.slot, true);
-    if (b) return [b];
-  }
-
-  // 3. Dramatic HP threshold banter (60% and 25%)
+  // 2. Dramatic HP threshold banter (60% and deduplicated 25% low-HP trigger)
   const r0 = f0.hp / Math.max(1, f0.maxHp);
   const r1 = f1.hp / Math.max(1, f1.maxHp);
 
   if (r0 <= 0.25 || r1 <= 0.25) {
     const lowSlot = r0 <= 0.25 ? f0.slot : f1.slot;
-    const b = tryFire('hp_25', 'hp_25', lowSlot, false);
-    if (b) return [b];
+    if (!director.lowHpSpokenSlots.has(lowSlot) && !director.firedKeys.has('hp_25') && canSpeak(false)) {
+      director.firedKeys.add('hp_60'); // Prevent late hp_60 after dropping straight below 25%
+      const b = tryFire('hp_25', 'hp_25', lowSlot, false);
+      if (b) {
+        director.lowHpSpokenSlots.add(lowSlot);
+        director.lowHpSpokenSlots.add(b.speakerSlot);
+        b.dedupedLowHp = true;
+        return [b];
+      }
+    }
   } else if (r0 <= 0.60 || r1 <= 0.60) {
     const midSlot = r1 <= 0.60 ? f0.slot : f1.slot;
     const b = tryFire('hp_60', 'hp_60', midSlot, false);

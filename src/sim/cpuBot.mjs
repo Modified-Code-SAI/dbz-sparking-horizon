@@ -1,20 +1,31 @@
 /**
- * Adaptive & Human-Paced Tactical 3D Aerial DBZ CPU AI Controller.
+ * Tempo-Adaptive & Human-Paced Tactical 3D Aerial DBZ CPU AI Controller (v18.0).
  *
- * Accepts either a continuous `skill01` rating (`0.00..1.00`, driven by `DynamicDifficultyDirector`)
- * or a preset string (`'dynamic'`, `'z_fighter'`, `'super_warrior'`, `'sparking_master'`).
+ * Accepts either a continuous `skill01` rating (`0.00..1.00`), a `DynamicDifficultyDirector` /
+ * `{ skill01, playerTempo01 }` config object, or a preset string
+ * (`'rookie'`, `'dynamic'`, `'z_fighter'`, `'super_warrior'`, `'sparking_master'`).
  *
- * Key Fairness Upgrades:
- *  - Evaluates defensive reactions (Guard, Z-Vanish, Beam Counter) ONCE per incoming attack/beam
- *    window after a human-realistic reaction delay instead of re-rolling 60 times/sec!
- *  - Inserts natural post-combo / post-launch breathing pauses so struggling players get clear
- *    windows to recover, charge Ki, land combos, and mount comebacks.
- *  - 100% deterministic (uses only `sim.tick`, `sim._cpuState`, and the injected seeded `rng`).
+ * Explicit 5-State Tactical Spacing Machine (zero unconditional face-rushing!):
+ *  - `NEUTRAL_SPACE`: orbits at 12-22 m with organic anime breathing beats & sparse probes
+ *  - `KI_RECHARGE`: backs to 16-24 m to visibly power up Ki
+ *  - `PRESSURE_BURST`: timed 2.5-4.0 s offensive surge followed by mandatory disengage breather
+ *  - `BEAM_SHOWDOWN`: respects distance at >= 10 m and answers supers with counter-beam clashes
+ *  - `FREE_FLY_CHASE`: dramatic aerial pursuit matching player flight when disengaged in Free-Fly
+ *
+ * 100% deterministic (pure zero-DOM, all state stored in `sim._cpuState[slotIdx]`).
  */
 
 import { vDist, clamp, sampleTerrainHeight, getWaterLevel, isInsideTournamentRing } from './math3d.mjs';
 import { createEmptyInput } from './battleSim.mjs';
 import { getFighterDef } from './fightersData.mjs';
+
+export const AI_TACTICAL_STATES = Object.freeze({
+  NEUTRAL_SPACE: 'NEUTRAL_SPACE',
+  KI_RECHARGE: 'KI_RECHARGE',
+  PRESSURE_BURST: 'PRESSURE_BURST',
+  BEAM_SHOWDOWN: 'BEAM_SHOWDOWN',
+  FREE_FLY_CHASE: 'FREE_FLY_CHASE',
+});
 
 const PRESET_SKILL_MAP = {
   rookie: 0.10,
@@ -29,21 +40,34 @@ function lerp(a, b, t) {
 }
 
 /**
- * Resolves a continuous skill rating (`0.0..1.0`) or named preset into concrete AI parameters.
+ * Resolves a continuous skill rating (`0.0..1.0`), DDA director/config, or named preset into AI parameters.
  */
 export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
   let skill01 = 0.52;
+  let playerTempo01 = null;
+
   if (typeof difficultyOrSkill === 'number' && Number.isFinite(difficultyOrSkill)) {
     skill01 = clamp(difficultyOrSkill, 0.0, 1.0);
   } else if (difficultyOrSkill && typeof difficultyOrSkill === 'object') {
-    const val = difficultyOrSkill.skill01 ?? difficultyOrSkill.effectiveSkill01;
+    const val =
+      typeof difficultyOrSkill.getEffectiveSkill01 === 'function'
+        ? difficultyOrSkill.getEffectiveSkill01()
+        : (difficultyOrSkill.skill01 ?? difficultyOrSkill.effectiveSkill01);
     skill01 = clamp(Number.isFinite(val) ? val : 0.52, 0.0, 1.0);
+    const tVal =
+      typeof difficultyOrSkill.getPlayerTempo01 === 'function'
+        ? difficultyOrSkill.getPlayerTempo01()
+        : difficultyOrSkill.playerTempo01;
+    if (typeof tVal === 'number' && Number.isFinite(tVal)) {
+      playerTempo01 = clamp(tVal, 0.0, 1.0);
+    }
   } else if (typeof difficultyOrSkill === 'string') {
     skill01 = PRESET_SKILL_MAP[difficultyOrSkill] ?? 0.52;
   }
 
   return {
     skill01,
+    playerTempo01,
     // Human reaction latency before noticing an incoming attack/beam (ticks @ 60Hz)
     reactionDelayTicks: Math.round(lerp(9, 2, skill01)),
     // Tactical decision interval for melee/ranged offense bursts (ticks @ 60Hz)
@@ -57,7 +81,12 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     clashMashProb: lerp(0.035, 0.105, skill01),
     clashSurgeProb: lerp(0.008, 0.038, skill01),
     // Breathing room after landing/finishing a combo or launching the player
-    breatherTicks: Math.round(lerp(76, 14, skill01)),
+    breatherTicks: Math.round(lerp(82, 24, skill01)),
+    // Tactical spacing & timed burst parameters
+    neutralSpaceTicks: Math.round(lerp(132, 54, skill01)),
+    preferredNeutralDist: lerp(18.5, 13.5, skill01),
+    burstMinTicks: 150, // 2.5 s @ 60 Hz
+    burstMaxTicks: 240, // 4.0 s @ 60 Hz
     // Close-range melee aggression (rolled on decision cadence, not every single tick)
     meleeAttackChance: lerp(0.32, 0.88, skill01),
     heavySmashChance: lerp(0.08, 0.28, skill01),
@@ -69,7 +98,7 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     awakenHpThreshold: lerp(0.45, 1.0, skill01),
     awakenChance: lerp(0.18, 0.62, skill01),
     offensiveVanishChance: lerp(0.04, 0.36, skill01),
-    // New Sparking combat mechanics scaled smoothly by DDA skill01
+    // Sparking combat mechanics scaled smoothly by DDA skill01
     pursuitChance: lerp(0.14, 0.74, skill01),
     swayChance: lerp(0.05, 0.34, skill01),
     reflectChance: lerp(0.06, 0.50, skill01),
@@ -77,7 +106,6 @@ export function resolveBotProfile(difficultyOrSkill = 'super_warrior') {
     throwTechChance: lerp(0.08, 0.58, skill01),
     ukemiChance: lerp(0.15, 0.82, skill01),
     revengeCounterChance: lerp(0.10, 0.56, skill01),
-    // v16 Sparking! ZERO counterplay & flank mechanics
     parryChance: lerp(0.06, 0.44, skill01),
     zBurstChance: lerp(0.05, 0.34, skill01),
   };
@@ -104,6 +132,14 @@ function getCpuSlotState(sim, slotIdx) {
     st.rivalMashStreak = 0;
     st.lastRivalSeq = -1;
     st.lastRivalVarietyTick = -999;
+    // v18 Tactical Spacing State Machine fields (deterministic & rollback-serialized on sim._cpuState)
+    st.tacticalState = AI_TACTICAL_STATES.NEUTRAL_SPACE;
+    st.tacticalUntilTick = sim.tick + 42;
+    st.burstStartTick = -999;
+    st.burstCooldownUntilTick = sim.tick + 30;
+    st.inferredRivalTempo01 = 0.5;
+    st.lastRivalPos = null;
+    st.lastRivalActionObserved = -1;
   }
   return st;
 }
@@ -111,19 +147,45 @@ function getCpuSlotState(sim, slotIdx) {
 function applyArchetypeTuning(cfg, def) {
   const arch = def?.archetype || 'rushdown';
   if (arch === 'zoner_pride') {
-    return { ...cfg, kiPokeChance: Math.min(0.85, cfg.kiPokeChance * 1.32), beamFireChance: Math.min(0.65, cfg.beamFireChance * 1.25) };
+    return {
+      ...cfg,
+      preferredNeutralDist: Math.min(21.5, cfg.preferredNeutralDist + 2.6),
+      kiPokeChance: Math.min(0.85, cfg.kiPokeChance * 1.32),
+      beamFireChance: Math.min(0.65, cfg.beamFireChance * 1.25),
+    };
   }
   if (arch === 'strategist') {
-    return { ...cfg, swayChance: Math.min(0.65, cfg.swayChance * 1.35), parryChance: Math.min(0.70, cfg.parryChance * 1.3), grabVsGuardChance: Math.min(0.92, cfg.grabVsGuardChance * 1.28) };
+    return {
+      ...cfg,
+      preferredNeutralDist: Math.min(20.5, cfg.preferredNeutralDist + 1.8),
+      swayChance: Math.min(0.65, cfg.swayChance * 1.35),
+      parryChance: Math.min(0.70, cfg.parryChance * 1.3),
+      grabVsGuardChance: Math.min(0.92, cfg.grabVsGuardChance * 1.28),
+    };
   }
   if (arch === 'emperor_sniper') {
-    return { ...cfg, kiPokeChance: Math.min(0.85, cfg.kiPokeChance * 1.35), zBurstChance: Math.min(0.60, cfg.zBurstChance * 1.25) };
+    return {
+      ...cfg,
+      preferredNeutralDist: Math.min(21.5, cfg.preferredNeutralDist + 2.8),
+      kiPokeChance: Math.min(0.85, cfg.kiPokeChance * 1.35),
+      zBurstChance: Math.min(0.60, cfg.zBurstChance * 1.25),
+    };
   }
   if (arch === 'sword_vanguard') {
-    return { ...cfg, parryChance: Math.min(0.68, cfg.parryChance * 1.22), meleeAttackChance: Math.min(0.94, cfg.meleeAttackChance * 1.1) };
+    return {
+      ...cfg,
+      preferredNeutralDist: Math.max(12.5, cfg.preferredNeutralDist - 1.0),
+      parryChance: Math.min(0.68, cfg.parryChance * 1.22),
+      meleeAttackChance: Math.min(0.94, cfg.meleeAttackChance * 1.1),
+    };
   }
   if (arch === 'prodigy_burst') {
-    return { ...cfg, pursuitChance: Math.min(0.90, cfg.pursuitChance * 1.22), meleeAttackChance: Math.min(0.95, cfg.meleeAttackChance * 1.12) };
+    return {
+      ...cfg,
+      preferredNeutralDist: Math.max(12.5, cfg.preferredNeutralDist - 1.2),
+      pursuitChance: Math.min(0.90, cfg.pursuitChance * 1.22),
+      meleeAttackChance: Math.min(0.95, cfg.meleeAttackChance * 1.12),
+    };
   }
   if (arch === 'adaptive_mimic') {
     return {
@@ -171,17 +233,42 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
   const inp = createEmptyInput();
   const me = sim.fighters[slotIdx];
   const rival = me ? resolveBotRival(sim, me, slotIdx) : null;
-  if (!me || !rival || sim.matchOver || me.hp <= 0 || me.state === 'ko') return inp;
+  if (!me || !rival || sim.matchOver || sim.introStagingActive || me.hp <= 0 || me.state === 'ko') return inp;
 
   const def = getFighterDef(me.fighterId);
   const cfg = applyArchetypeTuning(resolveBotProfile(difficultyOrSkill), def);
   const st = getCpuSlotState(sim, slotIdx);
   const dist = vDist(me.pos, rival.pos);
   const tick = sim.tick;
-  const orbitSign = Math.sin(tick * 0.018 + slotIdx * 1.7) >= 0 ? 1 : -1;
+  const orbitSign = Math.sin(tick * 0.016 + slotIdx * 1.7) >= 0 ? 1 : -1;
 
-  // Track rival predictable button-mashing so CPU punishes degenerate attack-spam cleanly!
-  if (rival.state === 'guard' || rival.state === 'super_perception' || rival.state === 'beam_charge' || rival.state === 'special_cast' || rival.state === 'z_vanish_strike' || rival.state === 'z_burst_flank' || rival.state === 'dragon_dash') {
+  // Deterministic live rival tempo observation (smooth casual-vs-intense mirroring!)
+  const rivalMoved = st.lastRivalPos ? vDist(rival.pos, st.lastRivalPos) > 0.14 : false;
+  st.lastRivalPos = { x: rival.pos.x, y: rival.pos.y, z: rival.pos.z };
+  const rivalActionChanged = rival.actionSeq !== st.lastRivalActionObserved;
+  st.lastRivalActionObserved = rival.actionSeq;
+  const rivalHighActivity =
+    rival.state === 'attack_rush' ||
+    rival.state === 'attack_heavy' ||
+    rival.state === 'dragon_dash' ||
+    rival.state === 'z_burst_flank' ||
+    rival.state === 'z_vanish_strike' ||
+    rival.state === 'beam_charge' ||
+    rival.state === 'special_cast';
+  const rivalSample = (rivalActionChanged ? 0.95 : 0.0) + (rivalHighActivity ? 0.55 : rivalMoved ? 0.22 : 0.0);
+  st.inferredRivalTempo01 = clamp(st.inferredRivalTempo01 * 0.984 + rivalSample * 0.016, 0.08, 1.0);
+  const effectiveTempo01 = cfg.playerTempo01 != null ? cfg.playerTempo01 : st.inferredRivalTempo01;
+
+  // Track rival predictable 1-button attack mashing so CPU counters mindless LMB spam cleanly!
+  if (
+    rival.state === 'guard' ||
+    rival.state === 'super_perception' ||
+    rival.state === 'beam_charge' ||
+    rival.state === 'special_cast' ||
+    rival.state === 'z_vanish_strike' ||
+    rival.state === 'z_burst_flank' ||
+    rival.state === 'dragon_dash'
+  ) {
     st.rivalMashStreak = Math.max(0, (st.rivalMashStreak || 0) - 2);
     st.lastRivalVarietyTick = tick;
   } else if (rival.state === 'attack_rush' && rival.actionSeq !== st.lastRivalSeq) {
@@ -189,21 +276,19 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     const noVarietyRecently = tick - (st.lastRivalVarietyTick ?? -999) > 48;
     st.rivalMashStreak = noVarietyRecently ? Math.min(12, (st.rivalMashStreak || 0) + 1) : 1;
   }
+  const punishMasher = (st.rivalMashStreak || 0) >= 3 && cfg.skill01 >= 0.55;
 
   // 0. RAID BOSS AI PHASE & TELEGRAPH OVERRIDE
   if (sim.raidBoss?.isBossSlot?.(slotIdx)) {
-    // Full 4.5s Stagger-Break punish window: boss cannot attack/block while staggered!
     if (sim.raidBoss.staggeredTicks > 0) return inp;
 
-    // Telegraph charging stance (Gold = parryable/vanishable, Red = unblockable, Cyan = Solar Kamehameha Beam-Clash!)
     if (sim.raidBoss.telegraphKind === 'gold' || sim.raidBoss.telegraphKind === 'red' || sim.raidBoss.telegraphKind === 'cyan') {
-      inp.moveZ = sim.raidBoss.telegraphKind === 'cyan' ? (dist < 10.0 ? -0.55 : 0) : (dist > 5.0 ? 0.45 : 0);
+      inp.moveZ = sim.raidBoss.telegraphKind === 'cyan' ? (dist < 10.0 ? -0.55 : 0) : (dist > 6.5 ? 0.45 : 0);
       if (me.pos.y < rival.pos.y - 2.0) inp.ascend = true;
       else if (me.pos.y > rival.pos.y + 2.5) inp.dive = true;
       return inp;
     }
 
-    // Telegraph release frame -> unleash telegraphed Cyan / Red / Gold boss attack!
     if (sim.raidBoss.pendingReleaseKind === 'cyan') {
       sim.raidBoss.consumePendingRelease();
       if (me.ki < 1.6) me.ki = 1.6;
@@ -225,7 +310,7 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         return inp;
       }
       inp.dash = true;
-      inp.moveZ = 1.0;
+      inp.moveZ = 0.9;
       return inp;
     }
     if (sim.raidBoss.pendingReleaseKind === 'gold') {
@@ -259,7 +344,6 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       else if (dist > 6.5) inp.moveZ = 0.65;
       return inp;
     }
-    // 'active_cpu' falls through to standard adaptive bot AI!
   }
 
   // 0b. WORLD TOURNAMENT RING-OUT SAFETY: if knocked near/outside ring edge, ascend & steer back inside!
@@ -287,11 +371,11 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     }
   }
 
-  // 0. FREE ROAM SANDBOX or SMART FREE-FLY EXPLORATION LEASH (let the player fly & blast landmarks in peace!)
+  // 0d. FREE ROAM SANDBOX or STATE: `FREE_FLY_CHASE` (dramatic aerial pursuit without cheap off-screen pokes!)
   const inFreeRoam = Boolean(sim.freeRoam) || difficultyOrSkill === 'free_roam';
   const recentlyAttacked = (tick - (me.lastDamagedAtTick ?? -999)) < 180;
-  const exploringInFreeFly = slotIdx === 1 && sim.playerLockOn === false && dist > 22.0 && !recentlyAttacked;
-  if (inFreeRoam || exploringInFreeFly) {
+  if (inFreeRoam) {
+    st.tacticalState = AI_TACTICAL_STATES.NEUTRAL_SPACE;
     const floorY = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
     const hoverY = floorY + 8.0 + Math.sin(tick * 0.02) * 3.0;
     if (hoverY - me.pos.y > 2.0) inp.ascend = true;
@@ -300,8 +384,25 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     if (dist < 14.0) inp.moveZ = -0.35;
     return inp;
   }
+  const exploringInFreeFly = slotIdx === 1 && sim.playerLockOn === false && dist > 20.0 && !recentlyAttacked;
+  if (exploringInFreeFly) {
+    st.tacticalState = AI_TACTICAL_STATES.FREE_FLY_CHASE;
+    const floorY = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
+    const chaseY = Math.max(floorY + 5.0, rival.pos.y + Math.sin(tick * 0.022) * 3.5);
+    if (chaseY - me.pos.y > 2.2) inp.ascend = true;
+    else if (me.pos.y - chaseY > 2.8) inp.dive = true;
+    if (dist > 28.0) {
+      inp.moveZ = 0.85;
+      inp.moveX = orbitSign * 0.52;
+      inp.dash = me.ki > 0.7 && dist > 34.0;
+    } else {
+      inp.moveZ = dist > 23.0 ? 0.35 : -0.18;
+      inp.moveX = orbitSign * 0.65;
+    }
+    return inp;
+  }
 
-  // 1. Interactive Beam Clash & Melee Clash Mash & Surge (winnable mash pacing at lower skill!)
+  // 1. Interactive Beam Clash & Melee Clash Mash & Surge
   if (sim.beamClash.clash.active) {
     if (rng() < cfg.clashMashProb) inp.clashMash = true;
     if (rng() < cfg.clashSurgeProb && me.ki >= 0.45) inp.clashSurge = true;
@@ -320,9 +421,7 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
   if (me.state === 'thrown' && me.grabTechWindowTicks > 0) {
     if (tick - st.lastGrabTechTick > 12) {
       st.lastGrabTechTick = tick;
-      if (rng() < cfg.throwTechChance) {
-        inp.grabPressed = true;
-      }
+      if (rng() < cfg.throwTechChance) inp.grabPressed = true;
     }
     return inp;
   }
@@ -371,7 +470,7 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     st.lastPursuitStamp !== rival.lastDamagedAtTick
   ) {
     st.lastPursuitStamp = rival.lastDamagedAtTick;
-    if (rng() < cfg.pursuitChance) {
+    if (rng() < cfg.pursuitChance * (punishMasher ? 1.15 : lerp(0.75, 1.05, effectiveTempo01))) {
       inp.dashTap = true;
       return inp;
     }
@@ -394,19 +493,17 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     }
   }
 
-  // Trigger a short natural breathing pause right after knocking the rival away!
-  if (rival.hitstunTicks >= 22 && tick - st.lastMeleeFinishTick > 30) {
-    st.lastMeleeFinishTick = tick;
-    if (cfg.breatherTicks > 16) {
-      st.breatherUntilTick = Math.max(st.breatherUntilTick, tick + cfg.breatherTicks);
-    }
-  }
-
-  // 2. React to opponent's incoming Super Beam or Cyan Solar Kamehameha Telegraph — evaluated AT MOST ONCE per beam!
+  // 2. STATE: `BEAM_SHOWDOWN` — respects distance at >= 10 m & answers supers with epic Counter-Beam Clashes!
   const rivalBeam = sim.beamClash.beams.find((b) => b.ownerSlot === rival.slot);
   const rivalCyanTelegraph = sim.raidBoss?.isCyanClashableActive?.(rival.slot);
   if ((rival.state === 'beam_charge' || rivalBeam || rivalCyanTelegraph) && dist >= 7.0 && dist <= 75.0) {
+    st.tacticalState = AI_TACTICAL_STATES.BEAM_SHOWDOWN;
     const beamStartedRecently = rival.state === 'beam_charge' && (14 - rival.beamChargeTicks) < cfg.reactionDelayTicks;
+    const floorYShowdown = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
+    const showdownY = Math.max(floorYShowdown + 3.0, rival.pos.y);
+    if (showdownY - me.pos.y > 2.0) inp.ascend = true;
+    else if (me.pos.y - showdownY > 2.5) inp.dive = true;
+
     if (!beamStartedRecently && tick - st.lastBeamReactTick > 42) {
       st.lastBeamReactTick = tick;
       const roll = rng();
@@ -414,21 +511,26 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.beamPressed = true;
         return inp;
       }
-      if (roll < cfg.beamCounterChance + cfg.vanishChance * 0.5 && (me.ki >= 0.75 || me.skillStocks >= 1)) {
+      // At >= 10 m, avoid cheap instant close-range vanish-stuffing: hold epic standoff, guard, or strafe!
+      if (dist < 10.0 && roll < cfg.beamCounterChance + cfg.vanishChance * 0.45 && (me.ki >= 0.75 || me.skillStocks >= 1)) {
         inp.vanishPressed = true;
         return inp;
       }
-      if (roll < cfg.beamCounterChance + cfg.vanishChance * 0.5 + cfg.guardChance) {
-        st.guardUntilTick = tick + 22;
+      if (roll < cfg.beamCounterChance + cfg.guardChance) {
+        st.guardUntilTick = tick + 24;
       }
     }
     if (tick < st.guardUntilTick) {
       inp.guardHold = true;
       return inp;
     }
+    // Hold standoff spacing during Beam Showdown (NEVER face-rush into an opponent's charging beam!)
+    inp.moveZ = dist < 13.0 ? -0.38 : 0.0;
+    inp.moveX = orbitSign * (dist >= 10.0 ? 0.55 : 0.75);
+    return inp;
   }
 
-  // 3. Per-Attack Defensive Reaction (Z-Vanish / Sonic Sway / Guard) — evaluated ONCE per attack step!
+  // 3. Per-Attack Defensive Reaction (Super Perception / Z-Vanish / Sonic Sway / Guard) — ONCE per attack step!
   const rivalAttacking =
     rival.state === 'attack_rush' || rival.state === 'attack_heavy' || rival.state === 'z_vanish_strike';
   const reactRange = lerp(4.6, 6.8, cfg.skill01);
@@ -443,8 +545,8 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     if (reactedDelayPassed && st.lastAttackReactKey !== attackKey) {
       st.lastAttackReactKey = attackKey;
       const roll = rng();
-      const mashPunishBoost = (st.rivalMashStreak || 0) >= 3 ? 0.45 : 0.0;
-      const effParry = Math.min(0.82, cfg.parryChance + mashPunishBoost);
+      const mashPunishBoost = (st.rivalMashStreak || 0) >= 3 ? 0.46 : 0.0;
+      const effParry = Math.min(0.84, cfg.parryChance + mashPunishBoost);
       if (me.vanishWindowTicks === 0 && me.ki >= 0.4 && roll < effParry) {
         inp.perceptionHold = true;
         return inp;
@@ -482,33 +584,128 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
     return inp;
   }
 
-  // 5. Natural Breather / Standoff Window (gives players fair recovery & counterplay openings!)
-  if (tick < st.breatherUntilTick) {
-    if (me.ki < 2.2 && dist > 10.0) {
-      inp.chargeHold = true;
-    } else {
-      inp.moveX = orbitSign * 0.65;
-      if (dist < 7.0) inp.moveZ = -0.6;
-    }
-    return inp;
+  // 5. Post-combo / Post-launch disengage breather once a burst has had real exchange time (>= 90 ticks)
+  if (
+    rival.hitstunTicks >= 22 &&
+    tick - st.lastMeleeFinishTick > 36 &&
+    (st.tacticalState !== AI_TACTICAL_STATES.PRESSURE_BURST || tick - (st.burstStartTick ?? -999) >= 90)
+  ) {
+    st.lastMeleeFinishTick = tick;
+    const tempoScale = punishMasher ? 0.35 : lerp(1.45, 0.78, effectiveTempo01);
+    const rest = Math.max(36, Math.round(cfg.breatherTicks * tempoScale));
+    st.breatherUntilTick = Math.max(st.breatherUntilTick, tick + rest);
+    st.burstCooldownUntilTick = Math.max(st.burstCooldownUntilTick, tick + rest);
+    st.tacticalState = me.ki < 1.55 ? AI_TACTICAL_STATES.KI_RECHARGE : AI_TACTICAL_STATES.NEUTRAL_SPACE;
+    st.tacticalUntilTick = Math.max(st.tacticalUntilTick, tick + rest);
   }
 
-  // 6. Charge Ki when low and safely spaced
-  if (me.ki < 1.35 && dist > 15.0 && !rivalAttacking) {
-    inp.chargeHold = true;
-    return inp;
+  // 6. Tactical Spacing State Machine Transitions (`NEUTRAL_SPACE` <-> `KI_RECHARGE` <-> `PRESSURE_BURST`)
+  if (st.tacticalState === AI_TACTICAL_STATES.BEAM_SHOWDOWN || st.tacticalState === AI_TACTICAL_STATES.FREE_FLY_CHASE) {
+    st.tacticalState = AI_TACTICAL_STATES.NEUTRAL_SPACE;
+    st.tacticalUntilTick = tick + Math.round(lerp(60, 26, cfg.skill01));
+  }
+
+  if (st.tacticalState === AI_TACTICAL_STATES.KI_RECHARGE) {
+    const doneCharging = me.ki >= 3.15 || tick >= st.tacticalUntilTick || (dist < 5.6 && rivalAttacking);
+    if (doneCharging) {
+      st.tacticalState = AI_TACTICAL_STATES.NEUTRAL_SPACE;
+      const postChargeBeat = Math.round(lerp(82, 30, cfg.skill01) * (punishMasher ? 0.35 : lerp(1.45, 0.78, effectiveTempo01)));
+      st.tacticalUntilTick = Math.max(st.burstCooldownUntilTick, tick + postChargeBeat);
+    }
+  } else if (st.tacticalState === AI_TACTICAL_STATES.PRESSURE_BURST) {
+    if (tick >= st.tacticalUntilTick) {
+      // Timed 2.5-4.0 s pressure burst finished -> MANDATORY disengage breather!
+      const tempoScale = punishMasher ? 0.38 : lerp(1.50, 0.80, effectiveTempo01);
+      const breatherDur = Math.max(48, Math.round(cfg.neutralSpaceTicks * tempoScale));
+      st.burstCooldownUntilTick = tick + breatherDur;
+      st.breatherUntilTick = tick + breatherDur;
+      st.tacticalState = me.ki < 1.55 ? AI_TACTICAL_STATES.KI_RECHARGE : AI_TACTICAL_STATES.NEUTRAL_SPACE;
+      st.tacticalUntilTick = tick + breatherDur;
+    } else if (me.ki < 0.30 && dist > 14.0 && tick - (st.burstStartTick ?? -999) >= 90 && !punishMasher) {
+      st.tacticalState = AI_TACTICAL_STATES.KI_RECHARGE;
+      st.tacticalUntilTick = tick + Math.round(lerp(110, 70, cfg.skill01));
+    }
+  } else {
+    // Currently in `NEUTRAL_SPACE`
+    if (me.ki < 1.35 && dist > 6.5 && !rivalAttacking && (!punishMasher || me.ki < 0.75)) {
+      st.tacticalState = AI_TACTICAL_STATES.KI_RECHARGE;
+      st.tacticalUntilTick = tick + Math.round(lerp(115, 72, cfg.skill01));
+    } else {
+      const readyToBurst =
+        (tick >= st.tacticalUntilTick && tick >= st.burstCooldownUntilTick) ||
+        (punishMasher && tick >= st.burstCooldownUntilTick - 24) ||
+        (dist < 4.5 && rivalAttacking && tick >= st.burstCooldownUntilTick - 15);
+      if (readyToBurst) {
+        const burstMix = clamp(cfg.skill01 * 0.65 + effectiveTempo01 * 0.35 + (punishMasher ? 0.25 : 0), 0, 1);
+        const burstTicks = Math.round(lerp(cfg.burstMinTicks, cfg.burstMaxTicks, burstMix));
+        st.tacticalState = AI_TACTICAL_STATES.PRESSURE_BURST;
+        st.burstStartTick = tick;
+        st.tacticalUntilTick = tick + burstTicks;
+      }
+    }
   }
 
   // 7. 3D Altitude & Open-World Flight Navigation
   const floorY = Math.max(sampleTerrainHeight(sim.zoneId, me.pos.x, me.pos.z), getWaterLevel(sim.zoneId));
-  const desiredY = Math.max(floorY + 3.5, rival.pos.y + Math.sin(tick * 0.025 + slotIdx * 2.1) * 5.0);
+  const desiredY = Math.max(floorY + 3.5, rival.pos.y + Math.sin(tick * 0.024 + slotIdx * 2.1) * 4.8);
   if (desiredY - me.pos.y > 2.4) inp.ascend = true;
   else if (me.pos.y - desiredY > 3.2) inp.dive = true;
 
   const isDecisionTick = tick % Math.max(2, cfg.decisionCadenceTicks) === 0;
 
-  // 8. Distance-band tactical decisions (paced on decision cadence!)
-  if (dist > 22.0) {
+  // 8A. EXECUTE `KI_RECHARGE` (back cleanly to 16-24 m and power up Ki!)
+  if (st.tacticalState === AI_TACTICAL_STATES.KI_RECHARGE) {
+    if (dist < 16.0) {
+      inp.moveZ = -0.82;
+      inp.moveX = orbitSign * 0.52;
+      if (dist < 10.5 && me.ki >= 0.45 && isDecisionTick) {
+        inp.dashTap = true;
+      }
+      return inp;
+    }
+    if (dist > 24.5) {
+      inp.moveZ = 0.28;
+      inp.moveX = orbitSign * 0.45;
+      return inp;
+    }
+    inp.chargeHold = true;
+    return inp;
+  }
+
+  // 8B. EXECUTE `NEUTRAL_SPACE` (orbit at 12-22 m with true breathing beats — ZERO unconditional face-rushing!)
+  if (st.tacticalState === AI_TACTICAL_STATES.NEUTRAL_SPACE) {
+    const tempoSpaceBonus = punishMasher ? -1.5 : (0.5 - effectiveTempo01) * 5.2;
+    const prefDist = clamp(cfg.preferredNeutralDist + tempoSpaceBonus, 12.0, 22.0);
+    inp.moveX = orbitSign * 0.72;
+
+    if (dist < prefDist - 2.2) {
+      inp.moveZ = dist < 8.0 ? -0.78 : -0.46;
+    } else if (dist > prefDist + 3.5) {
+      inp.moveZ = 0.42; // Gentle measured drift back into orbit ring, NOT full face-rush!
+    } else {
+      inp.moveZ = 0.0; // Pure lateral anime standoff orbit!
+    }
+
+    if (me.ki < 2.2 && dist >= 14.5 && !rivalAttacking && effectiveTempo01 < 0.60) {
+      inp.chargeHold = true;
+      return inp;
+    }
+
+    if (isDecisionTick) {
+      const probeScale = punishMasher ? 0.85 : lerp(0.24, 0.58, effectiveTempo01);
+      if (dist < 3.8 && rng() < cfg.meleeAttackChance * 0.48) {
+        inp.attackPressed = true;
+      } else if (dist >= 15.0 && me.ki >= 2.2 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.40 * probeScale) {
+        inp.beamPressed = true;
+      } else if (dist >= 11.5 && me.ki >= 0.8 && rng() < cfg.kiPokeChance * probeScale) {
+        inp.kiBlastTap = true;
+      }
+    }
+    return inp;
+  }
+
+  // 8C. EXECUTE `PRESSURE_BURST` (timed 2.5-4.0 s dynamic offense!)
+  if (dist > 20.0) {
     if (isDecisionTick) {
       if (me.ki >= 2.1 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance) {
         inp.beamPressed = true;
@@ -519,17 +716,17 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         return inp;
       }
       if (me.ki > 0.7 && rng() < cfg.dashPursuitChance) {
-        st.dashUntilTick = tick + Math.round(lerp(18, 42, cfg.skill01));
+        st.dashUntilTick = tick + Math.round(lerp(18, 40, cfg.skill01));
       } else if (def.aiStyle === 'tactical_zoner' && me.ki >= 0.8 && rng() < cfg.kiPokeChance) {
         inp.kiBlastTap = true;
       }
     }
     inp.dash = tick < st.dashUntilTick && me.ki > 0.55;
-    inp.moveZ = 1.0;
-    inp.moveX = orbitSign * 0.42;
+    inp.moveZ = 0.90;
+    inp.moveX = orbitSign * 0.45;
   } else if (dist > 5.0) {
     if (isDecisionTick) {
-      if (me.ki >= 1.8 && me.beamCooldownTicks === 0 && rng() < cfg.beamFireChance * 0.75) {
+      if (me.ki >= 1.8 && me.beamCooldownTicks === 0 && dist >= 10.0 && rng() < cfg.beamFireChance * 0.75) {
         inp.beamPressed = true;
         return inp;
       }
@@ -541,7 +738,7 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.vanishPressed = true;
         return inp;
       }
-      if (me.ki >= 1.2 && dist >= 7.0 && dist <= 22.0 && rng() < cfg.zBurstChance * 0.65) {
+      if (me.ki >= 1.2 && dist >= 7.0 && dist <= 20.0 && rng() < cfg.zBurstChance * (punishMasher ? 0.95 : 0.65)) {
         inp.zBurstPressed = true;
         inp.moveX = orbitSign;
         return inp;
@@ -549,16 +746,16 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
       if (me.ki >= 0.4 && rng() < cfg.kiPokeChance) {
         inp.kiBlastTap = true;
       } else if (dist > 11.5 && me.ki > 0.8 && rng() < cfg.dashPursuitChance * 0.75) {
-        st.dashUntilTick = tick + Math.round(lerp(14, 32, cfg.skill01));
+        st.dashUntilTick = tick + Math.round(lerp(14, 30, cfg.skill01));
       } else if (me.ki > 0.5 && rng() < 0.16 * cfg.skill01) {
         inp.dashTap = true;
       }
     }
     inp.dash = tick < st.dashUntilTick && me.ki > 0.6;
-    inp.moveZ = 1.0;
+    inp.moveZ = 0.85;
     inp.moveX = orbitSign * 0.55;
   } else {
-    // Close range: paced Rush Combo / Grab vs Guard / Heavy Smash with fair pauses between volleys!
+    // Close range inside `PRESSURE_BURST`: Rush Combo / Grab vs Guard / Heavy Smash!
     inp.moveX = orbitSign * 0.45;
     if (isDecisionTick) {
       const grabReach = def.grabReachM || 2.35;
@@ -571,8 +768,12 @@ export function computeCpuBotInput(sim, slotIdx, difficultyOrSkill = 'super_warr
         inp.attackPressed = true;
         if (me.comboStep >= 4) {
           inp.finisherDir = def.preferredFinisherDir ?? 0;
-          if (cfg.breatherTicks > 18 && (st.rivalMashStreak || 0) < 3) {
-            st.breatherUntilTick = tick + Math.round(cfg.breatherTicks * 0.65);
+          if (!punishMasher) {
+            const rest = Math.max(40, Math.round(cfg.breatherTicks * lerp(1.35, 0.78, effectiveTempo01)));
+            st.burstCooldownUntilTick = tick + rest;
+            st.breatherUntilTick = tick + rest;
+            st.tacticalState = me.ki < 1.55 ? AI_TACTICAL_STATES.KI_RECHARGE : AI_TACTICAL_STATES.NEUTRAL_SPACE;
+            st.tacticalUntilTick = tick + rest;
           }
         }
       } else if (r < cfg.meleeAttackChance + cfg.heavySmashChance) {

@@ -42,7 +42,7 @@ import {
 } from '../src/sim/rollbackNet.mjs';
 import { computeCpuBotInput, computeDisconnectTakeoverInput } from '../src/sim/cpuBot.mjs';
 import { createSeededRng } from '../src/sim/prng.mjs';
-import { createBanterDirector, evaluateBanterEvent } from '../src/modes/banterSystem.mjs';
+import { createBanterDirector, evaluateBanterEvent, triggerIntroBanter, DEFAULT_BANTER_COOLDOWN_TICKS } from '../src/modes/banterSystem.mjs';
 import { CAMPAIGN_CHAPTERS, WHAT_IF_CHAPTERS, getUnlockedWhatIfChapters } from '../src/modes/campaignData.mjs';
 import { SurvivalManager } from '../src/modes/survivalManager.mjs';
 import {
@@ -452,19 +452,21 @@ test('V16-09. Non-Blocking Rival Banter emits clean emoji-free dialogue across i
   const dir = createBanterDirector({ fighter0: 'goku', fighter1: 'frieza', zoneId: 'namek' });
 
   sim.tick = 1;
-  const introEvs = evaluateBanterEvent(dir, sim, []);
-  assert.equal(introEvs.length, 1);
-  assert.equal(introEvs[0].type, 'banter_trigger');
-  assert.equal(introEvs[0].trigger, 'intro');
-  assert.equal(EMOJI_REGEX.test(introEvs[0].line), false, 'Banter must never contain emojis');
+  assert.equal(evaluateBanterEvent(dir, sim, []).length, 0, 'Tick 1 must not auto-fire intro banter');
+  const introEv = triggerIntroBanter(dir, sim);
+  assert.ok(introEv);
+  assert.equal(introEv.type, 'banter_trigger');
+  assert.equal(introEv.trigger, 'intro');
+  assert.equal(EMOJI_REGEX.test(introEv.line), false, 'Banter must never contain emojis');
 
-  sim.tick = 300;
+  assert.equal(DEFAULT_BANTER_COOLDOWN_TICKS, 960, 'v18 banter cooldown must be 960 ticks (16s)');
+  sim.tick = 1 + DEFAULT_BANTER_COOLDOWN_TICKS;
   sim.fighters[1].hp = Math.floor(sim.fighters[1].maxHp * 0.55);
   const hp60Evs = evaluateBanterEvent(dir, sim, []);
   assert.equal(hp60Evs.length, 1);
   assert.equal(hp60Evs[0].trigger, 'hp_60');
 
-  sim.tick = 320;
+  sim.tick = 20 + DEFAULT_BANTER_COOLDOWN_TICKS;
   const bossEvs = evaluateBanterEvent(dir, sim, [{ type: 'boss_phase_shift', phase: 2, slot: 1 }]);
   assert.equal(bossEvs.length, 1);
   assert.equal(bossEvs[0].trigger, 'boss_phase');
@@ -475,13 +477,16 @@ test('V16-10. Comfort Settings, Physics Spec Sync (jumpImpulseMps=14.5), altCost
   assert.equal(PHYSICS.jumpImpulseMps, 14.5, 'jumpImpulseMps must match locked 14.5 spec');
   assert.equal(PHYSICS.hurtboxFairnessScale, 0.82);
 
-  // Comfort Settings defaults & clamping + persistence
-  assert.equal(DEFAULT_A11Y_SETTINGS.pointerLockFreeFly, false, 'Pointer Lock Free-Fly must default OFF');
+  // Comfort Settings defaults & clamping + persistence (v18: Pointer Lock ON in live Free-Fly, strictly OFF in ?agent=1!)
+  assert.equal(DEFAULT_A11Y_SETTINGS.pointerLockFreeFly, true, 'v18 Pointer Lock Free-Fly defaults ON for human play');
   assert.deepEqual(VALID_COLORBLIND_MODES, ['none', 'protanopia', 'deuteranopia', 'tritanopia']);
 
   const mem = new Map();
   const mockStore = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) };
   const inputCfg = new InputConfigStore(mockStore);
+  assert.equal(inputCfg.shouldAllowPointerLock({ isAgentMode: true, lockOn: false }), false, '?agent=1 must strictly suppress Pointer Lock');
+  assert.equal(inputCfg.shouldAllowPointerLock({ isAgentMode: false, lockOn: true }), false, 'Lock-On mode must suppress Pointer Lock');
+  assert.equal(inputCfg.shouldAllowPointerLock({ isAgentMode: false, lockOn: false }), true, 'Human Free-Fly mode enables Pointer Lock by default');
   inputCfg.updateA11y({ baseFov: 99, reducedFlash: true, fogRelief: true, pointerLockFreeFly: true, colorblindMode: 'protanopia' });
   assert.equal(inputCfg.a11y.baseFov, 82, 'Base FOV must clamp cleanly to max 82');
   inputCfg.updateA11y({ baseFov: 40 });

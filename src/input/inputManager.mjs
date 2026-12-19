@@ -4,7 +4,7 @@
  *  - Alt hold-to-peek Technique/Transform Radial Wheel, Revenge Counter, Sparking! Overdrive charge, Tier Ascension & Co-Op Target Switch
  *  - Plug-and-Play Web Gamepad API (`navigator.getGamepads()`) + Dual-Rumble Haptics
  *  - Accessibility & Camera Comfort Settings (Sensitivity, Invert Y, Screen Shake, Base FOV, Flash/Fog Relief, Subtitles, Colorblind Palette)
- *  - Opt-in Free-Fly Pointer Lock strictly OFF by default (`pointerLockFreeFly: false`) and NEVER enabled in `?agent=1`.
+ *  - Free-Fly Pointer Lock enabled by default for live play (`pointerLockFreeFly: true`) and STRICTLY disabled in `?agent=1`.
  * Pure zero-DOM-at-import design so headless Node unit tests can test presets, remapping & gamepad decoding cleanly.
  */
 
@@ -98,6 +98,8 @@ export const KEYBIND_LABELS = {
 };
 
 export const VALID_COLORBLIND_MODES = ['none', 'protanopia', 'deuteranopia', 'tritanopia'];
+export const VALID_VOICE_CHATTER_LEVELS = ['reduced', 'classic', 'minimal'];
+export const VALID_SUBTITLE_MODES = ['major', 'all', 'off'];
 
 export const DEFAULT_A11Y_SETTINGS = {
   cameraSensitivity: 1.0, // 0.4 .. 2.0
@@ -106,8 +108,10 @@ export const DEFAULT_A11Y_SETTINGS = {
   baseFov: 62, // 54 .. 82 degrees
   reducedFlash: false, // Impact-Flash / Motion Relief
   fogRelief: false, // Fog / Volcanic Darkness Relief
-  pointerLockFreeFly: false, // Opt-in Free-Fly Pointer Lock (default OFF!)
-  subtitles: true,
+  pointerLockFreeFly: true, // Free-Fly Pointer Lock (default ON in live play, strictly OFF in ?agent=1!)
+  subtitles: true, // Backwards-compatible boolean mirror (`subtitleMode !== 'off'`)
+  subtitleMode: 'major', // 'major' | 'all' | 'off'
+  voiceChatterLevel: 'reduced', // 'reduced' | 'classic' | 'minimal'
   colorblindMode: 'none', // none | protanopia | deuteranopia | tritanopia
   rumbleEnabled: true,
 };
@@ -121,7 +125,21 @@ function sanitizeA11ySettings(raw = {}) {
   merged.reducedFlash = Boolean(merged.reducedFlash);
   merged.fogRelief = Boolean(merged.fogRelief);
   merged.pointerLockFreeFly = Boolean(merged.pointerLockFreeFly);
-  merged.subtitles = merged.subtitles !== false;
+  merged.voiceChatterLevel = VALID_VOICE_CHATTER_LEVELS.includes(merged.voiceChatterLevel) ? merged.voiceChatterLevel : 'reduced';
+  const hasExplicitMode = Boolean(raw && typeof raw === 'object' && 'subtitleMode' in raw && VALID_SUBTITLE_MODES.includes(raw.subtitleMode));
+  const hasExplicitBool = Boolean(raw && typeof raw === 'object' && 'subtitles' in raw && !hasExplicitMode);
+  if (hasExplicitMode) {
+    merged.subtitleMode = raw.subtitleMode;
+    merged.subtitles = merged.subtitleMode !== 'off';
+  } else if (hasExplicitBool) {
+    merged.subtitles = raw.subtitles !== false;
+    merged.subtitleMode = merged.subtitles
+      ? (VALID_SUBTITLE_MODES.includes(merged.subtitleMode) && merged.subtitleMode !== 'off' ? merged.subtitleMode : 'major')
+      : 'off';
+  } else {
+    merged.subtitleMode = VALID_SUBTITLE_MODES.includes(merged.subtitleMode) ? merged.subtitleMode : 'major';
+    merged.subtitles = merged.subtitleMode !== 'off';
+  }
   merged.rumbleEnabled = merged.rumbleEnabled !== false;
   merged.colorblindMode = VALID_COLORBLIND_MODES.includes(merged.colorblindMode) ? merged.colorblindMode : 'none';
   return merged;
@@ -223,12 +241,20 @@ export class InputConfigStore {
   }
 
   updateA11y(partial) {
-    this.a11y = sanitizeA11ySettings({ ...this.a11y, ...(partial || {}) });
+    const patch = { ...(partial || {}) };
+    if ('subtitles' in patch && !('subtitleMode' in patch)) {
+      patch.subtitleMode = patch.subtitles === false
+        ? 'off'
+        : (this.a11y.subtitleMode === 'off' ? 'major' : this.a11y.subtitleMode);
+    } else if ('subtitleMode' in patch && VALID_SUBTITLE_MODES.includes(patch.subtitleMode)) {
+      patch.subtitles = patch.subtitleMode !== 'off';
+    }
+    this.a11y = sanitizeA11ySettings({ ...this.a11y, ...patch });
     this.save();
   }
 
   /**
-   * Strict guard for opt-in Free-Fly Pointer Lock: OFF by default and NEVER allowed in `?agent=1`.
+   * Strict guard for Free-Fly Pointer Lock: ON by default in live Free-Fly and NEVER allowed in `?agent=1`.
    */
   shouldAllowPointerLock({ isAgentMode = false, lockOn = true, isAttract = false, settingsOpen = false } = {}) {
     if (isAgentMode || lockOn || isAttract || settingsOpen) return false;
@@ -300,7 +326,7 @@ export class InputConfigStore {
       dash: held(5),
       dashTap: edge(5),
       zBurstPressed: (held(6) && edge(5)) || (held(5) && edge(6)),
-      attackPressed: edge(2) && !rt,
+      attackPressed: edge(2) && !rt && !held(1),
       heavyHold: held(2) && rt,
       finisherDir: held(0) ? 1 : lb ? -1 : moveZ > 0.55 ? 2 : 0,
       kiBlastTap: edge(3) && !rt && !lb,
