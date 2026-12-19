@@ -666,10 +666,10 @@ export function installDebugAndLookDevBridge(ctx) {
 
           // Tight V-formation flanks matching Plate 05: all 7 warriors 100% inside frame w/ tall canyon cliffs framing top corners!
           const extrasSpec = [
-            { x: -16.52, z: 18.0, yaw: -0.28, clip: 'KiCharge', tier: 2, yAdd: 0.0, capeKi: 0.65, capeWind: { x: 8, y: 2.5, z: -4 }, capeSteps: 18 },      // gohan (far-right front SSJ2)
+            { x: -16.52, z: 18.0, yaw: -0.28, clip: 'KiCharge', tier: 2, yAdd: 0.0, capeKi: 0.42, capeWind: { x: 4.5, y: 0.3, z: -4.0 }, capeSteps: 16 },      // gohan (far-right front SSJ2)
             { x: -18.90, z: 17.3, yaw: 0.16, clip: 'KiCharge', tier: 1, yAdd: 0.0 },       // vegeta (mid-left SSJ)
             { x: -17.02, z: 17.3, yaw: -0.18, clip: 'Attack_Heavy', tier: 0, yAdd: 0.26 }, // trunks (mid-right sword slash)
-            { x: -18.74, z: 16.6, yaw: 0.14, clip: 'Beam_Cast', tier: 0, yAdd: 0.64, capeKi: 0.85, capeWind: { x: -12, y: 5, z: -5 }, capeSteps: 22 },     // piccolo (upper-left hovering w/ full turban + billowing cape)
+            { x: -18.74, z: 16.6, yaw: 0.14, clip: 'Beam_Cast', tier: 0, yAdd: 0.64, capeKi: 0.45, capeWind: { x: -5.5, y: 0.4, z: -4.5 }, capeSteps: 18 },     // piccolo (upper-left hovering w/ natural cape flare)
             { x: -17.20, z: 16.6, yaw: -0.14, clip: 'DeathBeam_Pose', tier: 0, yAdd: 0.88 }, // frieza (upper-right hovering)
           ];
           for (let k = 0; k < Math.min(extraRosterViews.length, extrasSpec.length); k++) {

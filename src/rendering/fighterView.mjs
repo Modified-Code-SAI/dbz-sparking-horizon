@@ -192,13 +192,13 @@ function createDemonClanMantle({ isGohan = false, rimHex = '#fbbf24', awakenedRi
   });
   const geos = [];
 
-  // Sculpted draped Demon-Clan cowl collar around upper chest / neck
-  const collarGeo = new THREE.TorusGeometry(0.145 * scale, 0.044 * scale, 10, 22);
+  // Sculpted draped Demon-Clan cowl collar around upper chest / neck (lowered & sloped down for Gohan so chin/mouth stay 100% clear!)
+  const collarGeo = new THREE.TorusGeometry((isGohan ? 0.155 : 0.145) * scale, (isGohan ? 0.030 : 0.044) * scale, 10, 22);
   collarGeo.scale(1.12, 0.88, 0.94);
   geos.push(collarGeo);
   const collar = new THREE.Mesh(collarGeo, collarMat);
-  collar.position.set(0, isGohan ? 0.115 : 0.175, -0.015 * scale);
-  collar.rotation.set(Math.PI * 0.5 + 0.24, 0, 0);
+  collar.position.set(0, isGohan ? 0.052 : 0.175, (isGohan ? -0.028 : -0.015) * scale);
+  collar.rotation.set(Math.PI * 0.5 + (isGohan ? -0.16 : 0.24), 0, 0);
   collar.castShadow = true;
   collar.receiveShadow = true;
   group.add(collar);
@@ -211,7 +211,7 @@ function createDemonClanMantle({ isGohan = false, rimHex = '#fbbf24', awakenedRi
   group.add(collarOut);
 
   // Left & Right sculpted winged Demon-Clan pauldrons
-  const yMount = isGohan ? 0.112 : 0.168;
+  const yMount = isGohan ? 0.070 : 0.168;
   for (const sgn of [-1, 1]) {
     const pGeo = createSculptedWingPauldronGeometry(sgn, scale);
     geos.push(pGeo);

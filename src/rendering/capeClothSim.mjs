@@ -118,7 +118,7 @@ export function stepCapeClothGrid(state, dt, params = {}) {
 
     for (let r = 1; r < rows; r++) {
       const v = r / (rows - 1), flow = 0.28 + 0.72 * v;
-      const kiUp = kiCharge * (16.5 + 14.0 * v), kiOut = kiCharge * (7.5 + 8.5 * v);
+      const kiUp = kiCharge * (3.6 + 3.0 * v), kiOut = kiCharge * (12.5 + 13.5 * v);
       const yawOut = Math.abs(yawVel) * (0.45 + 1.15 * v);
       for (let c = 0; c < cols; c++) {
         const i3 = (r * cols + c) * 3, px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
@@ -155,7 +155,8 @@ export function stepCapeClothGrid(state, dt, params = {}) {
         }
       }
       for (let r = 1; r < rows; r++) {
-        const maxD = (r / (rows - 1)) * length * 1.12 + 0.04, maxD2 = maxD * maxD;
+        const vRow = r / (rows - 1), maxD = vRow * length * 1.12 + 0.04, maxD2 = maxD * maxD;
+        const maxCeilY = ay + 0.16 + 0.10 * vRow;
         for (let c = 0; c < cols; c++) {
           const top3 = c * 3, i3 = (r * cols + c) * 3;
           let px = pos[i3], py = pos[i3 + 1], pz = pos[i3 + 2];
@@ -171,6 +172,7 @@ export function stepCapeClothGrid(state, dt, params = {}) {
             const inv = (capR + 0.008) / (Math.hypot(cdx, cdy, cdz) || 1.0);
             px = cx + cdx * inv; py = cy + cdy * inv; pz = cz + cdz * inv;
           }
+          if (py > maxCeilY) py = maxCeilY;
           if (py < floorY + 0.06) py = floorY + 0.06;
           pos[i3] = px; pos[i3 + 1] = py; pos[i3 + 2] = pz;
         }

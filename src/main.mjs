@@ -2228,7 +2228,13 @@ async function boot() {
                     ddaSummary,
                     extraNote,
                     continueLabel,
-                    modeLabel: isCoopMatch ? 'CO-OP RAID' : activeMode.toUpperCase(),
+                    modeLabel: isCoopMatch
+                      ? 'CO-OP RAID'
+                      : activeMode === 'campaign'
+                        ? 'SAGA'
+                        : activeMode === 'vs'
+                          ? ((sim.teamBattle?.teams?.[0]?.length || 1) >= 3 ? '3V3 VS' : (sim.teamBattle?.teams?.[0]?.length || 1) === 2 ? '2V2 VS' : '1V1 VS')
+                          : activeMode.toUpperCase(),
                     dramaticFinish: isDramatic,
                   });
                 }

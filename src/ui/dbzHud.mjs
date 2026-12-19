@@ -952,7 +952,11 @@ export class DBZBattleHud {
       `<span class="dbz-ko-pill">HITS: ${hitsLanded} · VANISH: ${vanishesLanded}</span>`,
     ];
     if (ddaSummary?.tierLabel) pills.push(`<span class="dbz-ko-pill">CPU: ${ddaSummary.tierLabel}</span>`);
-    else if (modeLabel) pills.push(`<span class="dbz-ko-pill">${stripHudEmojis(modeLabel)}</span>`);
+    else if (modeLabel) {
+      const cleanMode = stripHudEmojis(modeLabel).toUpperCase();
+      const fmtMode = cleanMode === 'VS' ? '1V1 VS' : cleanMode === 'CAMPAIGN' ? 'SAGA' : cleanMode;
+      if (fmtMode) pills.push(`<span class="dbz-ko-pill">${fmtMode}</span>`);
+    }
     this.root.querySelector('#dbz-ko-stats').innerHTML = pills.join('');
 
     const contBtn = this.root.querySelector('#btn-ko-continue');

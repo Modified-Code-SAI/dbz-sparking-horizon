@@ -596,7 +596,7 @@ function createWestCityRoadDecalTexture(size = 512) {
  * Sunlit cracked Capsule Corp urban avenue plaza, dense ruined Capsule Corp skyline cluster
  * on the left/west flank + warm terracotta canyon mesa cliffs on the right/east flank!
  */
-export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTemplates = null) {
+export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTemplates = null, formations = null) {
   const group = new THREE.Group();
   group.name = 'DBZ_WestCityDetails';
 
@@ -624,7 +624,7 @@ export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTe
   group.add(skylineGroup);
   let skylinePopulated = false;
 
-  const populateSkyline = (tmpls) => {
+  const populateSkyline = (tmpls, activeFormations = formations) => {
     if (!tmpls || skylinePopulated) return;
     const towerTmpl = tmpls.west_city_tower;
     const archTmpl = tmpls.west_city_archway;
@@ -632,6 +632,30 @@ export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTe
     const outcropTmpl = tmpls.wasteland_outcrop;
     if (!towerTmpl && !mesaTmpl) return;
     skylinePopulated = true;
+
+    // Collect destructible tower & archway XZ obstacles so right-side mesas/rubble NEVER clip into Capsule Corp towers!
+    const towerObstacles = Array.isArray(activeFormations)
+      ? activeFormations
+          .filter((f) => f?.pos && (f.kind === 'west_city_tower' || f.kind === 'west_city_archway'))
+          .map((f) => ({ x: f.pos.x, z: f.pos.z, r: f.radius || 5.2 }))
+      : [];
+    const findClearMesaSpot = (x0, z0, sc) => {
+      const isClear = (cx, cz) => {
+        for (const ob of towerObstacles) {
+          const minClear = Math.max(18.5, ob.r + sc * 7.8);
+          if (Math.hypot(cx - ob.x, cz - ob.z) < minClear) return false;
+        }
+        return true;
+      };
+      if (isClear(x0, z0)) return [x0, z0];
+      const nudges = [
+        [18, 0], [16, -16], [16, 16], [0, -20], [0, 20], [26, -12], [26, 12],
+      ];
+      for (const [dx, dz] of nudges) {
+        if (isClear(x0 + dx, z0 + dz)) return [x0 + dx, z0 + dz];
+      }
+      return null;
+    };
 
     if (towerTmpl) {
       const leftTowers = [
@@ -673,9 +697,12 @@ export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTe
         [102, -20, 2.60, 0.3], [74, 48, 1.85, 1.4], [92, -92, 2.75, 1.9],
       ];
       for (const [x, z, sc, yaw] of rightMesas) {
+        const spot = findClearMesaSpot(x, z, sc);
+        if (!spot) continue;
+        const [mx, mz] = spot;
         const inst = mesaTmpl.clone(true);
-        const y = sampleTerrainHeight('west_city', x, z);
-        inst.position.set(x, y - 1.2, z);
+        const y = sampleTerrainHeight('west_city', mx, mz);
+        inst.position.set(mx, y - 1.2, mz);
         inst.rotation.y = yaw;
         inst.scale.set(sc * 1.45, sc * 1.15, sc * 1.35);
         inst.userData.isVistaLayer = true;
@@ -688,9 +715,12 @@ export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTe
         [22, -52, 1.45, 0.9], [54, 28, 1.60, 1.1],
       ];
       for (const [x, z, sc, yaw] of rubbleCliffs) {
+        const spot = findClearMesaSpot(x, z, sc);
+        if (!spot) continue;
+        const [rx, rz] = spot;
         const inst = outcropTmpl.clone(true);
-        const y = sampleTerrainHeight('west_city', x, z);
-        inst.position.set(x, y - 0.6, z);
+        const y = sampleTerrainHeight('west_city', rx, rz);
+        inst.position.set(rx, y - 0.6, rz);
         inst.rotation.y = yaw;
         inst.scale.setScalar(sc * 1.65);
         inst.userData.isVistaLayer = true;
@@ -698,7 +728,7 @@ export function buildWestCityArenaDetails(zoneGroup, renderer, texLoader, propTe
       }
     }
   };
-  if (propTemplates) populateSkyline(propTemplates);
+  if (propTemplates) populateSkyline(propTemplates, formations);
 
   // Subtle glowing amber ember fissures around ruined avenue perimeter (VFX glow accents)
   const fissureMat = new THREE.ShaderMaterial({

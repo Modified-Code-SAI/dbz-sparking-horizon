@@ -252,7 +252,7 @@ export function renderOnlineLobbyStage(container, ctx) {
     errBox.textContent = badge.errorText;
     errBox.classList.toggle('show', Boolean(badge.errorText));
     const inRoom = Boolean(st.roomCode && (st.waiting || st.inWaitingRoom));
-    $('#dbz-online-status').textContent = badge.errorText ? `ERROR: ${badge.errorText}` : badge.isLocalOnly ? 'LOCAL SAME-PC ONLY' : inRoom ? `WAITING · ${st.roomCode}` : badge.text;
+    const subStatus = badge.errorText ? `ERROR: ${badge.errorText}` : inRoom ? `WAITING · ${st.roomCode}` : ''; const subEl = $('#dbz-online-status'); if (subEl) { subEl.textContent = subStatus; subEl.style.display = (subStatus && subStatus !== badge.text) ? '' : 'none'; }
     $('#dbz-waiting-room-panel').classList.toggle('show', inRoom);
     $('#online-browse-panel').style.display = inRoom ? 'none' : 'flex';
     $('#online-wait-local-warn').classList.toggle('show', inRoom && badge.isLocalOnly);

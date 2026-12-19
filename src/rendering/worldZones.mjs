@@ -1023,7 +1023,8 @@ export class DBZWorldZones {
         this.zoneGroup,
         this.renderer,
         this.texLoader,
-        this.propTemplates
+        this.propTemplates,
+        destructionSys?.formations || null
       );
       if (this.westCityCtrl?.foliage) this.foliageRig = this.westCityCtrl.foliage;
     } else {
@@ -1069,7 +1070,7 @@ export class DBZWorldZones {
             this.cellGamesCtrl.attachRingGlb(this.propTemplates.cell_games_ring);
           }
           if (isWestCity && this.westCityCtrl?.populateSkyline) {
-            this.westCityCtrl.populateSkyline(this.propTemplates);
+            this.westCityCtrl.populateSkyline(this.propTemplates, destructionSys?.formations || null);
           }
           this._placeFormations(zoneId, destructionSys, formCtx);
         }

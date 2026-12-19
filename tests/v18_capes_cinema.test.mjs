@@ -222,6 +222,45 @@ test('V18-CAPE-03. Turn yaw centrifugal whip, vertical dive/ascend lift & Ki-cha
   assert.ok(chargeHem.z < calmHem.z - 0.18, `Ki-charge radial updraft must billow cape outward behind fighter`);
 });
 
+test('V18-CAPE-03B. Anti-inversion vertical ceiling: cape NEVER flips above shoulders during Ki charge, Sparking! or Victory', () => {
+  const anchorY = 1.5;
+  const basis = {
+    anchorPos: { x: 0, y: anchorY, z: 0 },
+    rightDir: { x: 1, y: 0, z: 0 },
+    upDir: { x: 0, y: 1, z: 0 },
+    backDir: { x: 0, y: 0, z: -1 },
+    capsuleA: { x: 0, y: 1.38, z: 0 },
+    capsuleB: { x: 0, y: 0.35, z: 0 },
+    capsuleRadius: 0.25,
+    wind: { x: -2.4, y: 1.5, z: -3.2 },
+    floorY: 0,
+  };
+  const maxVertexY = (st) => {
+    let m = -Infinity;
+    for (let i = 1; i < st.pos.length; i += 3) if (st.pos[i] > m) m = st.pos[i];
+    return m;
+  };
+  const scenarios = [
+    { name: 'full_ki_charge', params: { kiCharge01: 1.0, sparkingMode: false, vel: { x: 0, y: 0, z: 0 } } },
+    { name: 'sparking_overdrive', params: { kiCharge01: 1.0, sparkingMode: true, vel: { x: 4.5, y: 1.2, z: -6.0 }, yawVel: 5.0 } },
+    { name: 'victory_hover', params: { kiCharge01: 0.72, sparkingMode: true, vel: { x: 0, y: 0.6, z: 0 } } },
+  ];
+  for (const sc of scenarios) {
+    const st = createCapeClothState();
+    resetCapeClothPose(st, basis.anchorPos, basis.rightDir, basis.upDir, basis.backDir);
+    let peakY = -Infinity;
+    for (let t = 0; t < 180; t++) {
+      stepCapeClothGrid(st, 1 / 60, { ...basis, ...sc.params });
+      const yNow = maxVertexY(st);
+      if (yNow > peakY) peakY = yNow;
+    }
+    assert.ok(
+      peakY <= anchorY + 0.28,
+      `${sc.name} inverted cape above shoulder ceiling (peakY=${peakY.toFixed(3)} > ${(anchorY + 0.28).toFixed(3)})`
+    );
+  }
+});
+
 test('V18-CAPE-04. Ambient biome wind ripples, capsule collision push-out, Z-Vanish teleport & smooth normals', () => {
   const st = createCapeClothState({ capsuleRadius: 0.26, length: 1.3 });
   const basis = {
