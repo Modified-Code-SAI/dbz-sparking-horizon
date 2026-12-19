@@ -21,7 +21,8 @@ import {
   createGroundedContactShadow,
   triggerTintedHitFlash,
 } from './aaa_render_kernel.mjs';
-import { AAAAnimationController } from '../core/aaa_gameplay_physics_audio.mjs';
+import { AAAAnimationController, CriticallyDampedSpring } from '../core/aaa_gameplay_physics_audio.mjs';
+import { CapeClothSim, createAnimeClothCelMaterial } from './capeClothSim.mjs';
 import { getFighterDef } from '../sim/fightersData.mjs';
 import { sampleFloorOrWaterY } from '../sim/math3d.mjs';
 
@@ -98,6 +99,156 @@ function createAnimeInkOutlineMaterial(thickness = 0.0056, colorHex = 0x140c16) 
   return mat;
 }
 
+function createSculptedWingPauldronGeometry(sideSign = 1, scale = 1.0) {
+  // Closed sculpted beveled Demon-Clan weighted shoulder pauldron (top + underside + stitched rim, zero spheres!)
+  const cols = 10, rows = 8;
+  const layerVerts = cols * rows;
+  const positions = new Float32Array(layerVerts * 2 * 3);
+  const clothData = new Float32Array(layerVerts * 2 * 3);
+  const indices = [];
+
+  for (let layer = 0; layer < 2; layer++) {
+    const isBottom = layer === 1;
+    const baseV = layer * layerVerts;
+    for (let r = 0; r < rows; r++) {
+      const v = r / (rows - 1);
+      const zSpan = (0.5 - v) * 0.24 * scale;
+      for (let c = 0; c < cols; c++) {
+        const u = c / (cols - 1);
+        const arch = Math.sin(v * Math.PI);
+        const flareUp = Math.pow(u, 1.35) * 0.085 * scale;
+        const crown = arch * (0.048 * (1.0 - 0.35 * u) + 0.018 * u) * scale;
+        const ridge = Math.sin(u * Math.PI * 2.5) * 0.008 * scale * arch;
+        const thick = isBottom ? -(0.012 + 0.018 * arch) * scale : 0.0;
+        const x = sideSign * (0.095 + u * 0.275) * scale;
+        const y = (0.012 + flareUp + crown + ridge - (1.0 - arch) * 0.036 * scale) + thick;
+        const z = zSpan * (0.82 + 0.36 * u) - 0.025 * scale - u * 0.032 * scale;
+        const idx = (baseV + r * cols + c) * 3;
+        positions[idx] = x; positions[idx + 1] = y; positions[idx + 2] = z;
+        clothData[idx] = u; clothData[idx + 1] = v;
+        clothData[idx + 2] = isBottom ? 0.78 : (0.85 + 0.15 * arch);
+      }
+    }
+  }
+
+  const pushQuad = (a, b, c, d, flip) => {
+    if (!flip) indices.push(a, b, c, a, c, d);
+    else indices.push(a, c, b, a, d, c);
+  };
+  const flipTop = sideSign > 0;
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const t00 = r * cols + c, t10 = t00 + 1, t01 = t00 + cols, t11 = t01 + 1;
+      pushQuad(t00, t01, t11, t10, flipTop);
+      const b00 = layerVerts + t00, b10 = layerVerts + t10, b01 = layerVerts + t01, b11 = layerVerts + t11;
+      pushQuad(b00, b01, b11, b10, !flipTop);
+    }
+  }
+  // Stitch front, back, inner, and outer beveled rim walls so BackSide ink outline wraps 360 deg cleanly
+  for (let c = 0; c < cols - 1; c++) {
+    const f0 = c, f1 = c + 1;
+    pushQuad(f0, f1, layerVerts + f1, layerVerts + f0, flipTop);
+    const k0 = (rows - 1) * cols + c, k1 = k0 + 1;
+    pushQuad(k0, layerVerts + k0, layerVerts + k1, k1, flipTop);
+  }
+  for (let r = 0; r < rows - 1; r++) {
+    const in0 = r * cols, in1 = in0 + cols;
+    pushQuad(in0, layerVerts + in0, layerVerts + in1, in1, flipTop);
+    const out0 = r * cols + (cols - 1), out1 = out0 + cols;
+    pushQuad(out0, out1, layerVerts + out1, layerVerts + out0, flipTop);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('aClothData', new THREE.BufferAttribute(clothData, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createDemonClanMantle({ isGohan = false, rimHex = '#fbbf24', awakenedRimHex = '#fde047', outlineMat } = {}) {
+  const scale = isGohan ? 0.78 : 1.0;
+  const group = new THREE.Group();
+  group.name = isGohan ? 'Gohan_DemonClanMantle' : 'Piccolo_DemonClanMantle';
+  const mat = createAnimeClothCelMaterial(THREE, {
+    baseHex: 0xf5f2eb,
+    shadowTint: [0.76, 0.80, 0.90],
+    liningTint: [0.72, 0.76, 0.86],
+    rimHex,
+    awakenedRimHex,
+    doubleSided: false,
+    useClothDataAttr: true,
+    cacheTag: isGohan ? 'gohan-mantle' : 'piccolo-mantle',
+  });
+  const collarMat = createAnimeClothCelMaterial(THREE, {
+    baseHex: 0xf4f1ea,
+    shadowTint: [0.76, 0.80, 0.90],
+    liningTint: [0.74, 0.78, 0.88],
+    rimHex,
+    awakenedRimHex,
+    doubleSided: false,
+    useClothDataAttr: false,
+    cacheTag: isGohan ? 'gohan-collar' : 'piccolo-collar',
+  });
+  const geos = [];
+
+  // Sculpted draped Demon-Clan cowl collar around upper chest / neck
+  const collarGeo = new THREE.TorusGeometry(0.145 * scale, 0.044 * scale, 10, 22);
+  collarGeo.scale(1.12, 0.88, 0.94);
+  geos.push(collarGeo);
+  const collar = new THREE.Mesh(collarGeo, collarMat);
+  collar.position.set(0, isGohan ? 0.115 : 0.175, -0.015 * scale);
+  collar.rotation.set(Math.PI * 0.5 + 0.24, 0, 0);
+  collar.castShadow = true;
+  collar.receiveShadow = true;
+  group.add(collar);
+
+  const collarOut = new THREE.Mesh(collarGeo, outlineMat);
+  collarOut.position.copy(collar.position);
+  collarOut.rotation.copy(collar.rotation);
+  collarOut.userData.isOutline = true;
+  collarOut.userData.isVFX = true;
+  group.add(collarOut);
+
+  // Left & Right sculpted winged Demon-Clan pauldrons
+  const yMount = isGohan ? 0.112 : 0.168;
+  for (const sgn of [-1, 1]) {
+    const pGeo = createSculptedWingPauldronGeometry(sgn, scale);
+    geos.push(pGeo);
+    const pad = new THREE.Mesh(pGeo, mat);
+    pad.position.set(0, yMount, 0);
+    pad.castShadow = true;
+    pad.receiveShadow = true;
+    group.add(pad);
+
+    const padOut = new THREE.Mesh(pGeo, outlineMat);
+    padOut.position.copy(pad.position);
+    padOut.userData.isOutline = true;
+    padOut.userData.isVFX = true;
+    group.add(padOut);
+  }
+
+  return {
+    group,
+    materials: [mat, collarMat],
+    geometries: geos,
+    setShaderState({ transformTier = 0, sparking = false } = {}) {
+      const t = Math.max(0, Math.min(2, Number(transformTier) || 0));
+      const sp = sparking ? 1.0 : 0.0;
+      for (const m of [mat, collarMat]) {
+        const u = m.userData?.clothUniforms;
+        if (u) { u.uTransformTier.value = t; u.uSparking.value = sp; }
+      }
+    },
+    dispose() {
+      if (group.parent) group.parent.remove(group);
+      for (const g of geos) g.dispose();
+      mat.dispose();
+      collarMat.dispose();
+    },
+  };
+}
+
 function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
   fighterId = 'goku',
   rimHex = '#fbbf24',
@@ -120,8 +271,8 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
       if (!mat.isMeshStandardMaterial && !mat.isMeshPhysicalMaterial) return;
       // Keep vertexColors off in Three's default multiply path so we apply baked COLOR_0 AO smoothly inside our cel pass!
       mat.vertexColors = false;
-      mat.roughness = isCell ? 0.44 : isFrieza ? 0.54 : Math.max(0.84, mat.roughness ?? 0.86);
-      mat.metalness = isCell ? 0.18 : isFrieza ? 0.14 : 0.02;
+      mat.roughness = isCell ? 0.44 : isFrieza ? 0.54 : Math.max(0.86, mat.roughness ?? 0.88);
+      mat.metalness = isCell ? 0.18 : isFrieza ? 0.14 : 0.01;
 
       const uAwakened = { value: 0.0 };
       const uTransformTier = { value: 0.0 };
@@ -231,6 +382,7 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
             `#include <map_fragment>
              float vUnlitSkinMask = 0.0;
              float vWarmSkinOnly = 0.0;
+             float vWhiteClothMask = 0.0;
              float vSsjHairMask = 0.0;
              float vHairZoneMask = 0.0;
              float vCellCarapaceMask = 0.0;
@@ -243,15 +395,21 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                  * smoothstep(0.95, 1.08, diffuseColor.r / max(diffuseColor.g, 0.01))
                  * (1.0 - smoothstep(0.46, 0.64, satA))
                  * (1.0 - smoothstep(2.6, 3.6, diffuseColor.r / max(diffuseColor.b, 0.01)));
-               float whiteArmor = smoothstep(0.42, 0.60, minA) * (1.0 - smoothstep(0.20, 0.36, satA));
+               float whiteSurface = smoothstep(0.42, 0.60, minA) * (1.0 - smoothstep(0.20, 0.36, satA));
+               float cellFaceWhite = uIsCell > 0.5
+                 ? whiteSurface * smoothstep(uHairMinY - 0.14, uHairMinY - 0.02, vLocalPosY)
+                 : 0.0;
+               float friezaShellWhite = uIsFrieza > 0.5 ? whiteSurface : 0.0;
                vWarmSkinOnly = clamp(warmSkin, 0.0, 1.0);
-               vUnlitSkinMask = clamp(max(warmSkin, whiteArmor), 0.0, 1.0);
+               // v18.0 FIX: Never classify white fabric/capes/turbans as unlit skinSafe!
+               vUnlitSkinMask = clamp(max(warmSkin, cellFaceWhite), 0.0, 1.0);
+               vWhiteClothMask = clamp(whiteSurface * (1.0 - vWarmSkinOnly) * (1.0 - uIsFrieza) * (1.0 - cellFaceWhite), 0.0, 1.0);
 
                // Perfect Cell Bio-Carapace mask (green bio-plates + glossy dark chest/shoulder chitin, excludes white face!)
                if (uIsCell > 0.5) {
                  float greenBio = smoothstep(0.06, 0.18, diffuseColor.g - max(diffuseColor.r * 0.85, diffuseColor.b * 0.95));
                  float darkChitin = smoothstep(0.22, 0.06, luma) * (1.0 - smoothstep(uHairMinY - 0.12, uHairMinY - 0.02, vLocalPosY));
-                 vCellCarapaceMask = clamp(max(greenBio, darkChitin * 0.75) * (1.0 - whiteArmor), 0.0, 1.0);
+                 vCellCarapaceMask = clamp(max(greenBio, darkChitin * 0.75) * (1.0 - cellFaceWhite), 0.0, 1.0);
                }
 
                // Alternate Costume zero-MB palette swap (preserves skin, eyes & face!)
@@ -261,11 +419,11 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                    // Perfect Cell Alt: Crimson-Gold Bio-Carapace (Cell Max homage)
                    float greenPlates = smoothstep(0.04, 0.16, diffuseColor.g - diffuseColor.b);
                    vec3 crimsonGold = mix(vec3(0.68, 0.08, 0.14), vec3(0.96, 0.72, 0.16), smoothstep(0.32, 0.76, luma));
-                   diffuseColor.rgb = mix(diffuseColor.rgb, crimsonGold * (0.55 + luma * 0.85), greenPlates * (1.0 - whiteArmor) * 0.92);
+                   diffuseColor.rgb = mix(diffuseColor.rgb, crimsonGold * (0.55 + luma * 0.85), greenPlates * (1.0 - cellFaceWhite) * 0.92);
                  } else if (uIsFrieza > 0.5) {
                    // Golden Frieza Emperor Palette
                    vec3 goldBody = mix(vec3(0.84, 0.62, 0.12), vec3(1.0, 0.88, 0.36), smoothstep(0.35, 0.85, luma));
-                   diffuseColor.rgb = mix(diffuseColor.rgb, goldBody, whiteArmor * 0.88);
+                   diffuseColor.rgb = mix(diffuseColor.rgb, goldBody, friezaShellWhite * 0.88);
                  } else if (uIsGohan > 0.5) {
                    // Gohan Alt: Classic Orange Turtle Gi Homage
                    vec3 orangeGi = vec3(0.95, 0.42, 0.07) * (0.65 + luma * 0.9);
@@ -337,28 +495,32 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                // Crisp 2-band sunlit anime cel threshold driven by hero key direction + scene diffuse luminance
                vec3 keyDirV = normalize(vec3(0.36, 0.74, 0.56));
                float faceZone = smoothstep(uHairMinY - 0.13, uHairMinY - 0.03, vLocalPosY);
-               float skinSafe = clamp(max(vUnlitSkinMask, faceZone), 0.0, 1.0);
+               // v18.0 FIX: skinSafe protects warm skin & actual face ONLY — white fabric/capes get full cel shading, AO & rim!
+               float skinSafe = clamp(max(vUnlitSkinMask, faceZone * (1.0 - vWhiteClothMask * 0.75)), 0.0, 1.0);
                float ndlKey = dot(Nv, keyDirV) * 0.5 + 0.5;
                float lumOut = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722));
                float celMetric = mix(ndlKey, clamp(lumOut * 1.45, 0.0, 1.0), 0.42);
 
-               // Hard-stepped 2-tone anime diffuse band (narrow anti-aliased 0.055 transition edge — zero muddy clay!)
+               // Hard-stepped 2-tone anime diffuse band (narrow anti-aliased 0.06 transition edge — zero muddy clay!)
                float sunlitMask = smoothstep(0.42, 0.48, celMetric);
-               float shadowFloor = mix(0.73, 0.82, vWarmSkinOnly);
+               float shadowFloor = mix(mix(0.73, 0.82, vWarmSkinOnly), 0.67, vWhiteClothMask);
                float celBand = mix(shadowFloor, 1.06, sunlitMask);
+               // Subtle procedural fabric fold shadow gradient on white cloth/turbans so they never read flat chalky!
+               celBand *= mix(1.0, 0.92 + 0.08 * smoothstep(-0.35, 0.55, vObjNormal.y), vWhiteClothMask);
                // Protected bright face floor so anime eyes, brows & jaw expression stay razor-sharp!
-               celBand = mix(celBand, max(celBand, 0.93), faceZone * 0.90);
+               celBand = mix(celBand, max(celBand, 0.93), faceZone * (1.0 - vWhiteClothMask * 0.75) * 0.90);
 
-               // Warm anime peach/terracotta shadow tinting (NEVER muddy gray on skin or orange gi!)
+               // Warm anime peach/terracotta shadow tinting on skin/gi + crisp cool lavender shadow tint on white cloth!
                float inShadow = 1.0 - sunlitMask;
                vec3 skinShadowTint = vec3(1.07, 0.89, 0.80);
                vec3 clothShadowTint = vec3(1.04, 0.94, 0.89);
-               vec3 targetShadowTint = mix(clothShadowTint, skinShadowTint, vWarmSkinOnly);
-               vec3 shadowWarm = mix(vec3(1.0), targetShadowTint, inShadow * 0.85);
+               vec3 whiteClothShadowTint = vec3(0.84, 0.88, 0.98);
+               vec3 targetShadowTint = mix(mix(clothShadowTint, whiteClothShadowTint, vWhiteClothMask), skinShadowTint, vWarmSkinOnly);
+               vec3 shadowWarm = mix(vec3(1.0), targetShadowTint, inShadow * 0.88);
 
-               // Smooth subtle offline Cycles-baked COLOR_0 crevice AO (strictly 0.84..1.0 on cloth folds, 1.0 on face/skin!)
-               float smoothAo = mix(0.84, 1.0, smoothstep(0.22, 0.94, vBakedAo));
-               float aoFactor = mix(mix(1.0, smoothAo, uHasBakedAo), 1.0, skinSafe);
+               // Smooth subtle offline Cycles-baked COLOR_0 crevice AO (full 0.82..1.0 on cloth/white fabric folds, 1.0 on skin/face!)
+               float smoothAo = mix(0.82, 1.0, smoothstep(0.22, 0.94, vBakedAo));
+               float aoFactor = mix(mix(1.0, smoothAo, uHasBakedAo), 1.0, skinSafe * (1.0 - vWhiteClothMask));
 
                gl_FragColor.rgb *= celBand * shadowWarm * aoFactor;
 
@@ -393,7 +555,7 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                vec3 activeRimCol = mix(uRimColor, uAwakenedRim, max(tier1, uSparking * 0.85));
                activeRimCol = mix(activeRimCol, tier2RimCol, tier2 * 0.52);
                float electricPulse = 1.0 + (tier2 * 0.45 + uSparking * 0.35) * (0.5 + 0.5 * sin(vLocalPosY * 22.0 - uTime * 26.0));
-               float skinRimScale = mix(1.0, 0.14, skinSafe);
+               float skinRimScale = mix(1.0, 0.16, skinSafe * (1.0 - vWhiteClothMask));
                float rimBoost = (mix(0.22, 0.52, max(tier1, uSparking * 0.85)) + tier2 * 0.22 + uSparking * 0.14) * electricPulse * skinRimScale;
                gl_FragColor.rgb += activeRimCol * rimStepped * rimBoost;
 
@@ -412,13 +574,14 @@ function applyAnimeCelAndSuperSaiyanShader(modelRoot, {
                  gl_FragColor.rgb += vec3(0.98, 0.82, 0.22) * vSsjHairMask * (0.14 + rim * 0.30) * ssj2Boost;
                }
 
-               // Keep face skin & white armor cleanly below HDR UnrealBloomPass threshold (1.12) so faces stay crystal-sharp!
-               gl_FragColor.rgb = mix(gl_FragColor.rgb, min(gl_FragColor.rgb, vec3(0.92)), skinSafe * (1.0 - vSsjHairMask));
+               // Keep face skin cleanly below HDR UnrealBloomPass threshold (1.10) while keeping white cloth crisp sunlit (<= 1.04)!
+               gl_FragColor.rgb = mix(gl_FragColor.rgb, min(gl_FragColor.rgb, vec3(0.93)), skinSafe * (1.0 - vSsjHairMask));
+               gl_FragColor.rgb = mix(gl_FragColor.rgb, min(gl_FragColor.rgb, vec3(1.04)), vWhiteClothMask * (1.0 - vSsjHairMask));
              }
              #include <dithering_fragment>`
           );
       };
-      mat.customProgramCacheKey = () => `dbz-anime-cel-v17-${fighterId}-${hasVertexColor ? 'ao' : 'noao'}`;
+      mat.customProgramCacheKey = () => `dbz-anime-cel-v18-${fighterId}-${hasVertexColor ? 'ao' : 'noao'}`;
       mat.needsUpdate = true;
     });
   });
@@ -574,7 +737,10 @@ export class FighterView {
     this.altCostume = 0;
     this.isAwakenedVisual = false;
     this.transformTierVisual = 0;
+    this.gohanCapeEnabled = true;
     this.capeNodes = [];
+    this.capeSim = null;
+    this.demonMantle = null;
     this.swordTipNode = null;
     this.currentClip = '';
     this.lastActionSeq = -1;
@@ -583,25 +749,89 @@ export class FighterView {
     this._boneCache = new Map();
     this._elapsedSec = 0.0;
 
-    // Pre-allocated procedural kinesthetics scratch state (zero per-frame heap allocs!)
+    // Pre-allocated procedural kinesthetics & cloth scratch state (zero per-frame heap allocs!)
     this._aimPitchRad = 0.0;
+    this._prevYaw = 0.0;
+    this._hasPrevYaw = false;
     this._prevSpineAimQ = new THREE.Quaternion();
     this._prevChestAimQ = new THREE.Quaternion();
     this._hasPrevAim = false;
     this._prevWingLQ = new THREE.Quaternion();
     this._prevWingRQ = new THREE.Quaternion();
     this._hasPrevWings = false;
+    this._prevTail1Q = new THREE.Quaternion();
+    this._prevTail2Q = new THREE.Quaternion();
+    this._hasPrevTail = false;
     this._tmpAimQ = new THREE.Quaternion();
     this._tmpInvQ = new THREE.Quaternion();
+    this._tmpAuxQ = new THREE.Quaternion();
     this._axisX = new THREE.Vector3(1, 0, 0);
     this._axisY = new THREE.Vector3(0, 1, 0);
+    this._axisZ = new THREE.Vector3(0, 0, 1);
     this._shudderPhase = 0.0;
     this._stretchArcTime = 0.0;
     this._armStretched = false;
+
+    // CriticallyDampedSpring secondary motion for Frieza Tail_01/Tail_02 & Cell Wing_L/Wing_R
+    this._tailYawSpring1 = new CriticallyDampedSpring(0, 11.5);
+    this._tailPitchSpring1 = new CriticallyDampedSpring(0, 10.5);
+    this._tailYawSpring2 = new CriticallyDampedSpring(0, 7.8);
+    this._tailPitchSpring2 = new CriticallyDampedSpring(0, 7.2);
+    this._wingFlareSpring = new CriticallyDampedSpring(0, 13.5);
+    this._wingPitchSpring = new CriticallyDampedSpring(0, 12.0);
+    this._wingBankSpring = new CriticallyDampedSpring(0, 11.0);
+
+    // Pre-allocated Verlet cape cloth update buffers (ZERO per-frame object/Vector3 allocations!)
+    this._tmpAnchorPos = { x: 0, y: 1.4, z: 0 };
+    this._tmpRight = { x: 1, y: 0, z: 0 };
+    this._tmpUp = { x: 0, y: 1, z: 0 };
+    this._tmpBack = { x: 0, y: 0, z: -1 };
+    this._tmpCapA = { x: 0, y: 1.3, z: 0 };
+    this._tmpCapB = { x: 0, y: 0.45, z: 0 };
+    this._tmpVel = { x: 0, y: 0, z: 0 };
+    this._tmpWind = { x: 1.15, y: 0.15, z: -0.65 };
+    this._capeShaderState = { transformTier: 0, sparking: false };
+    this._capeParams = {
+      anchorPos: this._tmpAnchorPos,
+      rightDir: this._tmpRight,
+      upDir: this._tmpUp,
+      backDir: this._tmpBack,
+      vel: this._tmpVel,
+      yawVel: 0,
+      kiCharge01: 0,
+      wind: this._tmpWind,
+      gravityMult: 1.0,
+      floorY: -100,
+      capsuleA: this._tmpCapA,
+      capsuleB: this._tmpCapB,
+    };
   }
 
   setStudioFloorY(yVal) {
     this.studioFloorY = yVal;
+  }
+
+  _syncCapeVisibility() {
+    // Always hide Piccolo's rigid 30mm solidified plastic cape primitive (`PiccoloWeightedCapeMat`)!
+    if (this.fighterId === 'piccolo' && this.capeNodes.length > 0) {
+      for (const n of this.capeNodes) n.visible = false;
+    }
+    const baseVisible = Boolean(this.root.visible);
+    const showCape =
+      baseVisible &&
+      this.altCostume === 0 &&
+      (this.fighterId === 'piccolo' || (this.fighterId === 'gohan' && this.gohanCapeEnabled));
+    if (this.demonMantle?.group) {
+      this.demonMantle.group.visible = showCape;
+    }
+    if (this.capeSim) {
+      this.capeSim.setVisible(showCape);
+    }
+  }
+
+  setGohanCapeEnabled(enabled) {
+    this.gohanCapeEnabled = Boolean(enabled);
+    this._syncCapeVisibility();
   }
 
   setVisible(visible) {
@@ -610,6 +840,7 @@ export class FighterView {
     if (!v && this.contactShadow?.mesh) {
       this.contactShadow.mesh.visible = false;
     }
+    this._syncCapeVisibility();
   }
 
   setTransformTier(tier = 0) {
@@ -624,6 +855,8 @@ export class FighterView {
     } else if (this.celShaderCtrl?.setAwakened) {
       this.celShaderCtrl.setAwakened(this.isAwakenedVisual);
     }
+    this.capeSim?.setShaderState?.({ transformTier: t });
+    this.demonMantle?.setShaderState?.({ transformTier: t });
   }
 
   getBoneNode(boneName) {
@@ -645,10 +878,7 @@ export class FighterView {
     if (this.celShaderCtrl) {
       this.celShaderCtrl.setAltCostume(this.altCostume);
     }
-    // Piccolo Alt Costume = Unweighted Training Gi (cape hidden cleanly!)
-    if (this.fighterId === 'piccolo' && this.capeNodes.length > 0) {
-      for (const n of this.capeNodes) n.visible = this.altCostume === 0;
-    }
+    this._syncCapeVisibility();
   }
 
   getSwordTipWorldPos(outVec = null) {
@@ -679,6 +909,14 @@ export class FighterView {
     this.fighterId = fighterId;
     const def = getFighterDef(fighterId);
 
+    if (this.capeSim) {
+      this.capeSim.setVisible(false);
+      this.capeSim = null;
+    }
+    if (this.demonMantle?.group) {
+      this.demonMantle.group.visible = false;
+      this.demonMantle = null;
+    }
     if (this.modelRoot) {
       this._resetProceduralBones();
       this.root.remove(this.modelRoot);
@@ -690,12 +928,21 @@ export class FighterView {
     if (!instRecord) {
       const gltf = await ensureFighterModel(fighterId, this.gltfLoader);
       const model = SkeletonUtils.clone(gltf.scene);
+      const clonedMaterials = [];
       // Clone materials per FighterView instance so mirror matches have isolated shader uniforms & hitFlash!
       model.traverse((obj) => {
         if (obj.isMesh && obj.material) {
-          obj.material = Array.isArray(obj.material)
-            ? obj.material.map((m) => (m?.clone ? m.clone() : m))
-            : (obj.material.clone ? obj.material.clone() : obj.material);
+          if (Array.isArray(obj.material)) {
+            obj.material = obj.material.map((m) => {
+              const c = m?.clone ? m.clone() : m;
+              if (c && c !== m) clonedMaterials.push(c);
+              return c;
+            });
+          } else {
+            const c = obj.material.clone ? obj.material.clone() : obj.material;
+            if (c && c !== obj.material) clonedMaterials.push(c);
+            obj.material = c;
+          }
         }
       });
       const box = new THREE.Box3().setFromObject(model);
@@ -726,6 +973,8 @@ export class FighterView {
           const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
           if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape/i.test(mm.name))) {
             capeNodes.push(obj);
+            // v18.0: Rigid 30mm plastic cape primitive is replaced by real-time Verlet CapeClothSim + sculpted pauldrons!
+            obj.visible = false;
           }
         }
       });
@@ -753,7 +1002,9 @@ export class FighterView {
       for (const m of bodyMeshes) {
         if (m.userData._hasOutline) continue;
         const mats = Array.isArray(m.material) ? m.material : [m.material];
-        if (mats.some((mm) => mm && typeof mm.name === 'string' && /PiccoloWeightedCape|AnimeFaceMat/i.test(mm.name))) continue;
+        // v18.0 FIX: Only exclude AnimeFaceMat & hidden rigid PiccoloWeightedCape primitive; all cloth receives crisp ink outlines!
+        if (mats.some((mm) => mm && typeof mm.name === 'string' && /AnimeFaceMat/i.test(mm.name))) continue;
+        if (fighterId === 'piccolo' && capeNodes.includes(m)) continue;
         m.userData._hasOutline = true;
         let outline;
         if (m.isSkinnedMesh && m.skeleton) {
@@ -776,12 +1027,39 @@ export class FighterView {
         }
       }
 
+      const rimHex = fighterId === 'cell' ? '#34d399' : (def.auraHex || '#ffb703');
+      const awakenedRimHex = fighterId === 'cell' ? '#bef264' : (def.awakenedAuraHex || '#fde047');
       const celShaderCtrl = applyAnimeCelAndSuperSaiyanShader(model, {
         fighterId,
-        rimHex: fighterId === 'cell' ? '#34d399' : (def.auraHex || '#ffb703'),
-        awakenedRimHex: fighterId === 'cell' ? '#bef264' : (def.awakenedAuraHex || '#fde047'),
+        rimHex,
+        awakenedRimHex,
         modelHeight,
       });
+
+      // v18.0 Real-Time Verlet Cloth Capes & Sculpted Demon-Clan Pauldrons (Piccolo + Teen Gohan!)
+      let capeSim = null;
+      let demonMantle = null;
+      if (fighterId === 'piccolo' || fighterId === 'gohan') {
+        const isGohan = fighterId === 'gohan';
+        const chestBone = boneCache.get('chest') || boneCache.get('spine') || model;
+        demonMantle = createDemonClanMantle({ isGohan, rimHex, awakenedRimHex, outlineMat });
+        chestBone.add(demonMantle.group);
+
+        capeSim = new CapeClothSim(THREE, {
+          name: isGohan ? 'Gohan_DemonClanCape' : 'Piccolo_WeightedClothCape',
+          topHalfWidth: isGohan ? 0.255 : 0.34,
+          bottomHalfWidth: isGohan ? 0.44 : 0.58,
+          length: isGohan ? 1.04 : 1.34,
+          backOffset: isGohan ? 0.125 : 0.15,
+          pleatAmp: isGohan ? 0.026 : 0.034,
+          capsuleRadius: isGohan ? 0.21 : 0.255,
+          rimHex,
+          awakenedRimHex,
+          cacheTag: isGohan ? 'gohan-cape' : 'piccolo-cape',
+        });
+        capeSim.setVisible(false);
+        this.scene.add(capeSim.group);
+      }
 
       const animCtrl = new AAAAnimationController(THREE, model, gltf.animations || []);
       instRecord = {
@@ -791,6 +1069,10 @@ export class FighterView {
         boneCache,
         hairAwakenedNode,
         capeNodes,
+        capeSim,
+        demonMantle,
+        outlineMat,
+        clonedMaterials,
         swordTipNode,
       };
       this._cache.set(fighterId, instRecord);
@@ -801,10 +1083,15 @@ export class FighterView {
     this.celShaderCtrl = instRecord.celShaderCtrl;
     this.hairAwakenedNode = instRecord.hairAwakenedNode;
     this.capeNodes = instRecord.capeNodes;
+    this.capeSim = instRecord.capeSim || null;
+    this.demonMantle = instRecord.demonMantle || null;
     this.swordTipNode = instRecord.swordTipNode;
     this._boneCache = instRecord.boneCache;
     this._aimPitchRad = 0.0;
     this._hasPrevAim = false;
+    this._hasPrevYaw = false;
+    this._hasPrevTail = false;
+    this._hasPrevWings = false;
     this._stretchArcTime = 0.0;
     this._armStretched = false;
 
@@ -813,6 +1100,9 @@ export class FighterView {
     this.celShaderCtrl?.setTransformTier?.(0);
     this.celShaderCtrl?.setSparking?.(false);
     this.celShaderCtrl?.setBossTelegraph?.(0, 0);
+    this.capeSim?.setShaderState?.({ transformTier: 0, sparking: false });
+    this.demonMantle?.setShaderState?.({ transformTier: 0, sparking: false });
+    if (this.capeSim) this.capeSim.state.initialized = false;
 
     this.root.add(this.modelRoot);
     this.animCtrl.play('Idle', { fadeSec: 0.05 });
@@ -820,6 +1110,7 @@ export class FighterView {
     this.lastActionSeq = -1;
     this.isAwakenedVisual = false;
     this.transformTierVisual = 0;
+    this._syncCapeVisibility();
   }
 
   _resetProceduralBones() {
@@ -848,6 +1139,19 @@ export class FighterView {
         wingR.quaternion.multiply(this._tmpInvQ);
       }
       this._hasPrevWings = false;
+    }
+    if (this._hasPrevTail) {
+      const tail1 = this._boneCache.get('tail01') || this._boneCache.get('tail1');
+      const tail2 = this._boneCache.get('tail02') || this._boneCache.get('tail2');
+      if (tail1) {
+        this._tmpInvQ.copy(this._prevTail1Q).invert();
+        tail1.quaternion.multiply(this._tmpInvQ);
+      }
+      if (tail2) {
+        this._tmpInvQ.copy(this._prevTail2Q).invert();
+        tail2.quaternion.multiply(this._tmpInvQ);
+      }
+      this._hasPrevTail = false;
     }
     if (this._armStretched) {
       const faL = this._boneCache.get('forearml');
@@ -960,33 +1264,8 @@ export class FighterView {
       }
     }
 
-    // Undo previous frame's procedural spine/chest aim pitch & Cell wing flutter BEFORE mixer update so rotations never accumulate!
-    if (this._hasPrevAim) {
-      const spine = this._boneCache.get('spine') || this._boneCache.get('spine1');
-      const chest = this._boneCache.get('chest');
-      if (spine) {
-        this._tmpInvQ.copy(this._prevSpineAimQ).invert();
-        spine.quaternion.multiply(this._tmpInvQ);
-      }
-      if (chest) {
-        this._tmpInvQ.copy(this._prevChestAimQ).invert();
-        chest.quaternion.multiply(this._tmpInvQ);
-      }
-      this._hasPrevAim = false;
-    }
-    if (this._hasPrevWings) {
-      const wingL = this._boneCache.get('wingl');
-      const wingR = this._boneCache.get('wingr');
-      if (wingL) {
-        this._tmpInvQ.copy(this._prevWingLQ).invert();
-        wingL.quaternion.multiply(this._tmpInvQ);
-      }
-      if (wingR) {
-        this._tmpInvQ.copy(this._prevWingRQ).invert();
-        wingR.quaternion.multiply(this._tmpInvQ);
-      }
-      this._hasPrevWings = false;
-    }
+    // Undo previous frame's procedural aim pitch, Cell wings & Frieza tail BEFORE mixer update so rotations never accumulate!
+    this._resetProceduralBones();
 
     const targetClip = fighterState.animClip || 'Idle';
     if (this.animCtrl) {
@@ -1074,27 +1353,171 @@ export class FighterView {
       }
     }
 
-    // Post-mixer procedural kinesthetic (b): Perfect Cell dorsal Wing_L / Wing_R subtle bio-flare during flight/charge!
+    const curYaw = Number.isFinite(fighterState.yaw) ? fighterState.yaw : 0;
+    let yawVel = 0;
+    if (this._hasPrevYaw && safeDt > 1e-4) {
+      let dYaw = curYaw - this._prevYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      yawVel = Math.max(-16.0, Math.min(16.0, dYaw / safeDt));
+    }
+    this._prevYaw = curYaw;
+    this._hasPrevYaw = true;
+
+    const vx = Number.isFinite(fighterState.vel?.x) ? fighterState.vel.x : 0;
+    const vy = Number.isFinite(fighterState.vel?.y) ? fighterState.vel.y : 0;
+    const vz = Number.isFinite(fighterState.vel?.z) ? fighterState.vel.z : 0;
+    const horizSpeed = Math.hypot(vx, vz);
+    const speed3D = Math.hypot(vx, vy, vz);
+    const sparkingOn = Boolean(fighterState.sparkingActive || fighterState.sparkingMode || fighterState.shenronSurge);
+
+    // Post-mixer procedural kinesthetic (b): Perfect Cell dorsal Wing_L / Wing_R velocity-reactive aerodynamic flutter!
     if (this.fighterId === 'cell') {
       const wingL = this._boneCache.get('wingl');
       const wingR = this._boneCache.get('wingr');
       if (wingL || wingR) {
-        const charging = fighterState.state === 'ki_charge' || fighterState.state === 'transform' || fighterState.state === 'beam_charge' || fighterState.sparkingActive;
+        const charging = fighterState.state === 'ki_charge' || fighterState.state === 'transform' || fighterState.state === 'beam_charge' || sparkingOn;
         const dashing = fighterState.state === 'dragon_dash' || fighterState.state === 'dragon_pursuit' || fighterState.state === 'z_burst_flank';
-        const freq = charging ? 18.0 : dashing ? 12.0 : 3.2;
-        const amp = charging ? 0.14 : dashing ? 0.22 : 0.045;
-        const baseFlare = dashing ? 0.18 : charging ? 0.12 : 0.03;
-        const flareAngle = baseFlare + Math.sin(this._elapsedSec * freq) * amp;
-        this._prevWingLQ.setFromAxisAngle(this._axisY, -flareAngle);
-        this._prevWingRQ.setFromAxisAngle(this._axisY, flareAngle);
+        const speedNorm = Math.min(1.0, speed3D / 42.0);
+        const aeroFreq = charging ? 19.5 : 4.2 + speedNorm * 16.0;
+        const aeroBuffet = (charging ? 0.13 : 0.038 + speedNorm * 0.14) * Math.sin(this._elapsedSec * aeroFreq);
+        const targetFlare = (dashing ? 0.24 : charging ? 0.15 : 0.04) + speedNorm * 0.16 + Math.max(0, -vy * 0.008);
+        const targetPitch = Math.max(-0.26, Math.min(0.30, -vy * 0.011 + speedNorm * 0.12));
+        const targetBank = Math.max(-0.22, Math.min(0.22, yawVel * 0.025 + (fighterState.bankRoll || 0) * 0.35));
+
+        const flare = this._wingFlareSpring.update(targetFlare, safeDt) + aeroBuffet;
+        const wPitch = this._wingPitchSpring.update(targetPitch, safeDt);
+        const wBank = this._wingBankSpring.update(targetBank, safeDt);
+
+        this._prevWingLQ.setFromAxisAngle(this._axisY, -(flare + wBank));
+        this._tmpAuxQ.setFromAxisAngle(this._axisX, wPitch + aeroBuffet * 0.35);
+        this._prevWingLQ.multiply(this._tmpAuxQ);
+
+        this._prevWingRQ.setFromAxisAngle(this._axisY, flare - wBank);
+        this._tmpAuxQ.setFromAxisAngle(this._axisX, wPitch - aeroBuffet * 0.35);
+        this._prevWingRQ.multiply(this._tmpAuxQ);
+
         if (wingL) wingL.quaternion.multiply(this._prevWingLQ);
         if (wingR) wingR.quaternion.multiply(this._prevWingRQ);
         this._hasPrevWings = true;
       }
     }
 
+    // Post-mixer procedural kinesthetic (d): Frieza CriticallyDampedSpring Tail_01 / Tail_02 secondary lag & whip!
+    if (this.fighterId === 'frieza') {
+      const tail1 = this._boneCache.get('tail01') || this._boneCache.get('tail1');
+      const tail2 = this._boneCache.get('tail02') || this._boneCache.get('tail2');
+      if (tail1 || tail2) {
+        const idleSway = Math.sin(this._elapsedSec * 2.75) * (0.14 + Math.min(0.16, horizSpeed * 0.008));
+        const targetYaw1 = Math.max(-0.52, Math.min(0.52, -yawVel * 0.075 + idleSway));
+        const targetPitch1 = Math.max(-0.38, Math.min(0.46, -vy * 0.022 + Math.min(horizSpeed, 38) * 0.010));
+        const t1Yaw = this._tailYawSpring1.update(targetYaw1, safeDt);
+        const t1Pitch = this._tailPitchSpring1.update(targetPitch1, safeDt);
+        const targetYaw2 = Math.max(-0.68, Math.min(0.68, t1Yaw * 1.25 - yawVel * 0.05 + Math.cos(this._elapsedSec * 3.4) * 0.10));
+        const targetPitch2 = Math.max(-0.48, Math.min(0.54, t1Pitch * 1.15 - vy * 0.014));
+        const t2Yaw = this._tailYawSpring2.update(targetYaw2, safeDt);
+        const t2Pitch = this._tailPitchSpring2.update(targetPitch2, safeDt);
+
+        this._prevTail1Q.setFromAxisAngle(this._axisY, t1Yaw);
+        this._tmpAuxQ.setFromAxisAngle(this._axisX, t1Pitch);
+        this._prevTail1Q.multiply(this._tmpAuxQ);
+
+        this._prevTail2Q.setFromAxisAngle(this._axisY, t2Yaw);
+        this._tmpAuxQ.setFromAxisAngle(this._axisX, t2Pitch);
+        this._prevTail2Q.multiply(this._tmpAuxQ);
+
+        if (tail1) tail1.quaternion.multiply(this._prevTail1Q);
+        if (tail2) tail2.quaternion.multiply(this._prevTail2Q);
+        this._hasPrevTail = true;
+      }
+    }
+
     const floorY = this.studioFloorY !== null ? this.studioFloorY : sampleFloorOrWaterY(zoneId, ix, iz);
     this.contactShadow.syncToActor({ x: ix, y: iy, z: iz }, floorY, 16.0);
+
+    // Real-Time Flowing Verlet Cloth Cape update (Piccolo & Teen Gohan — ZERO per-frame allocations!)
+    if (this.capeSim && this.capeSim.group.visible) {
+      this._capeShaderState.transformTier = this.transformTierVisual;
+      this._capeShaderState.sparking = sparkingOn;
+      this.capeSim.setShaderState(this._capeShaderState);
+      this.demonMantle?.setShaderState?.(this._capeShaderState);
+      this.root.updateMatrixWorld(true);
+      const chest = this._boneCache.get('chest') || this._boneCache.get('spine');
+      const hips = this._boneCache.get('hips');
+      const isGohan = this.fighterId === 'gohan';
+      const shY = isGohan ? 0.125 : 0.175;
+      if (chest) {
+        const e = chest.matrixWorld.elements;
+        const rLen = Math.hypot(e[0], e[1], e[2]) || 1.0;
+        const uLen = Math.hypot(e[4], e[5], e[6]) || 1.0;
+        const fLen = Math.hypot(e[8], e[9], e[10]) || 1.0;
+        const rx = e[0] / rLen, ry = e[1] / rLen, rz = e[2] / rLen;
+        const ux = e[4] / uLen, uy = e[5] / uLen, uz = e[6] / uLen;
+        const bx = -e[8] / fLen, by = -e[9] / fLen, bz = -e[10] / fLen;
+        this._tmpRight.x = rx; this._tmpRight.y = ry; this._tmpRight.z = rz;
+        this._tmpUp.x = ux; this._tmpUp.y = uy; this._tmpUp.z = uz;
+        this._tmpBack.x = bx; this._tmpBack.y = by; this._tmpBack.z = bz;
+        this._tmpAnchorPos.x = e[12] + ux * shY;
+        this._tmpAnchorPos.y = e[13] + uy * shY;
+        this._tmpAnchorPos.z = e[14] + uz * shY;
+        this._tmpCapA.x = e[12]; this._tmpCapA.y = e[13] + 0.04; this._tmpCapA.z = e[14];
+      } else {
+        const sy = Math.sin(curYaw), cy = Math.cos(curYaw);
+        this._tmpRight.x = cy; this._tmpRight.y = 0; this._tmpRight.z = -sy;
+        this._tmpUp.x = 0; this._tmpUp.y = 1; this._tmpUp.z = 0;
+        this._tmpBack.x = -sy; this._tmpBack.y = 0; this._tmpBack.z = -cy;
+        this._tmpAnchorPos.x = ix; this._tmpAnchorPos.y = iy + (isGohan ? 1.24 : 1.54); this._tmpAnchorPos.z = iz;
+        this._tmpCapA.x = ix; this._tmpCapA.y = iy + (isGohan ? 1.12 : 1.38); this._tmpCapA.z = iz;
+      }
+      if (hips) {
+        const he = hips.matrixWorld.elements;
+        this._tmpCapB.x = he[12]; this._tmpCapB.y = Math.max(iy + 0.28, he[13] - 0.36); this._tmpCapB.z = he[14];
+      } else {
+        this._tmpCapB.x = ix; this._tmpCapB.y = iy + 0.42; this._tmpCapB.z = iz;
+      }
+
+      const windMag = zoneId === 'namek' ? 2.4 : zoneId === 'time_chamber' ? 0.55 : zoneId === 'west_city' ? 2.0 : 1.45;
+      const windAng = this._elapsedSec * 0.25 + (zoneId === 'namek' ? 1.2 : 0.4);
+      this._tmpWind.x = Math.cos(windAng) * windMag;
+      this._tmpWind.y = 0.18 + Math.sin(this._elapsedSec * 0.9) * 0.14;
+      this._tmpWind.z = Math.sin(windAng) * windMag;
+
+      const isKiActive = fighterState.state === 'ki_charge' || fighterState.state === 'transform' || fighterState.state === 'beam_charge';
+      this._tmpVel.x = vx; this._tmpVel.y = vy; this._tmpVel.z = vz;
+      this._capeParams.yawVel = yawVel;
+      this._capeParams.kiCharge01 = isKiActive ? 1.0 : sparkingOn ? 0.72 : (this.transformTierVisual >= 2 ? 0.58 : this.transformTierVisual >= 1 ? 0.28 : 0.0);
+      this._capeParams.gravityMult = zoneId === 'time_chamber' ? 1.45 : 1.0;
+      this._capeParams.floorY = floorY;
+      this.capeSim.update(safeDt, this._capeParams);
+    }
+  }
+
+  dispose() {
+    this.clearHitFlash();
+    this._resetProceduralBones();
+    for (const rec of this._cache.values()) {
+      rec.capeSim?.dispose?.();
+      rec.demonMantle?.dispose?.();
+      rec.outlineMat?.dispose?.();
+      if (Array.isArray(rec.clonedMaterials)) {
+        for (const m of rec.clonedMaterials) m?.dispose?.();
+      }
+      if (rec.model?.parent) rec.model.parent.remove(rec.model);
+    }
+    this._cache.clear();
+    this.modelRoot = null;
+    this.animCtrl = null;
+    this.celShaderCtrl = null;
+    this.capeSim = null;
+    this.demonMantle = null;
+    this.capeNodes = [];
+    this._boneCache = new Map();
+    if (this.contactShadow?.mesh) {
+      if (this.contactShadow.mesh.parent) this.contactShadow.mesh.parent.remove(this.contactShadow.mesh);
+      this.contactShadow.mesh.geometry?.dispose?.();
+      this.contactShadow.mesh.material?.dispose?.();
+    }
+    if (this.root.parent) this.root.parent.remove(this.root);
   }
 }
 

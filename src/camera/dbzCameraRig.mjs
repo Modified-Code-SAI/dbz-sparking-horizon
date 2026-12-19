@@ -1,20 +1,86 @@
 /**
- * True Third-Person Over-The-Shoulder 3D Lock-On DBZ Battle Camera (v17.0 AAA Evolution)
+ * True Third-Person Over-The-Shoulder 3D Lock-On DBZ Battle Camera (v18.0 AAA Cinema)
  * (Inspired by Dragon Ball: Sparking! ZERO, Dragon Ball FighterZ & Budokai Tenkaichi 3).
  *
  * Features:
- *  - Live 3D Menu Camera Choreography presets:
- *      'title_attract' | 'hub_showcase' | 'faceoff' | 'saga_timeline' | 'shenron_altar'
- *  - Skippable 5.0s Dramatic Intro Face-Off & 5.0s Dramatic Finish 3-Beat Spline Cuts
- *  - Dragon Homing Pursuit dynamic camera whips + 3-Actor 2P Co-Op Raid Boss framing helper
- *  - Over-the-shoulder 3D framing across 360-deg horizontal & 0m..145m sky verticality
- *  - Terrain/water anti-clip clamping & Trauma-squared Perlin camera shake
- *  - All 6 v17.0 Nano Banana 3 LookDev parity camera presets (`01..06_*.png`)
- *  - STRICT ZERO per-frame `new THREE.*` allocations inside `update()`, `snapToPlayer()` & LookDev!
+ *  - Zero-dependency lightweight Vec3 math (runs natively in Three.js AND headless Node tests!)
+ *  - AAA 3-Cut Anime-Director Pre-Match Cinema (`startIntroFaceOff(4.2)` + `getIntroBeat()`):
+ *      Cut 1 (0.0..1.4s): Instant snap P1 low-angle +6 deg Dutch-tilt push-in (FOV 42 -> 38)
+ *      Cut 2 (1.4..2.8s): Hard cut Rival opposing -6 deg Dutch-angle close-up (FOV 44 -> 39)
+ *      Cut 3 (2.8..4.2s): Wide heroic 2-shot -> snappy elastic swoop into active OTS (`baseFov`)
+ *  - Cinematic low-angle three-quarter right-third `hub_showcase` hero menu camera
+ *  - Smooth virtual cursor-offset free-fly steering (`applyCursorFreeSteer`) + Pointer Lock
+ *  - Skippable 5.0s Dramatic Finish 3-Beat Spline Cuts & Dragon Homing Pursuit whips
+ *  - STRICT ZERO per-frame heap allocations inside `update()`, `snapToPlayer()` & LookDev!
  */
 
-import * as THREE from 'three';
 import { sampleFloorOrWaterY } from '../sim/math3d.mjs';
+
+class Vec3 {
+  constructor(x = 0, y = 0, z = 0) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+  set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+  copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+  clone() { return new Vec3(this.x, this.y, this.z); }
+  sub(v) { this.x -= v.x; this.y -= v.y; this.z -= v.z; return this; }
+  addScaledVector(v, s) { this.x += v.x * s; this.y += v.y * s; this.z += v.z * s; return this; }
+  divideScalar(s) {
+    const inv = s !== 0 ? 1 / s : 0;
+    this.x *= inv; this.y *= inv; this.z *= inv;
+    return this;
+  }
+  lengthSq() { return this.x * this.x + this.y * this.y + this.z * this.z; }
+  length() { return Math.hypot(this.x, this.y, this.z); }
+  normalize() {
+    const l = Math.hypot(this.x, this.y, this.z);
+    return l > 1e-12 ? this.divideScalar(l) : this;
+  }
+  crossVectors(a, b) {
+    const ax = a.x, ay = a.y, az = a.z;
+    const bx = b.x, by = b.y, bz = b.z;
+    this.x = ay * bz - az * by;
+    this.y = az * bx - ax * bz;
+    this.z = ax * by - ay * bx;
+    return this;
+  }
+  lerp(v, alpha) {
+    this.x += (v.x - this.x) * alpha;
+    this.y += (v.y - this.y) * alpha;
+    this.z += (v.z - this.z) * alpha;
+    return this;
+  }
+}
+Vec3.prototype.isVector3 = true;
+
+const DUTCH_TILT_RAD = (6.0 * Math.PI) / 180.0;
+
+/**
+ * Pure deterministic 3-cut anime intro beat state helper (tested natively in Node!).
+ * For `durationSec = 4.2`: Cut 1 `0.0..1.4s` (beat 0), Cut 2 `1.4..2.8s` (beat 1), Cut 3 `2.8..4.2s` (beat 2).
+ */
+export function computeIntroBeatState(elapsedSec, durationSec = 4.2, prevBeatIndex = -1) {
+  const dur = Math.max(0.6, Math.min(8.0, Number(durationSec) || 4.2));
+  const elapsed = Math.max(0, Math.min(dur, Number(elapsedSec) || 0));
+  const remainingSec = Math.max(0, dur - elapsed);
+  const progress01 = Math.max(0, Math.min(1, elapsed / dur));
+  const active = remainingSec > 1e-6;
+  const beatIndex = progress01 < (1 / 3) ? 0 : progress01 < (2 / 3) ? 1 : 2;
+  const beatStart = beatIndex / 3;
+  const beatProgress01 = Math.max(0, Math.min(1, (progress01 - beatStart) * 3.0));
+  const justCut = active && beatIndex !== prevBeatIndex;
+  return {
+    active,
+    beatIndex,
+    beatProgress01,
+    progress01,
+    justCut,
+    durationSec: dur,
+    remainingSec,
+  };
+}
 
 const VALID_MENU_STAGES = new Set([
   'title_attract',
@@ -28,8 +94,8 @@ export class DBZBattleCameraRig {
   constructor(camera, { cyclorama = null } = {}) {
     this.camera = camera;
     this.cyclorama = cyclorama;
-    this.pos = new THREE.Vector3(0, 10, 22);
-    this.lookTarget = new THREE.Vector3(0, 6, 0);
+    this.pos = new Vec3(0, 10, 22);
+    this.lookTarget = new Vec3(0, 6, 0);
     this.baseFov = 62;
     this.currentFov = 62;
     this.trauma = 0;
@@ -37,10 +103,22 @@ export class DBZBattleCameraRig {
 
     this.menuStage = 'hub_showcase';
 
-    // Skippable 5.0s Dramatic Pre-Fight Intro Sweep
-    this.introDurationSec = 5.0;
+    // AAA 3-Cut Anime-Director Pre-Match Cinema (default 4.2s: 1.4s + 1.4s + 1.4s)
+    this.introDurationSec = 4.2;
     this.introTimerSec = 0;
+    this._introElapsedSec = 0;
+    this._introBeatIndex = -1;
+    this._introJustCut = false;
+    this._introRollRad = 0;
     this._introSnapPending = false;
+    this._introBeatSnapshot = {
+      active: false,
+      beatIndex: 0,
+      progress01: 0,
+      justCut: false,
+      durationSec: 4.2,
+      remainingSec: 0,
+    };
 
     // Skippable 5.0s Dramatic Finish 3-Beat Dynamic Spline Cut
     this.dramaticFinishDurationSec = 5.0;
@@ -48,7 +126,7 @@ export class DBZBattleCameraRig {
     this.dramaticFinishWinnerSlot = 0;
     this.dramaticFinishLoserSlot = 1;
     this.dramaticFinishId = '';
-    this._dramaticPos = new THREE.Vector3(0, 4, 0);
+    this._dramaticPos = new Vec3(0, 4, 0);
 
     // Dragon Homing Pursuit lateral camera whip state
     this.pursuitWhipTimerSec = 0;
@@ -58,19 +136,24 @@ export class DBZBattleCameraRig {
     this.time = 0;
     this.freeYaw = 0;
     this.freePitch = 0.14;
+    this._cursorYawRate = 0;
+    this._cursorPitchRate = 0;
     this.lookDevPreset = null;
 
     // Pre-allocated scratch vectors (STRICT ZERO per-frame heap allocs!)
-    this._tmpA = new THREE.Vector3();
-    this._tmpB = new THREE.Vector3();
-    this._tmpC = new THREE.Vector3();
-    this._tmpD = new THREE.Vector3();
-    this._tmpE = new THREE.Vector3();
-    this._tmpF = new THREE.Vector3();
-    this._tmpG = new THREE.Vector3();
-    this._tmpH = new THREE.Vector3();
-    this._tmpRight = new THREE.Vector3();
-    this._worldUp = new THREE.Vector3(0, 1, 0);
+    this._tmpA = new Vec3();
+    this._tmpB = new Vec3();
+    this._tmpC = new Vec3();
+    this._tmpD = new Vec3();
+    this._tmpE = new Vec3();
+    this._tmpF = new Vec3();
+    this._tmpG = new Vec3();
+    this._tmpH = new Vec3();
+    this._tmpRight = new Vec3();
+    this._tmpUpFwd = new Vec3();
+    this._tmpUpRight = new Vec3();
+    this._tmpUpLocal = new Vec3();
+    this._worldUp = new Vec3(0, 1, 0);
   }
 
   addTrauma(amount) {
@@ -88,14 +171,35 @@ export class DBZBattleCameraRig {
   }
 
   /**
-   * Starts a skippable 5.0s live-3D pre-fight dramatic face-off sweep.
+   * Starts a skippable 4.2s 3-cut anime-directed pre-match cinema (ZERO slow drift from menu!).
    */
-  startIntroFaceOff(durationSec = 5.0) {
-    const dur = Math.max(0.5, Math.min(8.0, Number(durationSec) || 5.0));
+  startIntroFaceOff(durationSec = 4.2) {
+    const dur = Math.max(0.6, Math.min(8.0, Number(durationSec) || 4.2));
     this.introDurationSec = dur;
     this.introTimerSec = dur;
+    this._introElapsedSec = 0;
+    this._introBeatIndex = -1;
+    this._introJustCut = false;
+    this._introRollRad = 0;
     this._introSnapPending = false;
     return dur;
+  }
+
+  /**
+   * Returns current 3-cut anime intro beat telemetry for HUD widescreen letterbox, VS nameplate slam,
+   * entrance aura bursts, and single rival banter sync.
+   */
+  getIntroBeat() {
+    const dur = Math.max(0.6, this.introDurationSec || 4.2);
+    const active = this.introTimerSec > 1e-6;
+    const snap = this._introBeatSnapshot;
+    snap.active = active;
+    snap.beatIndex = active ? Math.max(0, Math.min(2, this._introBeatIndex >= 0 ? this._introBeatIndex : 0)) : 0;
+    snap.progress01 = active ? Math.max(0, Math.min(1, this._introElapsedSec / dur)) : 1.0;
+    snap.justCut = active ? this._introJustCut : false;
+    snap.durationSec = dur;
+    snap.remainingSec = active ? this.introTimerSec : 0;
+    return { ...snap };
   }
 
   /**
@@ -103,6 +207,11 @@ export class DBZBattleCameraRig {
    */
   skipIntroFaceOff(sim = null, localSlot = 0, targetSlotOverride = -1) {
     this.introTimerSec = 0;
+    this._introElapsedSec = this.introDurationSec;
+    this._introBeatIndex = 0;
+    this._introJustCut = false;
+    this._introRollRad = 0;
+    if (this.camera?.up?.set) this.camera.up.set(0, 1, 0);
     if (sim) {
       this._introSnapPending = false;
       this.snapToPlayer(sim, localSlot, targetSlotOverride);
@@ -112,7 +221,7 @@ export class DBZBattleCameraRig {
   }
 
   isIntroFaceOffActive() {
-    return this.introTimerSec > 0;
+    return this.introTimerSec > 1e-6;
   }
 
   /**
@@ -196,7 +305,7 @@ export class DBZBattleCameraRig {
     if (!this.lookDevPreset) {
       this.currentFov = clamped;
       this.camera.fov = clamped;
-      this.camera.updateProjectionMatrix();
+      this.camera.updateProjectionMatrix?.();
     }
     return this.baseFov;
   }
@@ -218,11 +327,52 @@ export class DBZBattleCameraRig {
     return { freeYaw: this.freeYaw, freePitch: this.freePitch };
   }
 
+  /**
+   * Applies smooth virtual cursor-offset Free-Fly steering (`normX`, `normY` in `[-1, 1]` from viewport center)
+   * with radial deadzone, non-linear precision curve, and exponential rate smoothing for unlocked mouse flight!
+   */
+  applyCursorFreeSteer(normX, normY, dt = 1 / 60, {
+    sensitivity = 1.0,
+    invertY = false,
+    deadzone = 0.08,
+    maxYawRate = 2.45,
+    maxPitchRate = 1.85,
+  } = {}) {
+    if (!Number.isFinite(normX) || !Number.isFinite(normY) || !Number.isFinite(dt) || dt <= 0) {
+      return { freeYaw: this.freeYaw, freePitch: this.freePitch };
+    }
+    const safeDt = Math.min(dt, 0.05);
+    const sens = Math.max(0.15, Math.min(4.0, Number(sensitivity) || 1.0));
+    const dz = Math.max(0, Math.min(0.45, Number(deadzone) || 0.08));
+    const cx = Math.max(-1, Math.min(1, normX));
+    const cy = Math.max(-1, Math.min(1, normY));
+    const mag = Math.hypot(cx, cy);
+    let targetYawRate = 0;
+    let targetPitchRate = 0;
+    if (mag > dz) {
+      const scaled = Math.min(1, (mag - dz) / Math.max(1e-4, 1 - dz));
+      const curved = Math.pow(scaled, 1.55);
+      const dirX = cx / mag;
+      const dirY = cy / mag;
+      targetYawRate = dirX * curved * maxYawRate * sens;
+      targetPitchRate = dirY * curved * maxPitchRate * sens;
+    }
+    const blend = 1.0 - Math.exp(-16.0 * safeDt);
+    this._cursorYawRate += (targetYawRate - this._cursorYawRate) * blend;
+    this._cursorPitchRate += (targetPitchRate - this._cursorPitchRate) * blend;
+    const invY = invertY ? -1 : 1;
+    this.freeYaw -= this._cursorYawRate * safeDt;
+    this.freePitch = Math.max(-1.05, Math.min(1.05, this.freePitch - this._cursorPitchRate * safeDt * invY));
+    return { freeYaw: this.freeYaw, freePitch: this.freePitch };
+  }
+
   syncFreeAnglesFromCamera() {
     const dir = this._tmpA;
     this.camera.getWorldDirection(dir);
     this.freeYaw = Math.atan2(-dir.x, -dir.z);
     this.freePitch = Math.max(-1.0, Math.min(1.0, Math.asin(Math.max(-0.98, Math.min(0.98, dir.y)))));
+    this._cursorYawRate = 0;
+    this._cursorPitchRate = 0;
   }
 
   setLookDevPreset(presetId) {
@@ -249,8 +399,12 @@ export class DBZBattleCameraRig {
     this.pos.copy(pHead).addScaledVector(dir, -backDist).addScaledVector(this._tmpRight, rightOff);
     this.pos.y += isCoop ? 1.95 : 1.65;
     this.lookTarget.copy(pHead).lerp(rHead, 0.65);
+    this._introRollRad = 0;
+    this._cursorYawRate = 0;
+    this._cursorPitchRate = 0;
+    if (this.camera?.up?.set) this.camera.up.set(0, 1, 0);
     this.camera.position.copy(this.pos);
-    this.camera.lookAt(this.lookTarget);
+    this.camera.lookAt(this.lookTarget.x, this.lookTarget.y, this.lookTarget.z);
   }
 
   update(dt, {
@@ -298,91 +452,145 @@ export class DBZBattleCameraRig {
       return;
     }
 
-    // 2b. Skippable 5.0s Live-3D Pre-Fight Dramatic Face-Off Sweep (Hero -> Rival/Boss -> Standoff -> OTS)
-    if (this.introTimerSec > 0 && !sim.matchOver) {
-      const totalDur = Math.max(0.5, this.introDurationSec || 5.0);
-      this.introTimerSec = Math.max(0, this.introTimerSec - dt);
-      const t = Math.max(0, Math.min(1, 1.0 - this.introTimerSec / totalDur));
+    // 2b. AAA 3-Cut Anime-Director Pre-Match Cinema (4.2s default: Cut 1 P1 -> Cut 2 Rival -> Cut 3 2-Shot -> Elastic OTS!)
+    if (this.introTimerSec > 1e-6 && !sim.matchOver) {
+      const totalDur = Math.max(0.6, this.introDurationSec || 4.2);
+      const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.05) : 0;
+      const prevBeat = this._introBeatIndex;
+      this._introElapsedSec = Math.min(totalDur, this._introElapsedSec + safeDt);
+      this.introTimerSec = Math.max(0, totalDur - this._introElapsedSec);
+      const progress01 = Math.max(0, Math.min(1, this._introElapsedSec / totalDur));
+      const beatIndex = progress01 < (1 / 3) ? 0 : progress01 < (2 / 3) ? 1 : 2;
+      const u = Math.max(0, Math.min(1, (progress01 - beatIndex / 3) * 3.0));
+      const justCut = beatIndex !== prevBeat;
+      this._introBeatIndex = beatIndex;
+      this._introJustCut = justCut;
 
-      if (t < 0.34) {
-        // Beat 1: Hero low-angle heroic arc pan
-        const u = t / 0.34;
-        const fx = player.pos.x;
-        const fy = player.pos.y + 1.24;
-        const fz = player.pos.z;
-        const ang = player.yaw + (u - 0.5) * 0.95;
-        const dist = 3.85 - u * 0.35;
-        const desired = this._tmpA.set(fx + Math.sin(ang) * dist, fy - 0.05 + u * 0.32, fz + Math.cos(ang) * dist);
-        const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 0.95;
+      const pHead = this._tmpB.set(player.pos.x, player.pos.y + 1.45, player.pos.z);
+      const rHead = this._tmpC.set(rival.pos.x, rival.pos.y + 1.25, rival.pos.z);
+      const toRival = this._tmpD.copy(rHead).sub(pHead);
+      const distBetween = Math.max(toRival.length(), 0.01);
+      const dir = toRival.divideScalar(distBetween);
+      this._tmpRight.crossVectors(dir, this._worldUp);
+      if (this._tmpRight.lengthSq() < 1e-4) this._tmpRight.set(1, 0, 0);
+      else this._tmpRight.normalize();
+
+      let targetFov = this.baseFov || 62;
+      let rollRad = 0;
+
+      if (beatIndex === 0) {
+        // Cut 1 (0.0..1.4s): Instant snap low-angle +6 deg Dutch-tilt push-in on P1 (`FOV 42 -> 38`)
+        const ease = 1.0 - Math.pow(1.0 - u, 2.2);
+        const fx = player.pos.x, fy = player.pos.y, fz = player.pos.z;
+        const pYaw = Number.isFinite(player.yaw) ? player.yaw : Math.atan2(dir.x, dir.z);
+        const ang = pYaw + 0.36 - ease * 0.10;
+        const dist = 3.15 - ease * 0.65;
+        const desired = this._tmpA.set(
+          fx + Math.sin(ang) * dist,
+          fy + 0.84 + ease * 0.16,
+          fz + Math.cos(ang) * dist
+        );
+        const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 0.58;
         if (desired.y < minY) desired.y = minY;
-        this.pos.lerp(desired, Math.min(1, dt * 8.0));
-        this.lookTarget.lerp(this._tmpB.set(fx, fy + 0.06, fz), Math.min(1, dt * 10.0));
-        this._setFov(46, dt);
-      } else if (t < 0.68) {
-        // Beat 2: Rival / Raid Boss dramatic intimidating counter-orbit
-        const u = (t - 0.34) / 0.34;
-        const fx = rival.pos.x;
-        const fy = rival.pos.y + 1.28;
-        const fz = rival.pos.z;
-        const ang = rival.yaw - (u - 0.5) * 1.05;
-        const dist = (isCoop ? 4.35 : 3.95) - u * 0.3;
-        const desired = this._tmpA.set(fx + Math.sin(ang) * dist, fy + 0.28 + Math.sin(u * Math.PI) * 0.25, fz + Math.cos(ang) * dist);
-        const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 1.05;
+        const aim = this._tmpE.set(fx, fy + 1.26, fz);
+        targetFov = 42.0 - 4.0 * ease;
+        rollRad = DUTCH_TILT_RAD;
+        this.pos.copy(desired);
+        this.lookTarget.copy(aim);
+        this._snapFov(targetFov);
+      } else if (beatIndex === 1) {
+        // Cut 2 (1.4..2.8s): Crisp hard cut to rival opposing -6 deg Dutch-angle close-up (`FOV 44 -> 39`)
+        const ease = 1.0 - Math.pow(1.0 - u, 2.2);
+        const fx = rival.pos.x, fy = rival.pos.y, fz = rival.pos.z;
+        const rYaw = Number.isFinite(rival.yaw) ? rival.yaw : Math.atan2(-dir.x, -dir.z);
+        const ang = rYaw - 0.38 + ease * 0.12;
+        const dist = (isCoop ? 3.55 : 3.22) - ease * 0.68;
+        const desired = this._tmpA.set(
+          fx + Math.sin(ang) * dist,
+          fy + 0.90 + ease * 0.18,
+          fz + Math.cos(ang) * dist
+        );
+        const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 0.62;
         if (desired.y < minY) desired.y = minY;
-        this.pos.lerp(desired, Math.min(1, dt * 9.0));
-        this.lookTarget.lerp(this._tmpB.set(fx, fy, fz), Math.min(1, dt * 11.0));
-        this._setFov(48, dt);
+        const aim = this._tmpE.set(fx, fy + 1.28, fz);
+        targetFov = 44.0 - 5.0 * ease;
+        rollRad = -DUTCH_TILT_RAD;
+        this.pos.copy(desired);
+        this.lookTarget.copy(aim);
+        this._snapFov(targetFov);
       } else {
-        // Beat 3: Dramatic two/three-fighter standoff sweep settling seamlessly into OTS combat stance
-        const u = (t - 0.68) / 0.32;
-        const smoothU = u * u * (3 - 2 * u);
-        const pHead = this._tmpB.set(player.pos.x, player.pos.y + 1.45, player.pos.z);
-        const rHead = this._tmpC.set(rival.pos.x, rival.pos.y + 1.25, rival.pos.z);
-        const toRival = this._tmpD.copy(rHead).sub(pHead);
-        const distBetween = Math.max(toRival.length(), 0.01);
-        const dir = toRival.divideScalar(distBetween);
-        this._tmpRight.crossVectors(dir, this._worldUp);
-        if (this._tmpRight.lengthSq() < 1e-4) this._tmpRight.set(1, 0, 0);
-        else this._tmpRight.normalize();
-
+        // Cut 3 (2.8..4.2s): Hard cut to wide heroic 2-shot -> snappy elastic swoop into active OTS combat camera (`baseFov`)!
         const mid = this._tmpE.copy(pHead).lerp(rHead, 0.5);
-        const wideSpan = Math.min(16.0, Math.max(9.0, distBetween * 0.65));
+        const wideSpan = Math.min(15.5, Math.max(8.8, distBetween * 0.66));
         const widePosX = mid.x + this._tmpRight.x * wideSpan;
-        const widePosY = mid.y + (isCoop ? 2.4 : 1.85);
+        const widePosY = mid.y + (isCoop ? 2.15 : 1.55);
         const widePosZ = mid.z + this._tmpRight.z * wideSpan;
 
+        const baseFov = this.baseFov || 62;
+        const otsBack = distBetween < 6.0 ? (5.9 + (isCoop ? 0.57 : 0)) : Math.min(9.4, 6.2 + distBetween * 0.025 + (isCoop ? 0.95 : 0));
+        const otsRight = isCoop ? 1.56 : 1.42;
+        const otsUp = (isCoop ? 1.98 : 1.72) - dir.y * 1.15;
         const otsPos = this._tmpF
           .copy(pHead)
-          .addScaledVector(dir, isCoop ? -7.0 : -6.2)
-          .addScaledVector(this._tmpRight, isCoop ? 1.55 : 1.42);
-        otsPos.y += (isCoop ? 1.95 : 1.72) - dir.y * 1.15;
+          .addScaledVector(dir, -otsBack)
+          .addScaledVector(this._tmpRight, otsRight);
+        otsPos.y += otsUp;
+        const otsFloorY = sampleFloorOrWaterY(zoneId, otsPos.x, otsPos.z) + 1.45;
+        if (otsPos.y < otsFloorY) otsPos.y = otsFloorY;
+        const otsLook = this._tmpG.copy(pHead).lerp(rHead, distBetween < 14.0 ? 0.62 : 0.78);
 
-        const desired = this._tmpA.set(
-          widePosX + (otsPos.x - widePosX) * smoothU,
-          widePosY + (otsPos.y - widePosY) * smoothU,
-          widePosZ + (otsPos.z - widePosZ) * smoothU
-        );
-        const minY = sampleFloorOrWaterY(zoneId, desired.x, desired.z) + 1.35;
-        if (desired.y < minY) desired.y = minY;
-        const aimEnd = this._tmpG.copy(pHead).lerp(rHead, 0.68);
-        const aimStartX = (pHead.x + rHead.x) * 0.5;
-        const aimStartY = (pHead.y + rHead.y) * 0.5;
-        const aimStartZ = (pHead.z + rHead.z) * 0.5;
-        this.pos.lerp(desired, Math.min(1, dt * 10.5));
-        this.lookTarget.lerp(
-          this._tmpH.set(
-            aimStartX + (aimEnd.x - aimStartX) * smoothU,
-            aimStartY + (aimEnd.y - aimStartY) * smoothU,
-            aimStartZ + (aimEnd.z - aimStartZ) * smoothU
-          ),
-          Math.min(1, dt * 12.0)
-        );
-        this._setFov(52 + (this.baseFov - 52) * smoothU, dt);
+        if (u < 0.44) {
+          const holdU = u / 0.44;
+          const lateralCreep = (holdU - 0.5) * 0.85;
+          this._tmpA.set(
+            widePosX + dir.x * lateralCreep,
+            widePosY - 0.12 + holdU * 0.14,
+            widePosZ + dir.z * lateralCreep
+          );
+          const minY = sampleFloorOrWaterY(zoneId, this._tmpA.x, this._tmpA.z) + 1.15;
+          if (this._tmpA.y < minY) this._tmpA.y = minY;
+          this.pos.copy(this._tmpA);
+          this.lookTarget.copy(mid);
+          targetFov = 50.0;
+          rollRad = 0;
+        } else {
+          // Snappy elastic-arc swoop settling seamlessly into active OTS combat camera as FIGHT! hits!
+          const w = Math.max(0, Math.min(1, (u - 0.44) / 0.56));
+          const elasticSwoop = 1.0 - Math.pow(1.0 - w, 3.2);
+          const arcWhip = Math.sin(w * Math.PI) * 1.15;
+          const startX = widePosX + dir.x * 0.425;
+          const startY = widePosY + 0.02;
+          const startZ = widePosZ + dir.z * 0.425;
+          this._tmpA.set(
+            startX + (otsPos.x - startX) * elasticSwoop + this._tmpRight.x * arcWhip,
+            startY + (otsPos.y - startY) * elasticSwoop + Math.sin(w * Math.PI) * 0.35,
+            startZ + (otsPos.z - startZ) * elasticSwoop + this._tmpRight.z * arcWhip
+          );
+          const minY = sampleFloorOrWaterY(zoneId, this._tmpA.x, this._tmpA.z) + 1.35;
+          if (this._tmpA.y < minY) this._tmpA.y = minY;
+          this.pos.copy(this._tmpA);
+          this.lookTarget.set(
+            mid.x + (otsLook.x - mid.x) * elasticSwoop,
+            mid.y + (otsLook.y - mid.y) * elasticSwoop,
+            mid.z + (otsLook.z - mid.z) * elasticSwoop
+          );
+          targetFov = 50.0 + (baseFov - 50.0) * elasticSwoop;
+          rollRad = 0;
+        }
+        this._snapFov(targetFov);
       }
 
-      this._applyCameraWithShake();
+      this._introRollRad = rollRad;
+      this._applyCameraWithShake(rollRad);
+      if (this.introTimerSec <= 1e-6) {
+        this._introRollRad = 0;
+        this._introJustCut = false;
+        if (this.camera?.up?.set) this.camera.up.set(0, 1, 0);
+      }
       return;
     }
+    this._introJustCut = false;
+    this._introRollRad = 0;
 
     // 2c. Dramatic Post-KO / Victory Cinematic Orbit Camera (keeps 3D world alive and fluid on KO!)
     if (sim.matchOver) {
@@ -596,6 +804,7 @@ export class DBZBattleCameraRig {
 
   _updateMenuChoreography(dt, sim, player, rival, zoneId) {
     const stage = this.menuStage || 'hub_showcase';
+    if (this.camera?.up?.set) this.camera.up.set(0, 1, 0);
 
     if (stage === 'faceoff') {
       // Dramatic Dual 3D Face-Off staging P1 (left) vs P2 (right) in the clear center viewport band!
@@ -623,7 +832,7 @@ export class DBZBattleCameraRig {
       this.lookTarget.lerp(this._tmpB.set(midX, midY - 0.04, midZ), Math.min(1, dt * 7.5));
       this._setFov(46, dt);
       this.camera.position.copy(this.pos);
-      this.camera.lookAt(this.lookTarget);
+      this.camera.lookAt(this.lookTarget.x, this.lookTarget.y, this.lookTarget.z);
       return;
     }
 
@@ -638,7 +847,7 @@ export class DBZBattleCameraRig {
       this.lookTarget.lerp(this._tmpB.set(0, baseY + 4.8, 0), Math.min(1, dt * 4.5));
       this._setFov(54, dt);
       this.camera.position.copy(this.pos);
-      this.camera.lookAt(this.lookTarget);
+      this.camera.lookAt(this.lookTarget.x, this.lookTarget.y, this.lookTarget.z);
       return;
     }
 
@@ -655,37 +864,37 @@ export class DBZBattleCameraRig {
       this.lookTarget.lerp(this._tmpB.set(fx, fy + 1.85, fz), Math.min(1, dt * 5.2));
       this._setFov(49, dt);
       this.camera.position.copy(this.pos);
-      this.camera.lookAt(this.lookTarget);
+      this.camera.lookAt(this.lookTarget.x, this.lookTarget.y, this.lookTarget.z);
       return;
     }
 
-    // Default `'hub_showcase'` & `'title_attract'` (Plate 06 Parity!):
-    // Frames right 60% unobstructed live 3D showcase with Goku foreground-right & Perfect Cell rival across the arena!
+    // Default `'hub_showcase'` & `'title_attract'` (v18.0 Heroic Low-Angle Three-Quarter Right-Third Shot!):
+    // Frames Goku/selected fighter imposingly in the right-third (~64% X) looking upward against bright sky beside the left Manga Hub!
     const p0 = sim.fighters[0] || player;
-    const p1 = sim.fighters[1] || rival;
-    const sway = Math.sin(this.time * 0.34) * 0.26;
+    const sway = Math.sin(this.time * 0.34) * 0.16;
     const fwdX = Math.sin(p0.yaw);
     const fwdZ = Math.cos(p0.yaw);
     const rightX = Math.cos(p0.yaw);
     const rightZ = -Math.sin(p0.yaw);
 
-    // Position camera slightly in front-left of P0 aiming left of P0 so BOTH P0 (~63% X) & P1 (~84% X) sit 100% unclipped in the right 60%!
-    const camX = p0.pos.x + fwdX * 4.45 + rightX * (-0.55 + sway);
-    const camZ = p0.pos.z + fwdZ * 4.45 + rightZ * (-0.55 + sway);
-    let camY = p0.pos.y + 1.08;
-    const minY = sampleFloorOrWaterY(zoneId, camX, camZ) + 0.90;
+    // Low-angle three-quarter heroic stance: camera sits low (`+0.72m`) angled upward toward `+1.26m` chest/head!
+    const camX = p0.pos.x + fwdX * 3.55 + rightX * (-1.12 + sway);
+    const camZ = p0.pos.z + fwdZ * 3.55 + rightZ * (-1.12 + sway);
+    let camY = p0.pos.y + 0.72 + Math.cos(this.time * 0.42) * 0.04;
+    const minY = sampleFloorOrWaterY(zoneId, camX, camZ) + 0.62;
     if (camY < minY) camY = minY;
 
     const desired = this._tmpA.set(camX, camY, camZ);
-    const aimX = p0.pos.x - rightX * 0.98 - fwdX * 0.65;
-    const aimY = p0.pos.y + 1.12;
-    const aimZ = p0.pos.z - rightZ * 0.98 - fwdZ * 0.65;
+    // Aim left of P0 (`-0.82 * right`) & slightly upward so P0 commands the right third (~64-66% X) with sky behind upper body!
+    const aimX = p0.pos.x - rightX * 0.82 - fwdX * 0.25;
+    const aimY = p0.pos.y + 1.26;
+    const aimZ = p0.pos.z - rightZ * 0.82 - fwdZ * 0.25;
 
-    this.pos.lerp(desired, Math.min(1, dt * 4.5));
-    this.lookTarget.lerp(this._tmpB.set(aimX, aimY, aimZ), Math.min(1, dt * 5.5));
-    this._setFov(48, dt);
+    this.pos.lerp(desired, Math.min(1, dt * 5.2));
+    this.lookTarget.lerp(this._tmpB.set(aimX, aimY, aimZ), Math.min(1, dt * 6.0));
+    this._setFov(42, dt);
     this.camera.position.copy(this.pos);
-    this.camera.lookAt(this.lookTarget);
+    this.camera.lookAt(this.lookTarget.x, this.lookTarget.y, this.lookTarget.z);
   }
 
   _updateDramaticFinishSpline(dt, sim, zoneId) {
@@ -757,23 +966,52 @@ export class DBZBattleCameraRig {
     this._applyCameraWithShake();
   }
 
+  _snapFov(target) {
+    this.currentFov = target;
+    if (Math.abs(this.camera.fov - target) > 0.02) {
+      this.camera.fov = target;
+      this.camera.updateProjectionMatrix?.();
+    }
+  }
+
   _setFov(target, dt) {
     this.currentFov += (target - this.currentFov) * Math.min(1, dt * 7.5);
     if (Math.abs(this.camera.fov - this.currentFov) > 0.05) {
       this.camera.fov = this.currentFov;
-      this.camera.updateProjectionMatrix();
+      this.camera.updateProjectionMatrix?.();
     }
   }
 
-  _applyCameraWithShake() {
+  _applyCameraWithShake(rollRad = 0) {
     const shake = this.trauma * this.trauma * (this.shakeScale ?? 1.0);
     const sx = (Math.sin(this.time * 43.0) + Math.cos(this.time * 67.0)) * 0.24 * shake;
     const sy = (Math.cos(this.time * 39.0) + Math.sin(this.time * 59.0)) * 0.20 * shake;
+    if (this.camera?.up?.set) {
+      if (Math.abs(rollRad) > 1e-5) {
+        const fwd = this._tmpUpFwd.copy(this.lookTarget).sub(this.pos);
+        if (fwd.lengthSq() < 1e-6) fwd.set(0, 0, -1);
+        else fwd.normalize();
+        const rgt = this._tmpUpRight.crossVectors(fwd, this._worldUp);
+        if (rgt.lengthSq() < 1e-6) rgt.set(1, 0, 0);
+        else rgt.normalize();
+        const upL = this._tmpUpLocal.crossVectors(rgt, fwd).normalize();
+        const c = Math.cos(rollRad);
+        const s = Math.sin(rollRad);
+        this.camera.up.set(
+          upL.x * c + rgt.x * s,
+          upL.y * c + rgt.y * s,
+          upL.z * c + rgt.z * s
+        );
+      } else {
+        this.camera.up.set(0, 1, 0);
+      }
+    }
     this.camera.position.set(this.pos.x + sx, this.pos.y + sy, this.pos.z);
     this.camera.lookAt(this.lookTarget.x + sx * 0.35, this.lookTarget.y + sy * 0.35, this.lookTarget.z);
   }
 
   _applyLookDevPreset(presetId, sim, fighterRoots, zoneId) {
+    if (this.camera?.up?.set) this.camera.up.set(0, 1, 0);
     const p0 = sim.fighters[0];
     const p1 = sim.fighters[1];
     this.camera.fov = 56;
@@ -847,6 +1085,6 @@ export class DBZBattleCameraRig {
         p0.pos.z - rightZ * 0.98 - fwdZ * 0.65
       );
     }
-    this.camera.updateProjectionMatrix();
+    this.camera.updateProjectionMatrix?.();
   }
 }

@@ -417,7 +417,9 @@ export function buildCellGamesArenaDetails(zoneGroup, renderer, texLoader, ringG
 }
 
 /**
- * Generates a crisp 512px cracked urban asphalt intersection + faded Capsule Corp road stripe decal.
+ * Generates a crisp 512px weathered Ruined West City urban avenue intersection decal:
+ * grounded asphalt lanes, worn crosswalks, feathered dust drifts, and natural organic
+ * hairline asphalt fractures (zero radial bicycle-wheel spoke artifacts!).
  */
 function createWestCityRoadDecalTexture(size = 512) {
   const canvas = document.createElement('canvas');
@@ -426,57 +428,163 @@ function createWestCityRoadDecalTexture(size = 512) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, size, size);
 
+  // Deterministic LCG PRNG for organic weathered urban wear (identical across every boot)
+  let seed = 18427;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
   // Sunlit weathered concrete-asphalt avenue intersection (Plate 02 bright urban plaza parity!)
   const roadW = size * 0.36;
   const mid = size * 0.5;
-  ctx.fillStyle = 'rgba(136, 142, 152, 0.42)';
-  ctx.fillRect(mid - roadW * 0.5, 0, roadW, size);
-  ctx.fillRect(0, mid - roadW * 0.5, size, roadW);
+  const halfR = roadW * 0.5;
+  ctx.fillStyle = 'rgba(132, 138, 148, 0.44)';
+  ctx.fillRect(mid - halfR, 0, roadW, size);
+  ctx.fillRect(0, mid - halfR, size, roadW);
 
-  // Bright weathered concrete curb borders
-  ctx.fillStyle = 'rgba(218, 212, 198, 0.55)';
-  ctx.fillRect(mid - roadW * 0.5 - 6, 0, 6, size);
-  ctx.fillRect(mid + roadW * 0.5, 0, 6, size);
-  ctx.fillRect(0, mid - roadW * 0.5 - 6, size, 6);
-  ctx.fillRect(0, mid + roadW * 0.5, size, 6);
-
-  // Crisp sunlit lane dividers
-  ctx.fillStyle = 'rgba(245, 212, 128, 0.62)';
-  for (let i = 18; i < size - 18; i += 44) {
-    if (Math.abs(i - mid) < roadW * 0.58) continue;
-    ctx.fillRect(mid - 3, i, 6, 22);
-    ctx.fillRect(i, mid - 3, 22, 6);
+  // Subtle tire-wear wheel tracks along both avenues for grounded scale
+  ctx.fillStyle = 'rgba(104, 110, 120, 0.16)';
+  for (const laneOff of [-roadW * 0.28, -roadW * 0.14, roadW * 0.14, roadW * 0.28]) {
+    ctx.fillRect(mid + laneOff - 6, 0, 12, size);
+    ctx.fillRect(0, mid + laneOff - 6, size, 12);
   }
 
-  // Crisp painted crosswalk stripes at all 4 intersection crossings
-  ctx.fillStyle = 'rgba(242, 245, 248, 0.62)';
+  // Bright weathered concrete curb borders + subtle recessed curb gutter line
+  ctx.fillStyle = 'rgba(214, 207, 194, 0.56)';
+  ctx.fillRect(mid - halfR - 7, 0, 7, size);
+  ctx.fillRect(mid + halfR, 0, 7, size);
+  ctx.fillRect(0, mid - halfR - 7, size, 7);
+  ctx.fillRect(0, mid + halfR, size, 7);
+  ctx.fillStyle = 'rgba(82, 86, 94, 0.24)';
+  ctx.fillRect(mid - halfR, 0, 2, size);
+  ctx.fillRect(mid + halfR - 2, 0, 2, size);
+  ctx.fillRect(0, mid - halfR, size, 2);
+  ctx.fillRect(0, mid + halfR - 2, size, 2);
+
+  // Grounded weathered ochre-yellow dashed lane dividers
+  ctx.fillStyle = 'rgba(236, 202, 118, 0.58)';
+  for (let i = 20; i < size - 20; i += 44) {
+    if (Math.abs(i - mid) < roadW * 0.62) continue;
+    ctx.fillRect(mid - 2.5, i, 5, 22);
+    ctx.fillRect(i, mid - 2.5, 22, 5);
+  }
+
+  // Painted crosswalk bars & stop lines at all 4 intersection approaches
+  ctx.fillStyle = 'rgba(238, 241, 245, 0.56)';
   const cwOff = roadW * 0.56;
+  ctx.fillRect(mid - halfR + 10, mid - cwOff - 30, roadW - 20, 3);
+  ctx.fillRect(mid - halfR + 10, mid + cwOff + 27, roadW - 20, 3);
+  ctx.fillRect(mid - cwOff - 30, mid - halfR + 10, 3, roadW - 20);
+  ctx.fillRect(mid + cwOff + 27, mid - halfR + 10, 3, roadW - 20);
   for (let k = -3; k <= 3; k++) {
     const o = k * 20;
-    ctx.fillRect(mid + o - 5, mid - cwOff - 22, 10, 20);
-    ctx.fillRect(mid + o - 5, mid + cwOff + 2, 10, 20);
-    ctx.fillRect(mid - cwOff - 22, mid + o - 5, 20, 10);
-    ctx.fillRect(mid + cwOff + 2, mid + o - 5, 20, 10);
+    ctx.fillRect(mid + o - 4.5, mid - cwOff - 22, 9, 19);
+    ctx.fillRect(mid + o - 4.5, mid + cwOff + 3, 9, 19);
+    ctx.fillRect(mid - cwOff - 22, mid + o - 4.5, 19, 9);
+    ctx.fillRect(mid + cwOff + 3, mid + o - 4.5, 19, 9);
   }
 
-  // Crisp battle fracture cracks + pebble concrete rubble flecks for rich micro-texture!
-  ctx.strokeStyle = 'rgba(42, 40, 38, 0.72)';
-  ctx.lineWidth = 2.2;
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2 + 0.12;
-    const len = size * (0.16 + (i % 4) * 0.06);
+  // Subtle feathered windblown dust drifts & asphalt oil/scorch stains (organic urban weathering)
+  for (let i = 0; i < 16; i++) {
+    const px = size * (0.14 + rand() * 0.72);
+    const py = size * (0.14 + rand() * 0.72);
+    const rad = size * (0.045 + rand() * 0.085);
+    const isDust = i % 3 !== 0;
+    const grad = ctx.createRadialGradient(px, py, rad * 0.08, px, py, rad);
+    if (isDust) {
+      grad.addColorStop(0, 'rgba(196, 176, 148, 0.26)');
+      grad.addColorStop(0.55, 'rgba(186, 166, 140, 0.12)');
+      grad.addColorStop(1, 'rgba(186, 166, 140, 0)');
+    } else {
+      grad.addColorStop(0, 'rgba(72, 74, 78, 0.18)');
+      grad.addColorStop(0.6, 'rgba(78, 80, 84, 0.07)');
+      grad.addColorStop(1, 'rgba(78, 80, 84, 0)');
+    }
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.moveTo(mid, mid);
-    ctx.lineTo(mid + Math.cos(a + 0.08) * len * 0.55, mid + Math.sin(a + 0.08) * len * 0.55);
-    ctx.lineTo(mid + Math.cos(a) * len, mid + Math.sin(a) * len);
-    ctx.stroke();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
   }
-  ctx.fillStyle = 'rgba(182, 166, 146, 0.45)';
-  for (let i = 0; i < 90; i++) {
-    const px = ((i * 73) % size);
-    const py = ((i * 137) % size);
-    ctx.fillRect(px, py, 3 + (i % 4), 2 + (i % 3));
+
+  // Natural feathered meandering asphalt hairline fractures along curbs & worn lanes (ZERO radial spokes!)
+  const drawWeatheredCrack = (sx, sy, initAngle, segs, stepLen, startW, alpha) => {
+    let x = sx;
+    let y = sy;
+    let ang = initAngle;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let s = 0; s < segs; s++) {
+      const t = s / Math.max(1, segs - 1);
+      ang += (rand() - 0.5) * 0.68;
+      const len = stepLen * (0.65 + rand() * 0.7);
+      const nx = x + Math.cos(ang) * len;
+      const ny = y + Math.sin(ang) * len;
+      const w = Math.max(0.45, startW * (1.0 - t * 0.68));
+      const a = alpha * (1.0 - t * 0.65);
+
+      // Subtle bright chipped concrete bevel next to crack
+      ctx.strokeStyle = `rgba(208, 198, 182, ${(a * 0.45).toFixed(3)})`;
+      ctx.lineWidth = w + 0.6;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.8, y + 0.8);
+      ctx.lineTo(nx + 0.8, ny + 0.8);
+      ctx.stroke();
+
+      // Feathered weathered charcoal hairline fracture
+      ctx.strokeStyle = `rgba(58, 56, 54, ${a.toFixed(3)})`;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+
+      // Occasional delicate secondary hairline fork
+      if (s === 2 && startW > 1.0 && rand() > 0.42) {
+        const branchAng = ang + (rand() > 0.5 ? 1 : -1) * (0.45 + rand() * 0.45);
+        drawWeatheredCrack(nx, ny, branchAng, Math.max(2, segs - 3), stepLen * 0.72, startW * 0.62, alpha * 0.72);
+      }
+      x = nx;
+      y = ny;
+    }
+  };
+
+  const crackAnchors = [
+    [mid - halfR + 12, mid - halfR * 1.65, 0.35],
+    [mid + halfR - 14, mid - halfR * 1.25, 2.55],
+    [mid - halfR * 1.55, mid - halfR + 10, 0.82],
+    [mid + halfR * 1.35, mid + halfR - 12, -2.25],
+    [mid - halfR + 24, mid + halfR * 1.48, -0.55],
+    [mid + halfR - 18, mid + halfR * 1.72, -2.65],
+    [mid - halfR * 0.52, mid - halfR * 0.36, 0.95],
+    [mid + halfR * 0.44, mid + halfR * 0.38, -2.05],
+    [mid - halfR * 1.32, mid + halfR - 16, -0.45],
+    [mid + halfR * 1.52, mid - halfR + 14, 2.35],
+    [mid + halfR * 0.18, mid - halfR * 0.62, 1.85],
+  ];
+  for (const [cx, cy, ang] of crackAnchors) {
+    drawWeatheredCrack(cx, cy, ang + (rand() - 0.5) * 0.3, 4 + Math.floor(rand() * 3), 9 + rand() * 8, 1.35, 0.34);
   }
+
+  // Fine weathered concrete aggregate & windblown dust pebbles near curbs and corners
+  for (let i = 0; i < 85; i++) {
+    const px = size * (0.08 + rand() * 0.84);
+    const py = size * (0.08 + rand() * 0.84);
+    const sz = 1.6 + rand() * 2.8;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(116, 112, 108, 0.30)' : 'rgba(196, 180, 158, 0.34)';
+    ctx.fillRect(px, py, sz, sz * (0.65 + rand() * 0.5));
+  }
+
+  // Soft perimeter edge feather so the 92m road plaza blends seamlessly into surrounding terrain
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  const edgeFade = ctx.createRadialGradient(mid, mid, size * 0.34, mid, mid, size * 0.50);
+  edgeFade.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  edgeFade.addColorStop(0.76, 'rgba(255, 255, 255, 0.94)');
+  edgeFade.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = edgeFade;
+  ctx.fillRect(0, 0, size, size);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
